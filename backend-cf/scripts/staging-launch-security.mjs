@@ -53,22 +53,6 @@ try {
  await insert('app_tea_replies',{id:reply,conversation_id:note,author_id:a.id,body:'Exact reply evidence.'});
  await insert('app_messages',{id:message,sender_id:a.id,receiver_id:a.id,body:'Only account A may read this.'});
  await insert('app_media_assets',{id:media,user_id:a.id,media_type:'image',storage_provider:'test',storage_key:'fixture-only',private_url:'https://example.invalid/private-test'});
- await check('non-admin publishes the four listed activity types through the API', async () => {
-  const capabilities = await call('/posts/creation-capabilities', a.token);
-  const titles = [];
-  for (const kind of ['club','deal','event','meetup']) {
-   assert.ok(capabilities.structured_types.includes(kind));
-   const title = 'Staging ' + kind + ' ' + randomUUID();
-   const body = {title, post_type:kind, content:'Disposable activity description.', visibility:'public', client_request_id:randomUUID()};
-   if (['event','meetup'].includes(kind)) body.event = {timeZone:'America/New_York',startsAt:new Date(Date.now()+86400000).toISOString()};
-   const result = await call('/posts',a.token,'POST',body,[200,201]);
-   const replay = await call('/posts',a.token,'POST',body,[200,201]);
-   assert.equal(replay.id,result.id);
-   titles.unshift(title);
-  }
-  const feed = await call('/tea?include_posts=1',b.token);
-  assert.deepEqual(feed.items.filter(item=>titles.includes(item.name)).map(item=>item.name),titles);
- });
  await check('signed-out and unrelated account cannot read DMs or private media',async()=>{
   for(const token of [anon,b.token])for(const table of ['app_messages','app_media_assets']) {
    const r=await fetch(base+`/rest/v1/${table}?select=*`,{headers:headers(token)});const value=await r.json();
@@ -163,6 +147,31 @@ try {
    assert.ok(statuses.includes(429),path+' throttles spam: '+JSON.stringify(statuses));
    assert.ok(statuses.every(status=>[400,403,404,429].includes(status)),path+' fails safely: '+JSON.stringify(statuses));
   }
+ });
+ await check('a disposable recovery token resets the password and rejects the previous password',async()=>{
+  const link=await req(base+'/auth/v1/admin/generate_link',{method:'POST',headers:admin(),body:JSON.stringify({type:'recovery',email:b.email})});
+  const recovery=await req(base+'/auth/v1/verify',{method:'POST',headers:headers(anon),body:JSON.stringify({type:'recovery',token_hash:link.hashed_token})});
+  const password=randomBytes(24).toString('hex');
+  await call('/auth/password/reset/confirm',null,'POST',{access_token:recovery.access_token,refresh_token:recovery.refresh_token,password});
+  const login=p=>req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:headers(anon),body:JSON.stringify({email:b.email,password:p})},p===password?[200]:[400]);
+  await login(b.password);
+  const session=await login(password); b.token=session.access_token;b.password=password;
+ });
+ await check('non-admin publishes the four listed activity types through the API', async () => {
+  const capabilities = await call('/posts/creation-capabilities', a.token);
+  const titles = [];
+  for (const kind of ['club','deal','event','meetup']) {
+   assert.ok(capabilities.structured_types.includes(kind));
+   const title = 'Staging ' + kind + ' ' + randomUUID();
+   const body = {title, post_type:kind, content:'Disposable activity description.', visibility:'public', client_request_id:randomUUID()};
+   if (['event','meetup'].includes(kind)) body.event = {timeZone:'America/New_York',startsAt:new Date(Date.now()+86400000).toISOString()};
+   const result = await call('/posts',a.token,'POST',body,[200,201]);
+   const replay = await call('/posts',a.token,'POST',body,[200,201]);
+   assert.equal(replay.id,result.id);
+   titles.unshift(title);
+  }
+  const feed = await call('/tea?include_posts=1',a.token);
+  assert.deepEqual(feed.items.filter(item=>titles.includes(item.name)).map(item=>item.name),titles);
  });
  await check('deletion requires reauthentication, hides content and denies the old session',async()=>{
   await call('/account/delete',a.token,'POST',{confirmation:'DELETE'},[401]);

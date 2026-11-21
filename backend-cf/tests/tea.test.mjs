@@ -225,3 +225,14 @@ test('Tea continues beyond an empty scan window without disclosing a hidden reco
   assert.deepEqual((await teaPage(f.deps,key,viewer,{},now)).items.map(v=>v.kind),['event']);
   await assert.rejects(teaDetail(f.deps,viewer,'business',shop.id,now),TeaUnavailable);
  });
+
+test('NYC aliases resolve only public city listings with author identity and listing copy',async()=>{
+  const f=fixture();
+  f.activity(1,'club',{row:{city:'New York City',description:'Artist workshops'},owner:{full_name:'Club creator',avatar_url:'https://example.org/creator.jpg'}});
+  f.activity(2,'event',{row:{city:'New York Mills'}});
+  const page=await teaPage(f.deps,key,viewer,{city:'NYC'},now);
+  assert.equal(page.items.length,1);
+  assert.equal(page.items[0].creatorName,'Club creator');
+  assert.equal(page.items[0].creatorPhoto,'https://example.org/creator.jpg');
+  assert.equal(page.items[0].summary,'Artist workshops');
+});

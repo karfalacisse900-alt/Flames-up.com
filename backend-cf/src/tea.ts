@@ -43,8 +43,14 @@ const nearbyMiles = 25;
 export class TeaInputError extends Error {}
 export class TeaUnavailable extends Error {}
 
+const newYorkNames = ['nyc', 'new york', 'new york city'];
+function cityName(value: string) {
+  const normalized = value.trim().normalize('NFC').toLowerCase();
+  return newYorkNames.includes(normalized) ? 'new york' : normalized;
+}
+
 function scope(input: Input) {
-  const city = (input.city ?? '').trim().normalize('NFC').toLowerCase();
+  const city = cityName(input.city ?? '');
   if (city.length > 80 || !/^[\p{L}\p{M}\p{N} .'’\-]*$/u.test(city)) throw new TeaInputError();
   const latitude = Number(input.lat);
   const longitude = Number(input.lon);
@@ -84,7 +90,8 @@ function filtersFor(source: Source, cursor: FeedCursor, search: ReturnType<typeo
       status: 'in.(active,sold_out)', visibility: 'eq.public', audience: 'in.(anyone,approval)',
       content_type: 'in.(' + activityTypes.join(',') + ')',
     });
-    if (search.city) filters.city = 'ilike.' + search.city;
+    if (search.city === 'new york') terms.push('or(' + newYorkNames.map(name => 'city.ilike.' + name).join(',') + ')');
+    else if (search.city) filters.city = 'ilike.' + search.city;
     terms.push('or(expires_at.is.null,expires_at.gt.' + now + ')',
       'or(content_type.not.in.(event,meetup,party),ends_at.is.null,ends_at.gt.' + now + ')');
   } else if (source === 'post') {
@@ -94,7 +101,8 @@ function filtersFor(source: Source, cursor: FeedCursor, search: ReturnType<typeo
       'activity_object.kind': 'eq.event', listing: 'is.null' });
     terms.push('or(post_type.in.(' + Object.keys(postTypes).join(',') + '),activity_object.not.is.null)');
     if (search.city) {
-      filters['metadata->>display_city'] = 'ilike.' + search.city;
+      if (search.city === 'new york') terms.push('or(' + newYorkNames.map(name => 'metadata->>display_city.ilike.' + name).join(',') + ')');
+      else filters['metadata->>display_city'] = 'ilike.' + search.city;
       filters['metadata->>display_location_visibility'] = 'eq.public';
     }
   } else {
@@ -145,14 +153,14 @@ function eligibility(candidate: Candidate, access: Access, deps: Dependencies, s
     const end = row.activity_object?.public_data?.endsAt ?? post.metadata?.creator_event?.endsAt;
     if (!kind || (!includeEnded && end && Date.parse(end) <= now)
       || (search.city && (post.metadata?.display_location_visibility !== 'public'
-        || post.metadata?.display_city?.trim().normalize('NFC').toLowerCase() !== search.city))) return null;
+        || cityName(String(post.metadata?.display_city ?? '')) !== search.city))) return null;
     return { kind, status: end && Date.parse(end) <= now ? 'ended' : 'active', name: row.title };
   }
   const kind = types[row.content_type];
   const status = commerceAvailability(row, now);
   if (!kind || row.visibility !== 'public' || !['anyone', 'approval'].includes(row.audience)
     || !(includeEnded ? ['active', 'sold_out', 'expired', 'ended'] : ['active', 'sold_out']).includes(status)
-    || (search.city && row.city?.trim().normalize('NFC').toLowerCase() !== search.city)) return null;
+    || (search.city && cityName(String(row.city ?? '')) !== search.city)) return null;
   return { kind, status: status === 'active' && row.capacity != null && row.quantity_committed >= row.capacity ? 'sold_out' : status, name: row.title };
 }
 

@@ -20363,7 +20363,10 @@ function teaDependencies(c: any, viewerId: string) {
         select:'user_id', filters:{user_id:postgrestInFilter(owners.map(owner=>owner.id)),role:'eq.business',status:'eq.active'},limit:owners.length,
       }) : [];
       const approved = new Set(professional.map(role=>role.user_id));
-      for (const owner of owners) owner.professional_business_active = approved.has(owner.id);
+      for (const owner of owners) {
+        owner.professional_business_active = approved.has(owner.id);
+        owner.avatar_url = safeMediaReference(owner.avatar_url);
+      }
       if (viewerId && !aliases.length) throw new Error('TEA_VIEWER_IDENTITY_UNAVAILABLE');
       const targets = Array.from(new Set(owners.flatMap((owner: any) => [owner.id, owner.supabase_user_id]).filter(Boolean)));
       const blocked = new Set<string>();
