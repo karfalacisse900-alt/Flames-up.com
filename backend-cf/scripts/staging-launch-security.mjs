@@ -82,6 +82,16 @@ try {
   const [row]=await req(base+'/rest/v1/app_tea_replies?id=eq.'+reply,{headers:admin()});assert.equal(row.status,'removed');
   await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
  });
+ await check('rate limits reject spam on Notes, replies, messages and uploads before any content is written',async()=>{
+  for(const [path,count] of [['/tea/conversations',25],['/tea/conversations/'+note+'/replies',25],['/messages',50],['/media/upload-intent',85]]) {
+   const statuses=[];
+   for(let start=0;start<count;start+=10) statuses.push(...await Promise.all(Array.from({length:Math.min(10,count-start)},async()=>{
+    const r=await fetch(api+path,{method:'POST',headers:headers(b.token),body:'{}',signal:AbortSignal.timeout(30000)});await r.text();return r.status;
+   })));
+   assert.ok(statuses.includes(429),path+' throttles spam');
+   assert.ok(statuses.every(status=>[400,403,404,429].includes(status)),path+' fails safely: '+JSON.stringify(statuses));
+  }
+ });
  await check('deletion requires reauthentication, hides content and denies the old session',async()=>{
   await call('/account/delete',a.token,'POST',{confirmation:'DELETE'},[401]);
   const result=await call('/account/delete',a.token,'POST',{confirmation:'DELETE',password:a.password});assert.equal(result.deletion_pending,true);

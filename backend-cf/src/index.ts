@@ -19314,6 +19314,16 @@ api.post('/group-chats/:groupId/messages', authMiddleware, async (c) => {
       return c.json(await messagePayload(c,supabaseMessageToLegacy(previous[0])));
     }
   }
+  // Older clients can still send to General through Messages. A Club message
+  // must receive the same publish check through either supported route.
+  const [linkedClub] = await supabaseAdminQueryRows(c, 'app_purchasables', {
+    select: 'id', filters: {content_type: 'in.(club,group)', 'private_config->>group_chat_id': postgrestEqFilter(groupId)}, limit: 1,
+  });
+  if (linkedClub && content) {
+    const denied = await screenTeaWrite(c,content,'tea_club_legacy_send',
+      (text,surface) => screenCaptroText(c.env,text,{surface}));
+    if (denied) return denied;
+  }
   if (content && !mediaUrl) {
     const recentDuplicate = await supabaseAdminQueryRows(c, 'app_group_messages', {
       select: 'id,body',
