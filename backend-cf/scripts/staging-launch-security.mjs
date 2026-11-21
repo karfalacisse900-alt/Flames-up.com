@@ -66,6 +66,23 @@ try {
   }
   const [row]=await req(base+'/rest/v1/app_tea_conversations?id=eq.'+note,{headers:admin()});assert.equal(row.title,'Disposable security fixture');
  });
+ await check('public 290.1 bookmark routes preserve existing saves and collections with current Favorites',async()=>{
+  const post=randomUUID();
+  await insert('app_posts',{legacy_post_id:post,app_user_id:a.id,user_id:a.id,
+   title:'Disposable upgrade fixture',content:'No production content.',visibility:'public',status:'active',post_type:'media',
+   media:[{type:'image',url:'https://example.invalid/upgrade-fixture.jpg'}]});
+  // These are the exact save/read routes used by public source 6d4cb9e.
+  await call('/library/save/'+post,a.token,'POST',{collection:'Legacy Travel'});
+  const first=await call('/favorites',a.token);
+  assert.ok(first.entries.some(e=>e.id===post));
+  const travel=first.collections.find(c=>c.name==='Legacy Travel');assert.ok(travel);
+  assert.equal((await call('/favorites',a.token)).collections.filter(c=>c.name==='Legacy Travel').length,1);
+  assert.ok((await call('/library/saved?collection=Legacy%20Travel',a.token)).some(p=>p.id===post));
+  assert.equal((await call('/favorites',b.token)).entries.length,0);
+  await call('/library/save/'+post,a.token,'DELETE');
+  assert.ok(!(await call('/favorites',a.token)).entries.some(e=>e.id===post));
+  assert.equal((await req(base+'/rest/v1/app_posts?legacy_post_id=eq.'+post,{headers:admin()})).length,1);
+ });
  await check('reports retain the exact Note and reply in the existing queue',async()=>{
   for(const [type,id] of [['tea_note',note],['tea_reply',reply]]) {
    const result=await call('/reports',b.token,'POST',{target_type:type,target_id:id,reason:'harassment',details:'Disposable staging report',hide_content:false});
@@ -120,7 +137,7 @@ try {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){
   // Only this run's disposable staging identities and content. Never production.
-  for(const [table,filter] of [['app_group_messages','sender_id'],['app_group_chat_members','user_id'],['app_group_chats','created_by'],['app_blocks','blocker_id'],['app_blocks','blocked_id'],['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
+  for(const [table,filter] of [['app_group_messages','sender_id'],['app_group_chat_members','user_id'],['app_group_chats','created_by'],['app_blocks','blocker_id'],['app_blocks','blocked_id'],['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id'],['app_post_interactions','app_user_id'],['app_posts','app_user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
   await fetch(base+'/rest/v1/app_users?id=eq.'+u.id,{method:'DELETE',headers:admin()});
   await fetch(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()});
  }
