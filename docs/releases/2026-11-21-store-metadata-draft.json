@@ -3,7 +3,7 @@
   "bundleID": "com.captro.app",
   "minimumAge": 16,
   "minimumAgeBasis": "Existing Terms, signup attestation and support policy; server now rejects new-account creation without current consent. This is self-attestation, not verified age.",
-  "ageRatingOverride": "SIXTEEN_PLUS",
+  "ageRatingOverride": "16+ (select in App Store Connect; confirm regional result)",
   "sharedLocation": true,
   "sharedLocationBasis": "Users can publish location-bearing posts and club/event/business pickup locations. No claim of live person tracking.",
   "datingAndRelationships": false,

@@ -2,6 +2,7 @@
 import {createPrivateKey, sign, createHash} from 'node:crypto';
 import {findApp} from './find-app.mjs';
 const report = {};
+let workerBindings=[],streamSample=[];
 async function check(name, fn) { try { report[name] = await fn(); } catch(e) { report[name] = {error:e.message}; } }
 async function json(url, token) {
  const r=await fetch(url,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)});
@@ -13,23 +14,36 @@ await check('workerBaseline',async()=>{
  const version=deployments[0].versions[0].version_id;
  const metadata=(await cf(root+'/versions/'+version)).result;
  const settings=(await cf(root+'/settings')).result;
- const bindings=settings.bindings;
+ const bindings=settings.bindings;workerBindings=bindings;
  return {version,annotations:metadata.annotations,configurationHash:createHash('sha256').update(JSON.stringify(bindings.slice().sort((a,b)=>a.name.localeCompare(b.name)))).digest('hex'),
-  readiness:bindings.filter(b=>b.type==='plain_text'&&/^(CAPTRO_.*(ENABLED|CHECKOUT|CLEANUP|MANIFEST)|STRIPE_MODE)$/.test(b.name)).map(b=>({name:b.name,value:b.text}))};
+  readiness:bindings.filter(b=>b.type==='plain_text'&&['CAPTRO_CREATOR_SUPPORT','CAPTRO_ACCOUNT_CLEANUP_MANIFEST','CAPTRO_BUSINESS_TEST_CHECKOUT','CAPTRO_PAYMENT_RECOVERY_ACTIONS','STRIPE_MODE'].includes(b.name)).map(b=>({name:b.name,value:b.text}))};
 });
 await check('streamSubscriptions',async()=>{
  const j=await cf('/subscriptions'); return (j.result??[]).map(s=>({product:s.rate_plan?.public_name??s.rate_plan?.id,status:s.state,currentPeriodEnd:s.current_period_end,canceled:s.canceled_on}));
 });
 await check('streamPlayback',async()=>{
- const j=await cf('/stream?limit=5'); const clips=j.result??[];
+ const j=await cf('/stream?limit=5'); const clips=j.result??[];streamSample=clips;
  return Promise.all(clips.map(async c=>{
-  const url=c.playback?.hls;let manifestStatus=null,segmentStatus=null;
+  const url=c.playback?.hls;let manifestStatus=null,segmentStatus=null,mediaSegmentStatus=null;
   if(url){const r=await fetch(url,{signal:AbortSignal.timeout(20000)});manifestStatus=r.status;
    if(r.ok){const text=await r.text();const child=text.split('\n').find(l=>l.trim()&&!l.startsWith('#'));
-    if(child){const s=await fetch(new URL(child,url),{signal:AbortSignal.timeout(20000)});segmentStatus=s.status;}}
+    if(child){const s=await fetch(new URL(child,url),{signal:AbortSignal.timeout(20000)});segmentStatus=s.status;
+      if(s.ok){const playlist=await s.text();const segment=playlist.split('\n').find(l=>l.trim()&&!l.startsWith('#'));
+       if(segment){const bytes=await fetch(new URL(segment,s.url),{headers:{Range:'bytes=0-1023'},signal:AbortSignal.timeout(20000)});mediaSegmentStatus=bytes.status;await bytes.body?.cancel();}}
+    }}
   }
-  return {ready:c.readyToStream,status:c.status?.state,created:c.created,manifestStatus,playlistStatus:segmentStatus};
+  return {ready:c.readyToStream,status:c.status?.state,created:c.created,manifestStatus,playlistStatus:segmentStatus,mediaSegmentStatus};
  }));
+});
+await check('videoBackupInventory',async()=>{
+ const db=workerBindings.find(b=>b.type==='d1'&&b.name==='DB');if(!db)throw Error('D1 inventory binding unavailable');
+ async function query(sql,params=[]) {
+  const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/d1/database/'+db.id+'/query',{method:'POST',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({sql,params}),signal:AbortSignal.timeout(30000)});
+  const j=await r.json();if(!r.ok||!j.success)throw Error('Backup inventory HTTP '+r.status);return j.result?.[0]?.results??[];
+ }
+ const inventory=await query("SELECT provider,backup_status,count(*) AS records FROM media_backups WHERE media_kind='video' GROUP BY provider,backup_status");
+ const ids=streamSample.map(c=>c.uid);const sample=ids.length?await query('SELECT count(distinct provider_id) AS backed_sample FROM media_backups WHERE provider_id IN ('+ids.map(()=>'?').join(',')+") AND backup_status='stored' AND length(r2_key)>0",ids):[];
+ return {inventory,sampledClips:ids.length,sampleWithStoredBackupRecord:sample[0]?.backed_sample??0,objectsVerified:false,completeCoverageVerified:false};
 });
 await check('appStore',async()=>{
  const now=Math.floor(Date.now()/1000),enc=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
