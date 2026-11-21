@@ -182,6 +182,7 @@ try {
   await login(b.password);
   const session=await login(password); b.token=session.access_token;b.password=password;
  });
+ let publicationError;
  await check('non-admin publishes the four listed activity types through the API', async () => {
   const capabilities = await call('/posts/creation-capabilities', a.token);
   const titles = [], failures = [];
@@ -201,14 +202,15 @@ try {
   assert.deepEqual(failures,[],'Each eligible activity submit must succeed: '+failures.join(', '));
   const feed = await call('/tea?include_posts=1',b.token);
   assert.deepEqual(feed.items.filter(item=>titles.includes(item.name)).map(item=>item.name),titles);
- });
+ }).catch(error => { publicationError = error; });
  await check('deletion requires reauthentication, hides content and denies the old session',async()=>{
   await call('/account/delete',a.token,'POST',{confirmation:'DELETE'},[401]);
   const result=await call('/account/delete',a.token,'POST',{confirmation:'DELETE',password:a.password});assert.equal(result.deletion_pending,true);
   await call('/tea/conversations/'+note,b.token,'GET',null,[403,404]);
   await call('/conversations',a.token,'GET',null,[401,403]);
  });
- console.log(JSON.stringify({passed:evidence,notVerified:['physical iPhone','permanent scheduled cleanup (production gate remains blocked)','private media byte delivery','live payments','new Stream upload']}));
+ console.log(JSON.stringify({passed:evidence,notVerified:['physical iPhone','permanent scheduled cleanup (production gate remains blocked)','external CDN delivery','live payments','new Stream upload']}));
+ if (publicationError) throw publicationError;
 } finally {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){
