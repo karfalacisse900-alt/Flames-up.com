@@ -16,7 +16,7 @@ Required before public release: keep public 290.1 installed on an older supporte
 
 `MIRAAPIClient` previously treated every DELETE as grounds to erase the complete Notes list/model and reply draft. Deleting a personal Favorite collection therefore invalidated unrelated Notes and could expose an empty loading screen on return. Personal Favorites, notification-token and music-Favorite deletes now preserve discussion state. Content deletion, unknown DELETE routes, blocking, privacy and account boundaries still invalidate it.
 
-The new paired native regression seeds 40 Notes and a reply draft, deletes an unrelated collection, then reopens the list. It records retained row count, retained draft and requests on a fresh cache hit. Baseline source **3d4fc25**, CI **44940886662**; candidate native source **51a1cf5**, CI **44941216139**. Results will be recorded after execution. This does not claim the every-tab flash was reproduced on a physical iPhone.
+The new paired native regression seeds 40 Notes and a reply draft, deletes an unrelated collection, then reopens the list. It records retained row count, retained draft and requests on a fresh cache hit. Baseline source **3d4fc25**, CI **44940886662**; candidate native source **51a1cf5**, CI **44941216139**. Baseline runtime reproduced the bug: 40 seeded Notes became 0, pagination cursor was lost, the draft was erased, and reopening issued 1 unnecessary list request. Candidate runtime passed: all 40 rows and the pagination cursor retained, draft retained, 0 fresh-cache return requests. All 110 selected native regression tests passed in 19.9 seconds (build time excluded), on the hosted iPhone 13 mini simulator with Xcode 26.6/iOS 26.5. This does not claim the every-tab flash was reproduced on a physical iPhone.
 
 Already fixed before this pass: 120-second Notes freshness, shared account-scoped list models, refresh of all loaded pages, coalesced requests, stable viewport, immediate serialized latest-intent Favorites and +/−, bounded media prefetch/downsampling, and single-player ownership. These were inspected and regression-tested rather than rewritten.
 
@@ -69,4 +69,4 @@ No physical-device cold-launch, profile-open, Home hitch, FPS, memory, or slow-W
 - `backend-cf/tests/launch_health.test.mjs`
 - This report.
 
-Internal archive/Apple availability will be appended once verified. No public release is authorized.
+Internal archive run 44943239751 was started after successful same-native-source validation 44941216139. Apple availability will be appended once verified. No public release is authorized.
