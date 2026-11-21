@@ -13,6 +13,9 @@ struct CaptroTeaDestination: Decodable, Hashable {
 
 struct CaptroTeaEntry: Decodable, Hashable, Identifiable {
   let id, kind, name, status, color, timestamp: String
+  var creatorName: String? = nil
+  var creatorPhoto: String? = nil
+  var summary: String? = nil
   let icon: String?
   let destination: CaptroTeaDestination
   var post: MIRAPost? = nil // Authorized legacy listing without a purchasable.
@@ -92,6 +95,7 @@ enum CaptroTeaPalette: String {
   @State private var composing = false
   @State private var created: CaptroTeaConversation?
   @State private var creatingActivity: CaptroStampKind?
+  @State private var pendingNote = false
   @State private var pendingActivity: CaptroStampKind?
   @State private var createdActivity: MIRAPost?
   @State private var activityChoices: [CaptroStampKind] = []
@@ -163,7 +167,7 @@ enum CaptroTeaPalette: String {
         Button("Cancel", role: .cancel) {}
       } message: { Text(creationError ?? "") }
       .task(id: section + queryKey + String(isActive)) {
-        if section == "Clubs & Events", receivedAt.map({ Date().timeIntervalSince($0) >= 30 }) != false {
+        if isActive, receivedAt.map({ Date().timeIntervalSince($0) >= 30 }) != false {
           await load(reset: true)
         }
       }
@@ -179,20 +183,25 @@ enum CaptroTeaPalette: String {
       .onChange(of: viewerID) { _, _ in
         requestID = nil; loading = false; citySnapshots = [:]; city = ""; filter = "All"; section = "Conversations"
         path = NavigationPath(); entries = []; cursor = nil; didLoad = false; receivedAt = nil; created = nil; composing = false
-        creatingActivity = nil; pendingActivity = nil; createdActivity = nil; activityChoices = []; choosingActivity = false; creationError = nil
+        creatingActivity = nil; pendingNote = false; pendingActivity = nil; createdActivity = nil; activityChoices = []; choosingActivity = false; creationError = nil
         api.teaConversations.invalidate()
       }
   }
 
   private var activityTypePicker: some View {
     NavigationStack {
-      List(activityChoices) { kind in
-        Button(kind.displayName) {
+      List {
+        if section == "Conversations" {
+          Button("Write a Note") { pendingNote = true; choosingActivity = false }
+        }
+        ForEach(activityChoices) { kind in
+        Button([.club: "Create a Club", .deal: "Post a Deal", .event: "Create an Event", .meetup: "Host a Meetup"][kind] ?? kind.displayName) {
           pendingActivity = kind
           choosingActivity = false
         }.frame(minHeight: 44)
+        }
       }
-      .navigationTitle("Create activity")
+      .navigationTitle(section == "Conversations" ? "Post" : "Create activity")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) {
         Button("Cancel") { pendingActivity = nil; choosingActivity = false }
@@ -204,6 +213,7 @@ enum CaptroTeaPalette: String {
 
   private func openSelectedActivity() {
     // Wait for the type sheet's actual dismissal, not a guessed animation delay.
+    if pendingNote { pendingNote = false; if viewerID != nil { composing = true }; return }
     guard viewerID != nil, let kind = pendingActivity else { return }
     pendingActivity = nil
     creatingActivity = kind
@@ -265,7 +275,10 @@ enum CaptroTeaPalette: String {
         }
         ZStack {
           activityList
-      CaptroTeaConversationsList(api: api, active: isActive && path.isEmpty && section == "Conversations", viewerID: viewerID, signIn: signIn, created: created) { post in
+      CaptroTeaConversationsList(api: api, active: isActive && path.isEmpty && section == "Conversations", viewerID: viewerID, signIn: signIn, created: created,
+        activities: city.isEmpty ? entries : [], activityCursor: cursor, activitiesLoaded: didLoad,
+        activityError: error, loadActivities: { reset in await load(reset: reset) },
+        openActivity: { if path.isEmpty { path.append($0) } }) { post in
         if path.isEmpty { path.append(post) }
       }
         .id(api.presentationScope)
@@ -290,7 +303,7 @@ enum CaptroTeaPalette: String {
     HStack(spacing: 0) {
       ForEach(["All", "Clubs", "Events", "Nearby"], id: \.self) { item in
         Button { selectFilter(item) } label: {
-          Text(item).font(.system(size: filterSize, weight: filter == item ? .semibold : .regular))
+          Text(item == "Nearby" ? "Activities by city" : item).font(.system(size: filterSize, weight: filter == item ? .semibold : .regular))
             .foregroundStyle(filter == item ? CaptroTeaStyle.accent : MIRATheme.Color.textPrimary)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8).padding(.vertical, 10)
@@ -363,7 +376,7 @@ enum CaptroTeaPalette: String {
   private var postButton: some View {
     Button {
       if viewerID == nil { signIn() }
-      else if section == "Conversations" { composing = true }
+      else if section == "Conversations" { choosingActivity = true; Task { await chooseActivity() } }
       else { Task { await chooseActivity() } }
     } label: {
       Text(checkingCreation ? "Checking…" : section == "Conversations" ? "Post" : "Create").font(.subheadline.weight(.semibold))
@@ -387,6 +400,7 @@ enum CaptroTeaPalette: String {
       let capabilities: CaptroCreationCapabilities = try await api.get("/posts/creation-capabilities")
       guard scope == api.presentationScope else { return }
       activityChoices = [.club, .event, .meetup, .deal].filter { capabilities.structuredTypes.contains($0.backendPostType) }
+      if section == "Conversations" { return }
       if activityChoices.isEmpty { creationError = "Activity creation is not available for this account." }
       else { choosingActivity = true }
     } catch {

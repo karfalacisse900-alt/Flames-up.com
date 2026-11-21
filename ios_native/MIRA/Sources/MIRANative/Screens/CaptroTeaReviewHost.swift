@@ -135,6 +135,21 @@ private final class TeaReviewProtocol: URLProtocol {
       let result = CaptroTeaClubReviewFixture.shared.response(path, request: request, body: body)
       reply(result.0, result.1); return
     }
+    if let raw = ProcessInfo.processInfo.environment["CAPTRO_PUBLIC_NOTES_SAMPLE"],
+       let data = Data(base64Encoded: raw),
+       let notes = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+      if path == "/tea/conversations" { reply(200, ["items":notes]); return }
+      if path == "/tea", let stamp = notes.first?["createdAt"] as? String, let date = captroTeaDate(stamp) {
+        let listings = [1,2,3,5].map { index -> [String:Any] in
+          var row = entry(index)
+          row["timestamp"] = ISO8601DateFormatter().string(from: date.addingTimeInterval(-Double(index)))
+          row["creatorName"] = "Captro QA"
+          row["summary"] = "An isolated test activity."
+          return row
+        }
+        reply(200, ["items":listings]); return
+      }
+    }
     if path.hasPrefix("/tea/conversations") { discussion(path); return }
     if path == "/users/artist/posts" { reply(200, []); return }
     if path == "/posts/creation-capabilities" {

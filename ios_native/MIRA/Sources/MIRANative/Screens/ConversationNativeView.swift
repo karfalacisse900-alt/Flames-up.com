@@ -983,7 +983,7 @@ public struct ConversationNativeView: View {
           )
         }
         if message.status == "failed" {
-          Text("Failed to send Â· long press to retry")
+          Text("Failed to send · long press to retry")
             .font(.system(size: 11))
             .foregroundStyle(MIRATheme.Color.textError)
         }

@@ -126,7 +126,7 @@ test('legacy structured posts remain in Tea exactly once without creating commer
   const owner = f.owners.get(linked.creator_id);
   f.owners.set(owner.id, owner);
   for (const [number, type, patch] of [
-    [801, 'event', {}], [802, 'meetup', {}], [803, 'deal', {}],
+    [801, 'event', {}], [802, 'meetup', {activity_object: {kind:'event',public_data:{}}}], [803, 'deal', {}],
     [804, 'general', { title: 'A normal photo mentions a club' }],
     [805, 'event', { visibility: 'private' }], [806, 'event', { metadata: { moderation_status: 'pending' } }],
     [807, 'event', { metadata: { creator_event: { endsAt: old } } }],

@@ -27,12 +27,12 @@ const icons: Record<Kind, string> = {
   club: 'people', event: 'calendar', meetup: 'people', offer: 'ticket', reservation: 'calendar', business: 'storefront',
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const listing = 'id,post_id,creator_id,creator_app_user_id,content_type,title,status,visibility,audience,city,starts_at,ends_at,expires_at,capacity,quantity_committed,created_at';
+const listing = 'id,post_id,creator_id,creator_app_user_id,content_type,title,description,status,visibility,audience,city,starts_at,ends_at,expires_at,capacity,quantity_committed,created_at';
 const businessListing = 'id,owner_id,name,category,paused,published,latitude,longitude,location_updated_at';
 const businessDetails = businessListing + ',pickup_address,hours,avatar_url,photos';
 const activityTypes = Object.keys(types);
 const postListing = 'id,legacy_post_id,user_id,app_user_id,post_type,title,content,status,visibility,metadata,created_at,listing:app_purchasables(),activity_object:app_post_objects(kind,public_data)';
-const legacyType = (row: any): string => row.activity_object?.kind === 'event' ? 'event' : row.post_type;
+const legacyType = (row: any): string => postTypes[row.post_type] ? row.post_type : row.activity_object?.kind === 'event' ? 'event' : row.post_type;
 const tableBySource = { activity: 'app_purchasables', business: 'app_businesses', post: 'app_posts' };
 const timeBySource = { activity: 'created_at', business: 'location_updated_at', post: 'created_at' };
 const sourceRank = { activity: 2, business: 1, post: 0 };
@@ -233,7 +233,17 @@ export async function teaPage(deps: Dependencies, secret: string, viewer: string
         id: candidate.row.id, source: candidate.source } };
       consumed += 1;
       const visible = eligibility(candidate, access, deps, search, now);
-      if (visible && typeof visible.name === 'string' && visible.name.trim()) items.push(item(candidate, visible));
+      if (visible && typeof visible.name === 'string' && visible.name.trim()) {
+        const listing = item(candidate, visible);
+        const row = candidate.row;
+        const owner = access.owners.get(candidate.source === 'activity' ? row.creator_id : row.user_id || row.app_user_id);
+        const post = access.posts.get(candidate.source === 'activity' ? row.post_id : row.id);
+        items.push(candidate.source === 'business' ? listing : Object.assign(listing, {
+          creatorName: owner?.full_name || owner?.username || null,
+          creatorPhoto: owner?.avatar_url || null,
+          summary: row.description || post?.content || null,
+        }));
+      }
       if (items.length === pageSize) break;
     }
     more = consumed < merged.length || pages.some(page => page.length === maxBatch);

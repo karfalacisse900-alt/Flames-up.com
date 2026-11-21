@@ -20350,11 +20350,11 @@ function teaDependencies(c: any, viewerId: string) {
         : { id: postgrestInFilter(ownerIds) };
       const [posts, owners, aliases] = await Promise.all([
         postIds.length ? supabaseAdminQueryRows(c, 'app_posts', {
-          select: 'id,legacy_post_id,app_user_id,user_id,status,visibility,metadata',
+          select: 'id,legacy_post_id,app_user_id,user_id,content,status,visibility,metadata',
           filters: { id: postgrestInFilter(postIds) }, limit: postIds.length,
         }) : Promise.resolve([]),
         ownerIds.length ? supabaseAdminQueryRows(c, 'app_users', {
-          select: 'id,supabase_user_id,is_private,metadata',
+          select: 'id,supabase_user_id,is_private,metadata,full_name,username,avatar_url',
           filters: ownerFilters, limit: ownerIds.length,
         }) : Promise.resolve([]),
         viewerId ? supabaseRelatedInteractionUserIds(c, viewerId) : Promise.resolve([]),

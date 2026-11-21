@@ -458,7 +458,7 @@ public struct ProfileNativeView: View {
           }
           CaptroProfileTabs(selection: $selectedSection)
           if !model.hasLoadedProfile && model.profileError == nil && model.posts.isEmpty {
-            ProgressView("Loading profileâ€¦").frame(minHeight: 100)
+            ProgressView("Loading profile…").frame(minHeight: 100)
           } else if model.profileError != nil && model.posts.isEmpty {
             EmptyView() // The retry/error below is not an empty-success state.
           } else if selectedSection == .clubs {
@@ -505,7 +505,7 @@ public struct ProfileNativeView: View {
             Button("Try again") { Task { await model.load() } }.frame(minHeight: 44)
           }
           if model.canLoadMore {
-            Button(model.isLoadingMore ? "Loadingâ€¦" : "Load more") { Task { await model.loadMore() } }
+            Button(model.isLoadingMore ? "Loading…" : "Load more") { Task { await model.loadMore() } }
               .disabled(model.isLoadingMore).frame(minHeight: 44)
           }
         }
@@ -814,7 +814,7 @@ struct ProfileActivityNativeView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         if !hasVisibleActivity && model.isLoadingActivity {
-          ProgressView("Loading activityâ€¦")
+          ProgressView("Loading activity…")
             .frame(maxWidth: .infinity, minHeight: 120)
         } else if !hasVisibleActivity && model.hasLoadedActivity && model.activityError == nil {
           MIRAEmptyState(title: "No activity yet", message: "Your receipts and joins will appear here.", systemImage: "list.bullet")
@@ -912,7 +912,7 @@ struct ProfileActivityNativeView: View {
     let formatter = NumberFormatter()
     formatter.numberStyle = .currency
     formatter.currencyCode = "USD"
-    return formatter.string(from: NSNumber(value: Double(cents) / 100)) ?? "â€”"
+    return formatter.string(from: NSNumber(value: Double(cents) / 100)) ?? "—"
   }
 
   private func submissionStatus(_ submission: CaptroReceiptSubmission) -> String {
@@ -1335,7 +1335,7 @@ public struct UserProfileNativeView: View {
         }
         CaptroProfileTabs(selection: $model.selectedSection, sections: model.visibleSections)
         if model.user == nil && model.errorMessage == nil {
-          ProgressView("Loading profileâ€¦").frame(minHeight: 100)
+          ProgressView("Loading profile…").frame(minHeight: 100)
         } else if model.posts.isEmpty && model.isLoading {
           ProfileGridSkeleton()
         } else if let error = model.errorMessage, model.posts.isEmpty {
@@ -1370,7 +1370,7 @@ public struct UserProfileNativeView: View {
           CaptroLegacyPostArchive(posts: model.posts, api: model.api)
         }
         if model.canLoadMore {
-          Button(model.isLoadingMore ? "Loadingâ€¦" : "Load more") { Task { await model.loadMore() } }
+          Button(model.isLoadingMore ? "Loading…" : "Load more") { Task { await model.loadMore() } }
             .disabled(model.isLoadingMore).frame(minHeight: 44)
         }
         if !model.posts.isEmpty, let error = model.errorMessage {
@@ -1594,7 +1594,7 @@ public struct UserProfileNativeView: View {
           Button {
             Task { await openMessageChat() }
           } label: {
-            Text(isOpeningMessage ? "Openingâ€¦" : "Message")
+            Text(isOpeningMessage ? "Opening…" : "Message")
           }
           .buttonStyle(CaptroProfileActionStyle())
           .disabled(isOpeningMessage || model.user == nil)
@@ -2018,7 +2018,7 @@ struct EditProfileNativeView: View {
             editField(title: "Username", text: $username, placeholder: "username")
             editField(title: "Bio", text: $bio, placeholder: "A little about you")
             editField(title: "City", text: $city, placeholder: "Optional city, not an exact address")
-            editField(title: "Open to", text: $openTo, placeholder: "Photo walks Â· Creative projects")
+            editField(title: "Open to", text: $openTo, placeholder: "Photo walks · Creative projects")
             Text("Use 3-20 lowercase letters, numbers, underscores, or periods. Do not include @.")
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(MIRATheme.Color.textMuted)

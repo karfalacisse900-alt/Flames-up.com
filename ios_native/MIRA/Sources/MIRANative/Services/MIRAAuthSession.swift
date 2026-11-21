@@ -289,7 +289,7 @@ extension MIRAKeychainSessionProvider: MIRAAuthSessionStorage {}
     do {
       let _: MIRAPasswordResetRequestResponse = try await api.post(
         "/auth/password/reset/request",
-        body: MIRAPasswordResetRequestBody(email: email, redirectTo: "https://captro.app/auth/reset-password")
+        body: MIRAPasswordResetRequestBody(email: email, redirectTo: "https://captro-site.pages.dev/auth/reset-password/")
       )
       return generation == sessionGeneration
     } catch {

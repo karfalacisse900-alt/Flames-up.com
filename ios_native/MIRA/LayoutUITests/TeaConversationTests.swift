@@ -2,6 +2,27 @@ import XCTest
 import UIKit
 
 final class TeaConversationTests: XCTestCase {
+  @MainActor func testMixedPublicNotesAndTestActivities() async throws {
+    let url = URL(string: "https://flames-up-api.karfalacisse900.workers.dev/api/tea/conversations")!
+    let (data, response) = try await URLSession.shared.data(from: url)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let page = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String:Any])
+    let notes = Array(try XCTUnwrap(page["items"] as? [[String:Any]]).prefix(3))
+    let first = try XCTUnwrap(notes.first?["title"] as? String)
+    let app = XCUIApplication()
+    app.launchEnvironment["CAPTRO_PUBLIC_NOTES_SAMPLE"] = try JSONSerialization.data(withJSONObject: notes).base64EncodedString()
+    app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review"]
+    app.launch()
+    let tab = app.tabBars.buttons["Notes"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 20)); tab.tap()
+    XCTAssertTrue(app.staticTexts[first].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.staticTexts["Night Garden"].waitForExistence(timeout: 10))
+    shot("mixed-all-public-note-and-fixture-activities", app)
+    app.buttons["tea.compose"].tap()
+    XCTAssertTrue(app.buttons["Write a Note"].waitForExistence(timeout: 10))
+    shot("mixed-all-post-choices", app)
+  }
+
   func testNotesRowReferenceCapture() throws {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review", "--tea-density-fixture", "--captro-image-recovery-review"]
