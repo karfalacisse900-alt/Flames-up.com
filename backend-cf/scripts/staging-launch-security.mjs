@@ -38,7 +38,7 @@ try {
   kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
- await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
+ await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(process.env.STAGING_MODERATION_KEY ? {OPENAI_API_KEY:process.env.STAGING_MODERATION_KEY} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
  worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--local','--ip','127.0.0.1','--port','8788'],{stdio:['ignore','ignore','ignore'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
  let ready=false;for(let i=0;i<60;i++){ready=await fetch(api,{signal:AbortSignal.timeout(1000)}).then(r=>r.ok).catch(()=>false);if(ready)break;await sleep(1000);}assert.ok(ready,'Local candidate Worker starts');
  for(const label of ['a','b']) {
@@ -53,6 +53,22 @@ try {
  await insert('app_tea_replies',{id:reply,conversation_id:note,author_id:a.id,body:'Exact reply evidence.'});
  await insert('app_messages',{id:message,sender_id:a.id,receiver_id:a.id,body:'Only account A may read this.'});
  await insert('app_media_assets',{id:media,user_id:a.id,media_type:'image',storage_provider:'test',storage_key:'fixture-only',private_url:'https://example.invalid/private-test'});
+ await check('non-admin publishes the four listed activity types through the API', async () => {
+  const capabilities = await call('/posts/creation-capabilities', a.token);
+  const titles = [];
+  for (const kind of ['club','deal','event','meetup']) {
+   assert.ok(capabilities.structured_types.includes(kind));
+   const title = 'Staging ' + kind + ' ' + randomUUID();
+   const body = {title, post_type:kind, content:'Disposable activity description.', visibility:'public', client_request_id:randomUUID()};
+   if (['event','meetup'].includes(kind)) body.event = {timeZone:'America/New_York',startsAt:new Date(Date.now()+86400000).toISOString()};
+   const result = await call('/posts',a.token,'POST',body,[200,201]);
+   const replay = await call('/posts',a.token,'POST',body,[200,201]);
+   assert.equal(replay.id,result.id);
+   titles.unshift(title);
+  }
+  const feed = await call('/tea?include_posts=1',b.token);
+  assert.deepEqual(feed.items.filter(item=>titles.includes(item.name)).map(item=>item.name),titles);
+ });
  await check('signed-out and unrelated account cannot read DMs or private media',async()=>{
   for(const token of [anon,b.token])for(const table of ['app_messages','app_media_assets']) {
    const r=await fetch(base+`/rest/v1/${table}?select=*`,{headers:headers(token)});const value=await r.json();
