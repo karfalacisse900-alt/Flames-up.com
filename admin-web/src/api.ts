@@ -13,7 +13,7 @@ import type {
   VoiceReview,
 } from './types';
 
-const DEFAULT_API_BASE = 'https://api.flames-up.com/api';
+const DEFAULT_API_BASE = 'https://flames-up-api.karfalacisse900.workers.dev/api';
 const DEFAULT_TIMEOUT_MS = 12000;
 
 export const ADMIN_TOKEN_KEY = 'captro.admin.token';
