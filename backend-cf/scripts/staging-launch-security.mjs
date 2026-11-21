@@ -115,6 +115,28 @@ try {
    await req(base+'/rest/v1/app_blocks?blocker_id=eq.'+blocker+'&blocked_id=eq.'+blocked,{method:'DELETE',headers:admin()},[200,204]);
   }
  });
+ await check('a real Club message report reaches the moderator queue and removes only that message',async()=>{
+  const group=randomUUID(),club=randomUUID(),messageId=randomUUID(),otherId=randomUUID();
+  const [post]=await insert('app_posts',{legacy_post_id:randomUUID(),app_user_id:a.id,user_id:a.id,
+   title:'Disposable Club fixture',visibility:'public',status:'active',post_type:'club'});
+  await insert('app_group_chats',{id:group,created_by:a.id,name:'Disposable Club'});
+  await insert('app_group_chat_members',[{id:randomUUID(),group_id:group,user_id:a.id,role:'owner'},
+   {id:randomUUID(),group_id:group,user_id:b.id,role:'member'}]);
+  await insert('app_purchasables',{id:club,post_id:post.id,creator_id:a.id,creator_app_user_id:a.id,
+   content_type:'club',fulfillment_type:'membership',payment_model:'free',status:'active',title:'Disposable Club',private_config:{group_chat_id:group}});
+  await insert('app_group_messages',[{id:messageId,group_id:group,sender_id:a.id,body:'Exact Club message fixture'},
+   {id:otherId,group_id:group,sender_id:a.id,body:'Unreported message fixture'}]);
+  const created=await call('/reports',b.token,'POST',{target_type:'club_message',target_id:messageId,reason:'harassment',hide_content:false});
+  const [report]=await req(base+'/rest/v1/app_reports?id=eq.'+created.id,{headers:admin()});
+  assert.equal(report.target_id,messageId);assert.equal(report.target_owner_user_id,a.id);
+  await insert('app_admin_roles',{user_id:b.id,role:'moderator'});
+  const detail=await call('/admin/reports/'+report.id,b.token);assert.ok(JSON.stringify(detail).includes('Exact Club message fixture'));
+  await call('/admin/console/operations',b.token,'POST',{id:randomUUID(),action:'remove_reported_content',
+   target:report.id,version:report.admin_version,reason:'Staging exact Club removal'});
+  const visible=await req(base+'/rest/v1/app_group_messages?group_id=eq.'+group,{headers:headers(b.token)});
+  assert.deepEqual(visible.map(m=>m.id),[otherId]);
+  await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
+ });
  await check('rate limits reject spam on Notes, replies, messages and uploads before any content is written',async()=>{
   await req(base+'/rest/v1/app_users?id=eq.'+b.id,{method:'PATCH',headers:admin(),body:JSON.stringify({phone_verified:true})},[200,204]);
   for(const [path,count] of [['/posts',35],['/tea/conversations',25],['/tea/conversations/'+note+'/replies',25],['/messages',50],['/media/upload-intent',85]]) {
