@@ -24,6 +24,7 @@ Already fixed before this pass: 120-second Notes freshness, shared account-scope
 
 - Local backend suite: **472/472 passed**, approximately **40.4 seconds**. Includes legacy Favorites, authorization, reporting, moderator version/idempotency, blocking, spam limits, cleanup checkpoint/retry and disabled-payment fixtures. This is not a live-charge test.
 - Staging run **44941218363**: **7 real checks passed**, with two disposable accounts and signed-out requests. DM/private-media record isolation, unauthorized Note edits/admin actions, exact-item reports and moderator removal/replay, ordinary-member bidirectional Club blocking, concurrent spam rejection, deletion reauthentication/immediate hiding/session revocation. No real users' private data used.
+- Additional staging run **44943517246** passed **8 checks**, adding the exact public 290.1 `/library/save` and `/library/saved` routes against current Favorites. A legacy collection was preserved, not duplicated on re-read, invisible to the other account, and old-client unsave retained the original post. This is backend old-client compatibility, not an actual installed-app upgrade.
 - Permanent provider cleanup and private CDN/R2 byte access remain unverified. The cleanup manifest gate remains off; do not enable destructive deletion without inventory and financial-retention review.
 
 ## Health monitoring
@@ -67,6 +68,7 @@ No physical-device cold-launch, profile-open, Home hitch, FPS, memory, or slow-W
 - `scripts/app-store/launch-health.mjs`
 - `scripts/app-store/launch-readiness-audit.mjs`
 - `backend-cf/tests/launch_health.test.mjs`
+- `backend-cf/scripts/staging-launch-security.mjs`
 - This report.
 
-Internal archive run 44943239751 was started after successful same-native-source validation 44941216139. Apple availability will be appended once verified. No public release is authorized.
+Archive attempt 44943239751 stopped before building because the existing release gate requires both phone stages, whereas successful validation 44941216139 used only iPhone 13 mini. No gate was weakened. Run 44943360722 repeats the same 110 tests on both required devices; its results and the subsequent archive/Apple status will be appended. No public release is authorized.
