@@ -20,6 +20,7 @@ async function fixture(){
  insert into app_group_messages(id,group_id,sender_id,body) values('legacy','group','member','Old message');
  `);
  await db.exec(readFileSync(new URL('../../supabase/migrations/20261115015247_tea_club_spaces.sql',import.meta.url),'utf8'));
+ await db.exec(readFileSync(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8').split('-- Resolve exact report evidence')[0]);
  const call=async(actor,action,data={},club=id(1))=>(await db.query('select captro_tea_club($1,$2,$3,$4) result',[actor,club,action,JSON.stringify(data)])).rows[0].result;
  return {db,call};
 }
@@ -160,4 +161,28 @@ test('canonical approval, removed messages, foreign rooms and concurrent writes 
   await db.exec("update app_users set metadata='{\"status\":\"suspended\"}' where id='member'");
   await assert.rejects(call('member','overview'),/FORBIDDEN/);
  }finally{await db.close();}
+});
+
+
+test('ordinary blocked members disappear from history, quotes, pins and links in both directions', async()=>{
+ const {db,call}=await fixture();try{
+  await db.exec("insert into app_users(id,full_name,username) values('reader','Reader','reader'); insert into app_group_chat_members values('d','group','reader','member');");
+  await call('owner','send',{id:id(80),body:'Visible reply',quote:'legacy'});
+  await call('member','send',{id:id(81),body:'https://example.com/private'});
+  await call('owner','saveLink',{id:id(82),title:'Saved',url:'https://example.com/private',message:id(81)});
+  await call('owner','pin',{message:'legacy',version:1});
+  await db.exec("insert into app_blocks values('reader','member')");
+  const rows=await call('reader','messages');
+  assert.equal(rows.length,1);assert.equal(rows[0].id,id(80));assert.equal(rows[0].quote,null);
+  assert.equal((await call('reader','overview')).pin,null);
+  assert.deepEqual(await call('reader','message',{message:'legacy'}),[]);
+  assert.deepEqual(await call('reader','links'),[]);
+  assert.equal((await call('reader','members')).some(m=>m.id==='member'),false);
+  await assert.rejects(call('reader','send',{id:id(83),body:'Cannot quote blocked',quote:'legacy'}),/UNAVAILABLE/);
+  await assert.rejects(call('reader','messages',{through:'legacy'}),/UNAVAILABLE/);
+  await db.exec("delete from app_blocks;insert into app_blocks values('member','reader')");
+  assert.equal((await call('reader','messages')).length,1);
+  await db.exec("delete from app_blocks;update app_users set metadata=jsonb_build_object('status','suspended') where id='member'");
+  assert.equal((await call('reader','messages')).length,1);
+ } finally {await db.close();}
 });

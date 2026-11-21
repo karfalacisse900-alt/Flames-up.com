@@ -23,5 +23,5 @@ export function detailFavorites(details,favorites) {
  assert.match(details,/CaptroFavoriteMenuAction\(post: model\.post, store: model\.api\.favorites\)/);
  const menu=favorites.slice(favorites.indexOf('struct CaptroFavoriteMenuAction'),favorites.indexOf('private struct FavoritePressControl'));
  assert.match(menu,/await store\.toggle\(post\)/);assert.match(menu,/store\.isSaved\(post\)/);
- assert.match(menu,/\.disabled\(store\.busy\.contains\(post\.id\)\)/);
+ assert.match(menu,/\.disabled\(!store\.canToggle\(postID: post\.id\)\)/);
 }

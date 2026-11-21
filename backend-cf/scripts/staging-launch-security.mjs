@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {resolve,join} from 'node:path';
+import {randomUUID,randomBytes} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {setTimeout as sleep} from 'node:timers/promises';
+const ref='ylytxuvabfsqmaimdbte',base=`https://${ref}.supabase.co`,api='http://127.0.0.1:8788/api';
+assert.equal(process.env.GITHUB_ACTIONS,'true');
+const evidence=[],users=[];let worker,service,anon;
+async function req(url,init={},statuses=[200]) {
+ const r=await fetch(url,{...init,signal:AbortSignal.timeout(60000)});const body=await r.json().catch(()=>null);
+ if(!statuses.includes(r.status))throw Error(`${new URL(url).pathname}: HTTP ${r.status} ${String(body?.code??body?.error_code??'').slice(0,80)}`);
+ return body;
+}
+const management=(path,body)=>req(`https://api.supabase.com/v1/projects/${ref}/${path}`,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.SUPABASE_ACCESS_TOKEN,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+const sql=query=>management('database/query',{query});
+const headers=token=>({apikey:anon,Authorization:'Bearer '+token,'Content-Type':'application/json'});
+const admin=()=>({...headers(service),apikey:service,Prefer:'return=representation'});
+const insert=(table,body)=>req(base+'/rest/v1/'+table,{method:'POST',headers:admin(),body:JSON.stringify(body)},[201]);
+const call=(path,token,method='GET',body,statuses=[200])=>req(api+path,{method,headers:headers(token??anon),...(body?{body:JSON.stringify(body)}:{})},statuses);
+async function check(name,fn){await fn();evidence.push(name);console.log('PASS '+name);}
+try {
+ const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
+ if(state.n===0){
+  let schema=await readFile(join(process.env.RUNNER_TEMP,'captro-schema.sql'),'utf8');
+  assert.ok(schema.includes('app_messages')&&schema.includes('captro_tea_club'));
+  assert.ok(!/^COPY |^INSERT INTO /m.test(schema),'Schema only, never production rows');
+  schema=schema.replace(/^\\.*$/gm,'').replace(/CREATE SCHEMA ("?\w+"?);/g,'CREATE SCHEMA IF NOT EXISTS $1;');
+  await sql('begin;'+schema+'commit;');console.log('Initialized empty staging with production DDL only.');
+ }
+ await sql(await readFile(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8'));
+ const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
+ assert.ok(service&&anon,'Staging legacy API keys required');
+ const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
+ const config={name:'captro-staging-security',main:resolve('src/index.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
+  d1_databases:[{binding:'DB',database_name:'ephemeral-security',database_id:'00000000-0000-0000-0000-000000000001'}],
+  kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
+  vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
+ await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
+ await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
+ worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--local','--ip','127.0.0.1','--port','8788'],{stdio:['ignore','ignore','ignore'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
+ let ready=false;for(let i=0;i<60;i++){ready=await fetch(api,{signal:AbortSignal.timeout(1000)}).then(r=>r.ok).catch(()=>false);if(ready)break;await sleep(1000);}assert.ok(ready,'Local candidate Worker starts');
+ for(const label of ['a','b']) {
+  const email=`captro-readiness-${randomUUID()}@example.com`,password=randomBytes(24).toString('hex');
+  const u=await req(base+'/auth/v1/admin/users',{method:'POST',headers:admin(),body:JSON.stringify({email,password,email_confirm:true})},[200,201]);users.push({...u,email,password});
+  const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+  users.at(-1).token=session.access_token;
+  await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
+ }
+ const [a,b]=users,note=randomUUID(),reply=randomUUID(),message=randomUUID(),media=randomUUID();
+ await insert('app_tea_conversations',{id:note,author_id:a.id,title:'Disposable security fixture',body:'Private test evidence.',links:[]});
+ await insert('app_tea_replies',{id:reply,conversation_id:note,author_id:a.id,body:'Exact reply evidence.'});
+ await insert('app_messages',{id:message,sender_id:a.id,receiver_id:a.id,body:'Only account A may read this.'});
+ await insert('app_media_assets',{id:media,user_id:a.id,media_type:'image',storage_provider:'test',storage_key:'fixture-only',private_url:'https://example.invalid/private-test'});
+ await check('signed-out and unrelated account cannot read DMs or private media',async()=>{
+  for(const token of [anon,b.token])for(const table of ['app_messages','app_media_assets']) {
+   const r=await fetch(base+`/rest/v1/${table}?select=*`,{headers:headers(token)});const value=await r.json();
+   assert.ok([401,403].includes(r.status)||(r.ok&&Array.isArray(value)&&value.length===0),table+' denied');
+  }
+ });
+ await check('Note ownership and admin endpoints reject unrelated and signed-out actors',async()=>{
+  for(const token of [null,b.token]) {
+   await call('/admin/reports',token,'GET',null,[401,403]);
+   await call('/tea/conversations/'+note,token,'PUT',{title:'Unauthorized',body:'Changed',links:[],version:1},[401,403,404]);
+  }
+  const [row]=await req(base+'/rest/v1/app_tea_conversations?id=eq.'+note,{headers:admin()});assert.equal(row.title,'Disposable security fixture');
+ });
+ await check('reports retain the exact Note and reply in the existing queue',async()=>{
+  for(const [type,id] of [['tea_note',note],['tea_reply',reply]]) {
+   const result=await call('/reports',b.token,'POST',{target_type:type,target_id:id,reason:'harassment',details:'Disposable staging report',hide_content:false});
+   assert.ok(result.id);const [row]=await req(base+'/rest/v1/app_reports?id=eq.'+result.id,{headers:admin()});assert.equal(row.target_id,id);assert.equal(row.target_owner_user_id,a.id);
+  }
+ });
+ await check('moderator sees exact reported evidence and removes it',async()=>{
+  await insert('app_admin_roles',{user_id:b.id,role:'moderator'});
+  const [report]=await req(base+'/rest/v1/app_reports?target_id=eq.'+reply,{headers:admin()});
+  const detail=await call('/admin/reports/'+report.id,b.token);assert.ok(JSON.stringify(detail).includes('Exact reply evidence.'));
+  await call('/admin/reports/'+report.id+'/action',b.token,'POST',{action:'remove_content',reason:'Staging removal test'});
+  const [row]=await req(base+'/rest/v1/app_tea_replies?id=eq.'+reply,{headers:admin()});assert.equal(row.status,'removed');
+  await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
+ });
+ await check('deletion requires reauthentication, hides content and denies the old session',async()=>{
+  await call('/account/delete',a.token,'POST',{confirmation:'DELETE'},[401]);
+  const result=await call('/account/delete',a.token,'POST',{confirmation:'DELETE',password:a.password});assert.equal(result.deletion_pending,true);
+  await call('/tea/conversations/'+note,b.token,'GET',null,[403,404]);
+  await call('/conversations',a.token,'GET',null,[401,403]);
+ });
+ console.log(JSON.stringify({passed:evidence,notVerified:['physical iPhone','permanent scheduled cleanup (production gate remains blocked)','private media byte delivery','live payments','new Stream upload']}));
+} finally {
+ worker?.kill('SIGTERM');
+ if(service)for(const u of users){
+  // Only this run's disposable staging identities and content. Never production.
+  for(const [table,filter] of [['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
+  await fetch(base+'/rest/v1/app_users?id=eq.'+u.id,{method:'DELETE',headers:admin()});
+  await fetch(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()});
+ }
+}

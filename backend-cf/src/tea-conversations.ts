@@ -117,6 +117,7 @@ export function noteApplicationInput(value: any) {
 }
 
 type Dependencies = {
+  screen?: (c: any, text: string, surface: string) => Promise<any>;
   auth: any; optionalAuth: any;
   authors?: (c: any, value: any) => Promise<any>;
   listings?: (c: any, ids: string[]) => Promise<Map<string, {state: string; entry?: any}>>;
@@ -190,6 +191,14 @@ export function mountTeaConversations(api: any, deps: Dependencies) {
           return c.json(await deps.rpc(c,'captro_tea_note_apply',{p_actor:viewer,p_id:id,p_request:data.requestID,p_version:data.version,p_answers:data.answers}));
         }
         const data: any = discussionInput(action, raw);
+        if (deps.screen && ['create','edit','reply'].includes(action)) {
+          if (action !== 'create') {
+            const current = await deps.rpc(c,'captro_tea_read',{p_viewer:viewer,p_kind:'detail',p_id:id});
+            if (action === 'edit' && current?.author?.id !== viewer) throw new Error('TEA_DISCUSSION_FORBIDDEN');
+          }
+          const denied = await deps.screen(c, [data.title, data.body].filter(Boolean).join('\n'), 'tea_' + action);
+          if (denied) return denied;
+        }
         if (data.primaryAction?.kind === 'listing') {
           const key = listingKey(data.primaryAction);
           const availability = deps.listings ? (await deps.listings(c,[key])).get(key) : null;

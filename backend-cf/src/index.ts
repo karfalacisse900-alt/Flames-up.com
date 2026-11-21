@@ -1,3 +1,5 @@
+import { validAgeConsent } from './age-consent';
+import { teaReportTables, resolveTeaReport, screenTeaWrite } from './tea-safety';
 import { teaAuthorPhotos } from './tea-authors';
 import { mountAccountBadges } from './account-badges';
 import { makeBusinessOrdering } from './business-ordering';
@@ -3427,6 +3429,7 @@ const REPORT_REASONS = new Set([
 ]);
 
 const REPORT_TARGET_TYPES = new Set([
+  ...Object.keys(teaReportTables),
   'post',
   'comment',
   'profile',
@@ -4073,6 +4076,12 @@ async function supabaseResolveReportTarget(
   };
 
   try {
+    if (teaReportTables[type]) {
+      const actor = await getSupabaseAppUserRowByAnyId(c, reporterId);
+      if (!actor) return {ok:false,status:404,detail:'Reported content was not found.'};
+      return await resolveTeaReport((name, body) => supabaseAdminRpc(c,name,body), actor.id, type, reportedId);
+    }
+
     if (type === 'post' || type === 'discover_post') {
       const [post] = await supabaseReadVisiblePosts(c, reporterId, { postId: reportedId, limit: 1 });
       if (!post) {
@@ -12566,6 +12575,8 @@ async function findOrCreateSupabaseAppUser(c: any, payload: any, extras: any = {
   }
   if (rows[0]) return supabaseAppUserToLegacyUser(rows[0]);
 
+  const ageConsent = termsAcceptanceFromBody(extras);
+  if (!ageConsent) throw new Error('AGE_TERMS_REQUIRED');
   const appUserId = supabaseUserId;
   const desiredUsername = requestedUsernameCheck.ok ? requestedUsernameCheck.username : pendingUsernameForUser(appUserId);
   const username = await ensureUniqueSupabaseUsername(c, desiredUsername, appUserId);
@@ -12584,6 +12595,7 @@ async function findOrCreateSupabaseAppUser(c: any, payload: any, extras: any = {
     counts: { followers_count: 0, following_count: 0, posts_count: 0 },
     profile: { language: normalizeLanguage(extras.language), phone_verified: false },
     metadata: {
+      ...termsAcceptanceMetadata(ageConsent),
       source: 'supabase_auth_primary',
       status: 'active',
       oauth_provider: authProvider,
@@ -13138,6 +13150,7 @@ async function signInSupabaseVerifiedOAuth(c: any, input: {
     profile_image: profileImage,
     auth_provider: input.provider,
     oauth_subject: subject,
+    termsVersion: input.termsVersion, termsAcceptedAt: input.termsAcceptedAt,
   });
   await recordTermsAcceptance(c, session.user, authResult.user.id, termsAcceptanceFromBody(input), `${input.provider}_oauth_verified_bridge`);
   return { supabaseSession, user: session.user };
@@ -13213,7 +13226,7 @@ function toPgTime(value: unknown): string | null {
 function termsAcceptanceFromBody(body: any): { version: string; acceptedAt: string } | null {
   const version = cleanText(body?.terms_version || body?.termsVersion, 60);
   const acceptedAt = toPgTime(body?.terms_accepted_at || body?.termsAcceptedAt);
-  if (!version || !acceptedAt) return null;
+  if (!acceptedAt || !validAgeConsent(version,acceptedAt)) return null;
   return { version, acceptedAt };
 }
 
@@ -13223,6 +13236,7 @@ function termsAcceptanceMetadata(acceptance: { version: string; acceptedAt: stri
     captro_terms_version: acceptance.version,
     captro_terms_accepted_at: acceptance.acceptedAt,
     captro_terms_source: 'ios_auth_gate',
+    captro_minimum_age_attested: '16',
   };
 }
 
@@ -15047,6 +15061,7 @@ api.post('/auth/supabase', async (c) => {
   } catch (error: any) {
     const code = getErrorCode(error);
     if (code === 'SUPABASE_NOT_CONFIGURED') return c.json({ detail: 'Supabase auth is not configured on the backend.' }, 503);
+    if (code === 'AGE_TERMS_REQUIRED') return c.json({code,detail:'Confirm that you are 16 or older and accept Captro’s Terms and Community Guidelines.'},400);
     if (code === 'SUPABASE_TOKEN_REQUIRED') return c.json({ detail: 'Supabase access token is required.' }, 400);
     if (code === 'EMAIL_REQUIRED') return c.json({ detail: 'Supabase account email is required.' }, 400);
     if (code === 'ACCOUNT_DISABLED') return c.json({ detail: 'This account cannot be used.' }, 403);
@@ -15073,6 +15088,7 @@ api.post('/auth/register', async (c) => {
     const unknown = rejectUnknownFields(c, body, ['email', 'password', 'username', 'full_name', 'fullName', 'terms_version', 'termsVersion', 'terms_accepted_at', 'termsAcceptedAt']);
     if (unknown) return unknown;
     const termsAcceptance = termsAcceptanceFromBody(body);
+    if (!termsAcceptance) return c.json({code:'AGE_TERMS_REQUIRED',detail:'Confirm that you are 16 or older and accept Captro’s Terms and Community Guidelines.'},400);
     const email = normalizeOptionalEmail(body.email);
     const password = String(body.password || '');
     const username = normalizeOptionalName(body.username);
@@ -15140,6 +15156,7 @@ api.post('/auth/register', async (c) => {
         full_name: fullName,
         provider: 'email',
         provider_user_id: authResult.user.id,
+        termsVersion: termsAcceptance.version, termsAcceptedAt: termsAcceptance.acceptedAt,
       });
     } catch (insertError) {
       if (authResult.created) await deleteSupabaseAuthUser(c, authResult.user.id);
@@ -15412,6 +15429,7 @@ api.post('/auth/oauth/google', async (c) => {
     const unknown = rejectUnknownFields(c, body, ['id_token', 'idToken', 'access_token', 'accessToken', 'nonce', 'raw_nonce', 'rawNonce', 'terms_version', 'termsVersion', 'terms_accepted_at', 'termsAcceptedAt']);
     if (unknown) return unknown;
     const termsAcceptance = termsAcceptanceFromBody(body);
+    if (!termsAcceptance) return c.json({code:'AGE_TERMS_REQUIRED',detail:'Confirm that you are 16 or older and accept Captro’s Terms and Community Guidelines.'},400);
     const id_token = String(body.id_token || body.idToken || '');
     if (!id_token) return c.json({ detail: 'Google sign in did not return a credential.', code: 'GOOGLE_CREDENTIAL_MISSING' }, 400);
 
@@ -15471,6 +15489,7 @@ api.post('/auth/oauth/apple', async (c) => {
     const unknown = rejectUnknownFields(c, body, ['id_token', 'idToken', 'email', 'full_name', 'fullName', 'apple_user', 'appleUser', 'nonce', 'raw_nonce', 'rawNonce', 'terms_version', 'termsVersion', 'terms_accepted_at', 'termsAcceptedAt']);
     if (unknown) return unknown;
     const termsAcceptance = termsAcceptanceFromBody(body);
+    if (!termsAcceptance) return c.json({code:'AGE_TERMS_REQUIRED',detail:'Confirm that you are 16 or older and accept Captro’s Terms and Community Guidelines.'},400);
     const idToken = String(body.id_token || body.idToken || '');
     if (!idToken) return c.json({ detail: 'Apple sign in did not return a credential.', code: 'APPLE_CREDENTIAL_MISSING' }, 400);
     const rawNonce = cleanText(body.nonce || body.raw_nonce || body.rawNonce, 512);
@@ -18783,6 +18802,9 @@ async function supabaseDirectMessageRows(c: any, firstUserId: string, secondUser
 async function supabaseGroupMessageRows(c: any, groupId: string, input: { limit: number; before?: string; after?: string }) {
   const limit = clampNumber(input.limit, 1, 100, 80);
   const filters: Record<string, string> = { group_id: postgrestEqFilter(groupId), tea_room_id: 'is.null' };
+  const blocked = await supabaseBlockedUserIds(c,getUserId(c));
+  filters['media->>removed_at'] = 'is.null';
+  if (blocked.size) filters.sender_id = 'not.' + postgrestInFilter([...blocked]);
   const after = cleanText(input.after || '', 80);
   const before = cleanText(input.before || '', 80);
   if (after) filters.created_at = `gt.${after}`;
@@ -18884,7 +18906,7 @@ api.get('/conversations', authMiddleware, async (c) => {
       }).catch(() => []),
       supabaseAdminQueryRows(c, 'app_group_messages', {
         select: '*',
-        filters: { group_id: postgrestInFilter(groupIds), tea_room_id: 'is.null' },
+        filters: { group_id: postgrestInFilter(groupIds), tea_room_id: 'is.null', 'media->>removed_at':'is.null', ...(blockedIds.size ? {sender_id:'not.'+postgrestInFilter([...blockedIds])} : {}) },
         order: 'created_at.desc',
         limit: Math.max(100, groupIds.length * 20),
       }).catch(() => []),
@@ -19203,8 +19225,9 @@ api.get('/group-chats/:groupId/messages', authMiddleware, async (c) => {
   ]);
   const group = groups[0];
   if (!group) return c.json({ detail: 'Group not found' }, 404);
+  const blockedIds = await supabaseBlockedUserIds(c,userId);
   const users = await supabaseUsersByAnyIds(c, members.map((member: any) => publicId(member.user_id, 120)).filter(Boolean));
-  const memberProfiles = members.map((member: any) => {
+  const memberProfiles = members.filter(member => !blockedIds.has(publicId(member.user_id,120))).map((member: any) => {
     const memberId = publicId(member.user_id, 120);
     const profile = users.get(memberId) || {};
     return {
@@ -19234,7 +19257,7 @@ api.get('/group-chats/:groupId/messages', authMiddleware, async (c) => {
     group: {
       ...group,
       activity,
-      pinned_message: cleanText(metadata.pinned_message, 240) || null,
+      pinned_message: blockedIds.size ? null : cleanText(metadata.pinned_message, 240) || null,
       member_count: members.length,
       active_count: presence ? presence.filter(isPresenceOnline).length : null,
       members: memberProfiles,
@@ -20374,6 +20397,7 @@ async function teaResponseAuthors(c: any, value: any) {
 }
 
 mountTeaConversations(api, {
+  screen: (c,text,surface) => screenTeaWrite(c,text,surface,(value,kind) => screenCaptroText(c.env,value,{surface:kind})),
   authors: teaResponseAuthors,
   listings: (c, ids) => teaNoteListings(teaDependencies(c, getUserId(c)), ids),
   auth: authMiddleware, optionalAuth: teaAuth,
@@ -20390,6 +20414,7 @@ mountTeaConversations(api, {
 });
 
 mountTeaClubs(api, {
+  screen: (c,text,surface) => screenTeaWrite(c,text,surface,(value,kind) => screenCaptroText(c.env,value,{surface:kind})),
   authors: teaResponseAuthors,
   auth: authMiddleware,
   viewer: async c => {
@@ -23041,6 +23066,16 @@ async function supabaseEnrichAdminReportRows(c: any, reports: any[]): Promise<an
   if (!reports.length) return [];
   const evidenceAdmin=await getAdminContext(c);
   const canReadMessages=!!evidenceAdmin&&adminCan(evidenceAdmin.role,'messages:reported:read');
+  // Exact reported bodies only; private club messages retain the existing
+  // reported-message permission. Do not expose surrounding history or quotes.
+  const teaEvidence = new Map<string,any>();
+  await Promise.all(Object.entries(teaReportTables).map(async ([type,table]) => {
+    if (type === 'club_message' && !canReadMessages) return;
+    const ids = reports.filter(r => r.target_type === type).map(r => publicId(r.target_id,160));
+    if (!ids.length) return;
+    const rows = await supabaseAdminQueryRows(c,table,{select:'id,body',filters:{id:postgrestInFilter(ids)}});
+    rows.forEach(row => teaEvidence.set(type+':'+row.id,row));
+  }));
   const reporterIds = reports.map((row) => publicId(row?.reporter_id, 120)).filter(Boolean);
   const ownerIds = reports.map((row) => publicId(row?.target_owner_user_id, 120)).filter(Boolean);
   const postIds = new Set<string>();
@@ -23110,6 +23145,7 @@ async function supabaseEnrichAdminReportRows(c: any, reports: any[]): Promise<an
     const media = post ? supabaseAppPostMedia(post) : { mediaUrls: [], mediaTypes: [], mediaDimensions: [] };
     return {
       ...report,
+      target_preview: teaEvidence.get(targetType+':'+targetId)?.body || '',
       reported_id: targetId,
       reported_type: targetType,
       report_type: targetType,
@@ -23985,7 +24021,20 @@ api.post('/admin/reports/:reportId/action', authMiddleware, async (c) => {
       const type = reportTargetType(report);
       if (supabasePrimaryConfigured(c)) {
         const ts = now();
-        if ((type === 'post' || type === 'discover_post') && (report.post_id || report.target_id || report.reported_id)) {
+        if (teaReportTables[type]) {
+          const id = publicId(report.target_id,160);
+          const table = teaReportTables[type];
+          const patch: any = {status:'removed'};
+          if (type === 'club_message') {
+            const [message] = await supabaseAdminQueryRows(c,table,{select:'id,media',filters:{id:postgrestEqFilter(id)},limit:1});
+            if (!message) return c.json({detail:'Reported message not found.'},404);
+            delete patch.status;
+            patch.media = {...parseJsonObject(message.media),removed_at:ts,removed_by:admin.userId,removal_reason:reason};
+          }
+          await supabaseAdminPatchRows(c,table,{id:postgrestEqFilter(id)},patch);
+          await writeAdminAuditLog(c,admin,{actionType:'content_removed_from_report',targetType:type,targetId:id,
+            targetUserId:report.target_owner_user_id || '',reason,note,afterState:{status:'removed'}});
+        } else if ((type === 'post' || type === 'discover_post') && (report.post_id || report.target_id || report.reported_id)) {
           const postId = report.post_id || report.target_id || report.reported_id;
           const identity = await supabaseResolvePostIdentity(c, postId);
           let existingPostRows: any[] = [];

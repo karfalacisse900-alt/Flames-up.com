@@ -3,6 +3,10 @@ name: Native iOS TestFlight
 on:
   workflow_dispatch:
     inputs:
+      staging_security_probe:
+        description: Test two disposable accounts against schema-only staging; no production data or payments
+        type: boolean
+        default: false
       runner:
         description: Standard Mac build runner (same signing and verification)
         type: choice
@@ -44,6 +48,32 @@ env:
   SCHEME: Captro
 
 jobs:
+  staging-security:
+    if: ${{ inputs.staging_security_probe == true && inputs.read_testflight_status == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+      - run: npm ci
+        working-directory: backend-cf
+      - name: Copy schema only for the empty staging project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: supabase db dump --project-ref "$SUPABASE_PROJECT_REF" --schema public,private --file "$RUNNER_TEMP/captro-schema.sql"
+      - name: Exercise staging authorization and deletion with disposable accounts
+        working-directory: backend-cf
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/staging-launch-security.mjs
   support-return-signing:
     if: ${{ inputs.configure_support_links == true && inputs.read_testflight_status != true }}
     runs-on: ubuntu-latest
