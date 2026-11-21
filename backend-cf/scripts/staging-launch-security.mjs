@@ -67,10 +67,11 @@ try {
   const fixturePath=join(dir,'fixture.bin');
   await writeFile(fixturePath,bytes);
   const local=(args)=>promisify(execFile)(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),...args,'--local','--config',join(dir,'wrangler.json')]);
+  const run=statement=>local(['d1','execute','DB','--command',statement]);
+  await run('CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY)');
   const mediaUrl=api+'/media/'+objectId;
   assert.equal((await fetch(mediaUrl)).status,404); // Initializes the same backup schema as a normal read.
   await local(['r2','object','put','fixture-backups/'+objectId,'--file',fixturePath]);
-  const run=statement=>local(['d1','execute','DB','--command',statement]);
   await run("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY,sender_id TEXT,receiver_id TEXT)");
   await run(`INSERT INTO messages(id,sender_id,receiver_id) VALUES('${messageId}','${a.id}','${a.id}')`);
   await run(`INSERT INTO media_backups(id,user_id,message_id,media_kind,provider,r2_key,created_at,updated_at)

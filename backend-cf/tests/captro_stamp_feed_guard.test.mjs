@@ -320,7 +320,7 @@ test('composer reuses structured forms while Tea owns the eligible activity choi
   assert.match(composer, /stampType: hasSelectedStamp \? selectedStampKind\.rawValue : nil/);
   assert.match(composer, /postType: selectedStampKind\.backendPostType/);
   assert.doesNotMatch(composer, /More ways to create|stampChoiceRows/);
-  assert.match(readIOS('Screens/CaptroTeaView.swift'), /activityChoices = \[\.club, \.event, \.meetup, \.deal\]\.filter/);
+  assert.match(readIOS('Screens/CaptroTeaView.swift'), /activityChoices = \[\.club, \.deal, \.event, \.meetup\]\.filter/);
   assert.match(composer, /creationCapabilities\?\.structuredTypes\.contains/);
   assert.match(composer, /fullScreenCover\(isPresented: presentationBinding\(\.structured\)/);
 });
