@@ -78,15 +78,34 @@ checks(check_id, passed) as (
   select 'group_select_policies', not exists (
     select 1 from (values ('app_group_chats', 'id'), ('app_group_chat_members', 'group_id'), ('app_group_messages', 'group_id')) t(name, column_name)
     where (select count(*) from pg_catalog.pg_policies p
-      where p.schemaname = 'public' and p.tablename = t.name and p.cmd in ('ALL', 'SELECT')) <> 1
+      where p.schemaname = 'public' and p.tablename = t.name and p.cmd in ('ALL', 'SELECT')) <> 2
       or not exists (
         select 1 from pg_catalog.pg_policies p where p.schemaname = 'public' and p.tablename = t.name
-          and p.cmd = 'SELECT' and p.roles = array['authenticated']::name[]
+          and p.cmd = 'SELECT' and p.permissive = 'PERMISSIVE' and p.roles = array['authenticated']::name[]
           and regexp_replace(p.qual, '[\s()]', '', 'g') in (
             'private.captro_is_group_member' || t.column_name || '::text',
             'private.captro_is_group_member' || t.column_name
           )
       )
+      or not exists (
+        select 1 from pg_catalog.pg_policies p where p.schemaname = 'public' and p.tablename = t.name
+          and p.cmd = 'SELECT' and p.permissive = 'RESTRICTIVE' and p.roles = array['authenticated']::name[]
+          and regexp_replace(p.qual, '[\s()]', '', 'g') = case t.name
+            when 'app_group_messages' then 'media->>''removed_at''::textISNULLANDprivate.captro_group_author_visiblesender_id'
+            when 'app_group_chat_members' then 'private.captro_group_author_visibleuser_id'
+            when 'app_group_chats' then 'NULLIFmetadata->>''pinned_message''::text,''''::textISNULLORNOTprivate.captro_viewer_has_blocks'
+          end
+      )
+  )
+  and not exists (
+    select 1 from (values ('private.captro_group_author_visible(text)'), ('private.captro_viewer_has_blocks()')) f(signature)
+    where not exists (
+      select 1 from pg_catalog.pg_proc p where p.oid = pg_catalog.to_regprocedure(f.signature)
+        and p.prosecdef and 'search_path=""' = any(p.proconfig)
+        and position('private.captro_current_app_user_id()' in p.prosrc) > 0
+        and pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        and not pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+    )
   )
   union all
   select 'push_rpc_service_only', exists (

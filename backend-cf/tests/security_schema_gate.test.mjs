@@ -84,15 +84,20 @@ test('actual SQL rejects pre-hardening schema and later privilege, RLS, policy, 
       await db.exec(readFileSync(new URL(`../../supabase/migrations/${filename}`, import.meta.url), 'utf8'));
       await db.query('insert into supabase_migrations.schema_migrations(version) values ($1)', [filename.split('_')[0]]);
     }
+    assert.equal((await check()).find(row => row.check_id === 'group_select_policies').passed, false);
+    await db.exec("create table app_blocks(blocker_id text,blocked_id text); alter table app_group_messages add column media jsonb default '{}'; alter table app_group_chats add column metadata jsonb default '{}'");
+    const safety = readFileSync(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql', import.meta.url), 'utf8');
+    await db.exec(safety.slice(0, safety.indexOf('create or replace function public.captro_tea_club(')));
+    await db.exec(readFileSync(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql', import.meta.url), 'utf8'));
     validateSecuritySchema(await check());
     // Actual disposable-role requests, not only catalog assertions. No customer rows.
     await db.exec(`create or replace function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
       insert into app_users values ('a','00000000-0000-4000-8000-000000000001','{}'),
         ('b','00000000-0000-4000-8000-000000000002','{}'),('c','00000000-0000-4000-8000-000000000003','{}');
-      insert into app_group_chats values('private-group','a');
+      insert into app_group_chats(id,created_by) values('private-group','a');
       insert into app_group_chat_members values('m1','private-group','a','owner'),('m2','private-group','b','member');
-      insert into app_group_messages values('g1','private-group','a','fixture-only');
+      insert into app_group_messages(id,group_id,sender_id,body) values('g1','private-group','a','fixture-only');
       insert into app_messages values('d1','a','b','fixture-only');
       insert into app_media_assets values('asset-a','a','pending','pending','{}');`);
     for(const [uid,expected] of [['00000000-0000-4000-8000-000000000001',1],['00000000-0000-4000-8000-000000000002',1],['00000000-0000-4000-8000-000000000003',0]]) {
@@ -118,6 +123,10 @@ test('actual SQL rejects pre-hardening schema and later privilege, RLS, policy, 
       ['grant truncate on app_messages to anon', 'client_ddl_privileges_denied'],
       ['alter table app_media_assets disable row level security', 'required_rls_enabled'],
       ['create policy bypass on app_group_messages for select to authenticated using (true)', 'group_select_policies'],
+      ['drop policy "blocked group authors stay private" on app_group_messages', 'group_select_policies'],
+      ['alter policy "blocked group members stay private" on app_group_chat_members using (true)', 'group_select_policies'],
+      ['drop policy "unattributed group pins stay private" on app_group_chats; create policy "unattributed group pins stay private" on app_group_chats for select to authenticated using (nullif(metadata->>\'pinned_message\',\'\') is null or not private.captro_viewer_has_blocks())', 'group_select_policies'],
+      ['grant execute on function private.captro_group_author_visible(text) to public', 'group_select_policies'],
       ['grant execute on function captro_register_push_token(text,text,text,text,text,text,text) to public', 'push_rpc_service_only'],
       ['drop function captro_register_push_token(text,text,text,text,text,text,text)', 'push_rpc_service_only'],
       ['drop index app_push_tokens_one_active_owner', 'push_unique_active_owner'],

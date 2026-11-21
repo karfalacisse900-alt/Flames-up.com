@@ -81,6 +81,7 @@ let denied = false,
   delayFirst = false,
   lostResponse = false,
   operationCount = 0,
+  lastOperation = null,
   supportReleaseCount = 0,
   supportReleaseBody = null,
   supportTransferID = null,
@@ -101,10 +102,10 @@ const session = () => ({
   permissions:
     role === "owner"
       ? ["*"]
-      : ["admin:read", "reports:read", "content:read", "users:read"],
+      : ["admin:read", "reports:read", "content:read", "users:read", ...(role === "moderator" ? ["reports:write"] : [])],
   environment: "Isolated test",
 });
-await context.route("https://api.flames-up.com/api/**", async (route) => {
+await context.route("https://flames-up-api.karfalacisse900.workers.dev/api/**", async (route) => {
   const req = route.request(),
     url = new URL(req.url()),
     path = url.pathname.replace("/api", "");
@@ -174,7 +175,7 @@ await context.route("https://api.flames-up.com/api/**", async (route) => {
   }
   if (path === "/admin/console/operations" && req.method() === "POST") {
     operationCount++;
-    const body = req.postDataJSON();
+    const body = req.postDataJSON(); lastOperation = body;
     if (denied)
       return reply(
         {
@@ -226,6 +227,23 @@ await context.route("https://api.flames-up.com/api/**", async (route) => {
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
+if (process.env.CAPTRO_TEA_SMOKE === "1") {
+  role="moderator";
+  for(const r of reports) r.target_media={};
+  reports[0].target_type="tea_reply";reports[0].target={body:"Exact inline reply fixture."};
+  await page.goto("http://127.0.0.1:4173/?section=reports&case=1042");
+  await page.getByText("Exact inline reply fixture.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Remove reported content",exact:true}).click();
+  await page.getByLabel("Reason",{exact:false}).fill("Reported inline reply reviewed against community rules");
+  await page.getByRole("button",{name:"Confirm action"}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.equal(lastOperation.action,"remove_reported_content");assert.equal(lastOperation.target,"1042");assert.equal(operationCount,1);
+  await page.screenshot({path:resolve(output,"tea-report-moderator.png"),fullPage:true});
+  role="support";await page.reload();
+  await page.getByText("Read-only access. Case changes require a moderator.").waitFor();
+  assert.equal(await page.getByRole("button",{name:"Remove reported content",exact:true}).count(),0);
+  assert.deepEqual(errors,[]);await browser.close();console.log("PASS Tea exact evidence, moderator removal confirmation and read-only denial (isolated browser fixtures)");process.exit(0);
+}
 await page.goto("http://127.0.0.1:4173/?section=reports");
 await page.getByRole("button", { name: /Open report 1042:/ }).waitFor();
 await page.getByRole("button", { name: /Open report 1042:/ }).click();
