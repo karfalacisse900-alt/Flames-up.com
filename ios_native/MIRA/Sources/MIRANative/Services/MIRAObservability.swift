@@ -47,7 +47,8 @@ public enum MIRAObservability {
     status: String,
     durationMilliseconds: Int = 0,
     metadata: [String: String] = [:],
-    api: MIRAAPIClient
+    api: MIRAAPIClient,
+    anonymous: Bool = false
   ) async {
     let body = MIRAClientEventBody(
       eventName: eventName,
@@ -59,7 +60,7 @@ public enum MIRAObservability {
       platform: "ios"
     )
 
-    guard let client = await api.telemetryClient() else { return }
+    guard let client = await api.telemetryClient(anonymous: anonymous) else { return }
     await CaptroTelemetryQueue.shared.enqueue {
       let _: MIRAClientEventResponse? = try? await client.post("/client/events", body: body)
     }

@@ -3,6 +3,21 @@ import XCTest
 
 @MainActor
 final class CaptroPublicationTransportTests: XCTestCase {
+  func testAnonymousHealthEventsCannotCarryTheSignedInCredential() async throws {
+    let api = client()
+    let requests = PublicationTransportRequests()
+    PublicationTransportProtocol.handler = { transport in
+      requests.append(transport.request)
+      transport.reply(200, Data("{}".utf8))
+    }
+    let anonymous = await api.telemetryClient(anonymous: true)
+    XCTAssertNotNil(anonymous)
+    let _: EmptyResponse? = try await anonymous?.post("/client/events", body: ["event_name":"auth_sign_in"])
+    let _: EmptyResponse = try await api.getFresh("/auth/me")
+    XCTAssertEqual(requests.values.count, 2)
+    XCTAssertNil(requests.values.first?.value(forHTTPHeaderField: "Authorization"))
+    XCTAssertEqual(requests.values.last?.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-publication")
+  }
   private func client(session: MIRASessionProviding = StaticSessionProvider(token: "fixture-publication")) -> MIRAAPIClient {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [PublicationTransportProtocol.self]

@@ -184,6 +184,18 @@ public final class MIRAMetricKitSubscriber: NSObject, MXMetricManagerSubscriber 
     MIRAApplePerformanceLogger.event("metrickit_diagnostics_received", detail: "count=\(payloads.count)")
     for payload in payloads {
       MIRAPerformanceDiagnosticArchive.shared.enqueue(payload.jsonRepresentation(), kind: "diagnostics")
+      let count = payload.crashDiagnostics?.count ?? 0
+      guard count > 0 else { continue }
+      // Only the count leaves the device. Stack traces and diagnostic JSON stay
+      // in the existing local archive. MetricKit delivery is delayed, not live.
+      let end = payload.timeStampEnd.timeIntervalSince1970
+      Task { @MainActor in
+        let key = "captro.crash-summary.last-period.v1"
+        guard end > UserDefaults.standard.double(forKey: key) else { return }
+        UserDefaults.standard.set(end, forKey: key)
+        await MIRAObservability.record("app_crash_summary", category: "stability", status: "error",
+          metadata: ["count": String(count)], api: MIRAAPIClient(), anonymous: true)
+      }
     }
   }
 }

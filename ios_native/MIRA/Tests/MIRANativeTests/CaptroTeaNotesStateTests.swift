@@ -23,6 +23,19 @@ import XCTest
     await list.load(reset: true)
     XCTAssertEqual(NotesStateProtocol.counts().list, 0, "Fresh tab return must not refetch because an unrelated collection was removed")
   }
+  func testBlockAndUnknownDeleteStillErasePrivateDiscussionState() async throws {
+    for path in ["/users/fixture/block", "/tea/conversations/1", "/unknown-access-route/fixture"] {
+      let (api, session) = client(); defer { session.invalidateAndCancel() }
+      api.teaConversations.saveListing([NotesStateProtocol.note(1)], cursor: nil, receivedAt: Date())
+      let list = api.teaConversations.notesList()
+      let detail = api.teaConversations.model(for: NotesStateProtocol.note(1))
+      detail.draft = "Private draft"
+      let _: EmptyResponse = try await api.delete(path)
+      XCTAssertTrue(list.items.isEmpty, path)
+      XCTAssertFalse(detail.valid, path)
+      XCTAssertEqual(detail.draft, "", path)
+    }
+  }
   func testPagedRefreshIsAtomicKeepsTailAndDeduplicatesConcurrentReaders() async throws {
     let (api, session) = client(); defer { session.invalidateAndCancel() }
     api.teaConversations.saveListing((1...40).map(NotesStateProtocol.note), cursor: "old40", receivedAt: Date().addingTimeInterval(-700))

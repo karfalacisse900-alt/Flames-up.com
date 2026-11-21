@@ -252,7 +252,8 @@ public final class MIRAAPIClient {
   }
 
   /// Telemetry is optional and must never be queued with a mutable account identity.
-  func telemetryClient() async -> MIRAAPIClient? {
+  func telemetryClient(anonymous: Bool = false) async -> MIRAAPIClient? {
+    if anonymous { return pinned(to: "") }
     let generation = await (sessionProvider as? MIRAAuthSession)?.sessionGeneration
     guard let token = await sessionProvider?.accessToken(), !token.isEmpty,
           (try? await validateSessionGeneration(generation)) != nil else { return nil }
@@ -437,7 +438,11 @@ public final class MIRAAPIClient {
     let discardsTea = method == "DELETE" || path.contains("/block") || path.hasPrefix("/auth") || path.contains("/privacy")
     // Ordinary token refresh must not clear an open discussion. Identity changes
     // are already isolated by presentationScope/sessionGeneration.
-    let discardsConversations = discardsTea && method != "GET" && !path.hasPrefix("/auth")
+    // Collection, notification-registration and music-library deletes do not
+    // change access to discussions. Keep their pages, viewport and drafts.
+    // Unknown deletes, content removal, blocks and privacy changes stay fail-closed.
+    let personalUtilityDelete = method == "DELETE" && ["/favorites/", "/notifications/", "/music/audius/favorites/"].contains(where: path.hasPrefix)
+    let discardsConversations = discardsTea && method != "GET" && !path.hasPrefix("/auth") && !personalUtilityDelete
     let discardsPresentations = method != "GET" && (path.contains("/block") || path.contains("/privacy"))
     if discardsPresentations { await presentations.invalidate() }
     if discardsConversations { await teaConversations.invalidate(); await teaClubs.invalidate() }
@@ -537,10 +542,14 @@ public final class MIRAAPIClient {
       (data, response) = try await session.data(for: request)
     } catch {
       await metric.finish(status: "error")
+      if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+        await recordCredentialOutcome(request, status: "error", code: "network")
+      }
       throw error
     }
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     await metric.finish(status: "\(status)", bytes: data.count)
+    await recordCredentialOutcome(request, status: (200..<300).contains(status) ? "success" : "error", code: String(status))
     logCheckoutResponse(request, response: response, data: data)
     // In particular, an A request must not receive a late 401 and replay a
     // mutation with B's credentials after the user has switched accounts.
@@ -589,6 +598,16 @@ public final class MIRAAPIClient {
     }
     guard (200..<300).contains(status) else { throw apiError(status: status, data: data) }
     return data
+  }
+
+  private func recordCredentialOutcome(_ request: URLRequest, status: String, code: String) async {
+    guard session === Self.productionSession, request.httpMethod == "POST", let path = request.url?.path else { return }
+    let providers = ["/auth/login": "email", "/auth/oauth/google": "google", "/auth/oauth/apple": "apple"]
+    guard let provider = providers.first(where: { path.hasSuffix($0.key) })?.value else { return }
+    // Failed sign-in has no session. Send only fixed categories, never credentials,
+    // account identifiers, response text or URLs, through the existing event route.
+    await MIRAObservability.record("auth_sign_in", category: "auth", status: status,
+      metadata: ["provider": provider, "http_status": code], api: self, anonymous: true)
   }
 
   private func makeURL(_ path: String) throws -> URL {
