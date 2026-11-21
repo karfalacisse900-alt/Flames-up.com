@@ -80,4 +80,10 @@ No physical-device cold-launch, profile-open, Home hitch, FPS, memory, or slow-W
 - `backend-cf/scripts/verify-tea-release.mjs`
 - This report.
 
-Archive attempt 44943239751 stopped before building because the existing release gate requires both phone stages, whereas successful validation 44941216139 used only iPhone 13 mini. No gate was weakened. Run **44943360722 passed 110/110 tests on iPhone 17 and 110/110 on iPhone 13 mini**, with the same 40-row/draft/zero-request result on each. Internal archive **44945856165** uses that successful identical-native-tree attestation. Apple availability remains to be appended. No public release is authorized.
+Archive attempt 44943239751 stopped before building because the existing release gate requires both phone stages, whereas successful validation 44941216139 used only iPhone 13 mini. No gate was weakened. Run **44943360722 passed 110/110 tests on iPhone 17 and 110/110 on iPhone 13 mini**, with the same 40-row/draft/zero-request result on each. Internal archive **44945856165** uses that successful identical-native-tree attestation and successfully uploaded **1.0.1 (784.1)** from source **84a629f90560ab71e6db1a9a5d9b41c07ada5099**.
+
+## Verified TestFlight availability
+
+Read-only Apple run **44948315754**, November 21 at **3:49 PM EST**, confirms build **784.1**: upload **COMPLETE**, processing **VALID**, not expired, internal state **IN_BETA_TESTING**, distributed to **Captro private** and **Captro private2**, both with automatic internal distribution. Open TestFlight → Captro → Update → **1.0.1 (784.1)**. This verifies server-side availability to the existing groups, not installation on the user's phone.
+
+Apple returned a nonblocking future SDK warning: uploads starting April 2027 require iOS 27 SDK/Xcode 27; this build uses iOS 26.5 SDK. No public App Store release was submitted. The public-launch blockers above remain unresolved; internal availability does not clear them.
