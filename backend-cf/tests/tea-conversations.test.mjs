@@ -216,3 +216,16 @@ test('inline sentence query deduplicates overlapping excerpts and preserves hist
   }finally{await db.close();}
 });
 
+
+test('wide refresh preserves visibility and retains the 101st record for a cursor',async()=>{
+ const {db}=await database();try{
+  await db.exec(readFileSync(new URL('../../supabase/migrations/20261121233936_tea_notes_refresh_window.sql',import.meta.url),'utf8'));
+  await db.exec("insert into app_tea_conversations(id,author_id,title,body) select gen_random_uuid(),'a','Note','text' from generate_series(1,120)");
+  const page=async()=>(await db.query("select captro_tea_refresh_window('b',null,null,now()) page")).rows[0].page;
+  assert.equal((await page()).length,101);
+  await db.exec("update app_users set is_private=true where id='a'");
+  assert.equal((await page()).length,0);
+  await db.exec('set role authenticated');
+  await assert.rejects(page,/permission denied/);
+ }finally{await db.close();}
+});

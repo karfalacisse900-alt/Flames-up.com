@@ -159,18 +159,22 @@ try {
  });
  await check('non-admin publishes the four listed activity types through the API', async () => {
   const capabilities = await call('/posts/creation-capabilities', a.token);
-  const titles = [];
+  const titles = [], failures = [];
   for (const kind of ['club','deal','event','meetup']) {
    assert.ok(capabilities.structured_types.includes(kind));
    const title = 'Staging ' + kind + ' ' + randomUUID();
    const body = {title, post_type:kind, content:'Disposable activity description.', visibility:'public', client_request_id:randomUUID()};
    if (['event','meetup'].includes(kind)) body.event = {timeZone:'America/New_York',startsAt:new Date(Date.now()+86400000).toISOString()};
-   const result = await call('/posts',a.token,'POST',body,[200,201]);
+   body.commerce={enabled:true,content_type:kind,title,description:body.content,payment_model:'free',commerce_class:'outside_app',currency:'USD'};
+   let result;
+   try { result=await call('/posts',a.token,'POST',body,[200,201]); }
+   catch (error) { failures.push(kind+' '+error.message); continue; }
    const replay = await call('/posts',a.token,'POST',body,[200,201]);
    assert.equal(replay.id,result.id);
    titles.unshift(title);
   }
-  const feed = await call('/tea?include_posts=1',a.token);
+  assert.deepEqual(failures,[],'Each eligible activity submit must succeed: '+failures.join(', '));
+  const feed = await call('/tea?include_posts=1',b.token);
   assert.deepEqual(feed.items.filter(item=>titles.includes(item.name)).map(item=>item.name),titles);
  });
  await check('deletion requires reauthentication, hides content and denies the old session',async()=>{

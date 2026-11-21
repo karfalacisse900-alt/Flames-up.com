@@ -45,7 +45,7 @@ struct CaptroTeaNoteDestinationView: View {
               .font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             if busy { ProgressView().controlSize(.small) }
             else { Image(systemName: action.kind == "external" ? "arrow.up.right" : "chevron.right").font(.caption) }
-          }.frame(minHeight: compactFeed ? 32 : 44).contentShape(Rectangle())
+          }.frame(maxWidth: compactFeed ? .infinity : nil, minHeight: compactFeed ? 32 : 44, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(CaptroTeaStyle.accent).disabled(busy)
           .accessibilityIdentifier("tea.note.action." + note.id)
           .accessibilityLabel((note.applicationSubmitted == true ? "Application submitted" : action.statusLabel) + (action.url.flatMap(CaptroTeaLink.init).map { ", " + $0.hostname } ?? ""))

@@ -94,8 +94,8 @@ struct CaptroTeaConversationsList: View {
   }
   var body: some View {
     List {
-      if model.items.isEmpty && activities.isEmpty {
-        if model.loading && model.error == nil { ProgressView("Loading Notes…").listRowSeparator(.hidden).accessibilityIdentifier("tea.conversations.loading") }
+      if model.items.isEmpty && !activities.contains(where: { ["club","offer","event","meetup"].contains($0.kind) }) {
+        if (model.loading || !activitiesLoaded) && activityError == nil && model.error == nil { ProgressView("Loading Notes…").listRowSeparator(.hidden).accessibilityIdentifier("tea.conversations.loading") }
         else if model.error == nil, model.loaded && activitiesLoaded && activityError == nil { Text("No Notes yet. Tap Post to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
       }
       ForEach(rows) { row in

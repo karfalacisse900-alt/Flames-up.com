@@ -51,7 +51,8 @@ import Foundation
       loading = true; error = nil
       defer { if flightID == token { loading = false } }
       do {
-        let path = "/tea/conversations" + (!reset && nextCursor != nil ? "?cursor=" + nextCursor! : "")
+        let wide = reset && count > 60
+        let path = wide ? "/tea/conversations?window=100" : "/tea/conversations" + (!reset && nextCursor != nil ? "?cursor=" + nextCursor! : "")
         var page: CaptroTeaConversationPage<CaptroTeaConversation> = try await api.getFresh(path)
         var refreshed = page.items, cursors = Set<String>()
         // Revalidate the loaded range before replacing anything, including a
@@ -62,7 +63,7 @@ import Foundation
           try Task.checkCancellation()
           guard Date().timeIntervalSince(started) < 30 else { throw URLError(.timedOut) }
           guard cursors.insert(cursor).inserted, cursors.count <= 64 else { throw MIRAAPIError.decodingFailed }
-          page = try await api.getFresh("/tea/conversations?cursor=" + cursor)
+          page = try await api.getFresh("/tea/conversations?cursor=" + cursor + (wide ? "&window=100" : ""))
           refreshed += page.items
         }
         guard flightID == token, owner == api.presentationScope, revision == expectedRevision, !Task.isCancelled else { return }

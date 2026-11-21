@@ -171,7 +171,7 @@ enum CaptroTeaPalette: String {
           await load(reset: true)
         }
       }
-      .alert("Nearby activities", isPresented: $choosingCity) {
+      .alert("Activities by city", isPresented: $choosingCity) {
         TextField("City", text: $cityDraft)
         Button("Cancel", role: .cancel) {}
         Button("Show activities") {
@@ -394,12 +394,13 @@ enum CaptroTeaPalette: String {
   private func chooseActivity() async {
     guard !checkingCreation, viewerID != nil else { return }
     checkingCreation = true
+    activityChoices = []
     let scope = api.presentationScope
     defer { checkingCreation = false }
     do {
       let capabilities: CaptroCreationCapabilities = try await api.get("/posts/creation-capabilities")
       guard scope == api.presentationScope else { return }
-      activityChoices = [.club, .event, .meetup, .deal].filter { capabilities.structuredTypes.contains($0.backendPostType) }
+      activityChoices = [.club, .deal, .event, .meetup].filter { capabilities.structuredTypes.contains($0.backendPostType) }
       if section == "Conversations" { return }
       if activityChoices.isEmpty { creationError = "Activity creation is not available for this account." }
       else { choosingActivity = true }

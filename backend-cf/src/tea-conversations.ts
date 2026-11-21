@@ -235,14 +235,23 @@ export function mountTeaConversations(api: any, deps: Dependencies) {
       }
       const secret = c.env.JWT_SECRET;
       const cursor = await readFeedCursor(secret, c.req.query('cursor'), { viewer, scope: 'tea-discussions-' + action, city: (id ?? '') + (target ? ':' + target : '') });
-      const rows = await deps.rpc(c, target ? 'captro_tea_target_replies' : 'captro_tea_read', { p_viewer: viewer, ...(target ? {p_target: target} : {p_kind: action}),
+      const wide = action === 'list' && c.req.query('window') === '100';
+      const boundary = { p_viewer: viewer, p_before: cursor.boundary?.createdAt ?? null,
+        p_boundary: cursor.boundary?.id ?? null, p_snapshot: cursor.snapshot };
+      const rows = wide ? await deps.rpc(c,'captro_tea_refresh_window',boundary) : await deps.rpc(c, target ? 'captro_tea_target_replies' : 'captro_tea_read', { p_viewer: viewer, ...(target ? {p_target: target} : {p_kind: action}),
         p_id: id ?? null, p_before: cursor.boundary?.createdAt ?? null, p_boundary: cursor.boundary?.id ?? null, p_snapshot: cursor.snapshot });
       if (!Array.isArray(rows)) throw new Error('TEA_INVALID_RESPONSE');
-      const pageSize = sentenceThread ? 5 : 20;
+      const pageSize = wide ? 100 : sentenceThread ? 5 : 20;
       const items = rows.slice(0,pageSize), last = items.at(-1);
       const nextCursor = rows.length > pageSize && last ? await writeFeedCursor(secret, {
         ...cursor, boundary: { id: last.id, createdAt: last.createdAt, legacyCreatedAt: null },
       }) : null;
+      if (wide) {
+        // Listing authorization accepts at most 21 IDs per batch.
+        const batches = [];
+        for (let i=0;i<items.length;i+=20) batches.push(authors(items.slice(i,i+20).map(enrich)));
+        return c.json({items:(await Promise.all(batches)).flat(),nextCursor});
+      }
       return c.json({ items: await authors(action === 'list' ? items.map(enrich) : items), nextCursor });
     } catch (error) {
       if (error instanceof DiscussionInputError || error instanceof FeedCursorError) return c.json({ detail: error instanceof DiscussionInputError ? error.message : 'Refresh to start again.', code: 'TEA_DISCUSSION_INVALID' },400);
