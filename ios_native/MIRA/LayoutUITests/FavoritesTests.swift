@@ -47,13 +47,24 @@ final class FavoritesTests: XCTestCase {
     XCTAssertTrue(app.buttons["favorites.post.review-post"].waitForExistence(timeout: 5))
     capture(app, "saved-library-synchronized")
   }
-  func testRapidTapsFailureRollbackRetryAndDragCancellation() {
+  func testRapidSecondTapReversesFavoriteEvenWhileWriteIsPending() {
+    let app = launch(["--favorites-delayed", "--review-carousel"])
+    let star = app.buttons["favorite.star.review-post"]
+    star.tap(); expectLabel("Remove from Favorites", on: star)
+    XCTAssertTrue(star.isEnabled)
+    star.tap(); expectLabel("Save to Favorites", on: star)
+    XCTAssertFalse(app.buttons["post.detail.options"].exists, "Rapid star taps must not open Details")
+    app.swipeUp(); app.buttons["Favorites"].tap()
+    XCTAssertTrue(app.buttons["All saved"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["favorites.post.review-post"].exists)
+  }
+  func testFailureRollbackRetryAndDragCancellation() {
     let app = launch(["--favorites-fail-once", "--favorites-delayed", "--review-carousel"])
     let star = app.buttons["favorite.star.review-post"]
-    star.tap(); star.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    star.tap(); expectLabel("Remove from Favorites", on: star)
     XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 8))
     expectLabel("Save to Favorites", on: star)
-    XCTAssertFalse(app.buttons["post.detail.options"].exists, "Busy star taps must not open Details")
+    XCTAssertFalse(app.buttons["post.detail.options"].exists)
     app.buttons["Retry"].tap(); expectLabel("Remove from Favorites", on: star)
     dismissNotice(app)
     star.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

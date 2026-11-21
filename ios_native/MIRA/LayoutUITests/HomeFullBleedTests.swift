@@ -289,14 +289,13 @@ final class HomeFullBleedTests: XCTestCase {
     XCTAssertEqual(media.frame.height, before.height, accuracy: 1)
     XCTAssertTrue(page.staticTexts["Photo 2 of 4"].exists)
     XCTAssertFalse(app.staticTexts["For You"].exists)
-    let menu = app.buttons["home.tea"]
+    let menu = app.buttons["home.feed.selector"]
     let create = app.buttons["Create post"]
     XCTAssertEqual(menu.frame.width, 44, accuracy: 1)
     XCTAssertEqual(create.frame.width, 44, accuracy: 1)
     XCTAssertEqual(menu.frame.midY, create.frame.midY, accuracy: 1)
     capture(app, "stable-after-two-minute-background-updates")
-    menu.press(forDuration: 1)
-    app.buttons["Feed options"].tap()
+    menu.tap()
     XCTAssertTrue(app.staticTexts["For You"].waitForExistence(timeout: 3) || app.buttons["For You"].exists)
     capture(app, "header-feed-choice-menu")
   }

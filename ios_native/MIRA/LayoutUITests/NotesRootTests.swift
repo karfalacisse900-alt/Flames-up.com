@@ -6,7 +6,8 @@ final class NotesRootTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review", "--tea-density-fixture", "--captro-image-recovery-review"] + extra
     app.launch()
-    XCTAssertTrue(app.buttons["home.tea"].waitForExistence(timeout: 20), "Home remains the default destination")
+    XCTAssertTrue(app.buttons["home.feed.selector"].waitForExistence(timeout: 20), "Home remains the default destination")
+    XCTAssertFalse(app.buttons["home.tea"].exists)
     XCTAssertFalse(app.tabBars.buttons["Capture"].exists)
     XCTAssertTrue(app.tabBars.buttons["Notes"].exists)
     app.tabBars.buttons["Notes"].tap()

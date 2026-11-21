@@ -114,7 +114,6 @@ struct CaptroTeaInterestPayload: Codable {
 @MainActor final class CaptroTeaNoteSignal: ObservableObject {
   @Published private(set) var interest: String?
   @Published private(set) var engagementCount: Int?
-  @Published private(set) var busy = false
   @Published private(set) var error: String?
   @Published private(set) var insights: CaptroTeaInsights?
   @Published private(set) var insightsError: String?
@@ -124,17 +123,24 @@ struct CaptroTeaInterestPayload: Codable {
   private let scope: String
   private var invalidated = false
   private var mutationStarted = Date.distantPast
+  private var confirmedInterest: String?
   private var pending: CaptroTeaInterestPayload?
+  private var interestWrite: Task<Void, Never>?
   private var didQualify = false
   private var engagementAt: Date?
   private var insightsAt: Date?
   init(post: CaptroTeaConversation, api: MIRAAPIClient) {
     id = post.id; interest = post.interest; self.api = api; scope = api.presentationScope
+    confirmedInterest = post.interest
     engagementCount = post.engagementCount
     engagementAt = post.engagementUpdatedAt.flatMap(captroTeaDate)
   }
   var valid: Bool { !invalidated && scope == api.presentationScope }
-  func clear() { invalidated = true; interest = nil; engagementCount = nil; insights = nil; pending = nil; error = nil; insightsError = nil }
+  func clear() {
+    invalidated = true; interestWrite?.cancel(); interestWrite = nil
+    interest = nil; confirmedInterest = nil; engagementCount = nil
+    insights = nil; pending = nil; error = nil; insightsError = nil
+  }
   func hydrate(_ post: CaptroTeaConversation, readStartedAt: Date) {
     hydrate(post.interest, readStartedAt: readStartedAt)
     guard readStartedAt >= mutationStarted else { return }
@@ -144,29 +150,61 @@ struct CaptroTeaInterestPayload: Codable {
     guard valid, let count, count >= 0 else { return }
     let date = timestamp.flatMap(captroTeaDate)
     if let engagementAt, date == nil || date! < engagementAt { return }
-    engagementAt = date; engagementCount = count
+    engagementAt = date
+    if engagementCount != count { engagementCount = count }
   }
   func hydrate(_ value: String?, readStartedAt: Date) {
-    guard valid, !busy, pending == nil, readStartedAt >= mutationStarted else { return }
-    interest = value
+    guard valid, interestWrite == nil, readStartedAt >= mutationStarted else { return }
+    confirmedInterest = value
+    if interest != value { interest = value }
   }
-  func choose(_ value: String) async {
-    guard valid, !busy, ["interested", "pass"].contains(value) else { return }
-    // A retry reconciles its original absolute value before accepting another
-    // intent. Repeating a request cannot toggle it a second time on the server.
-    let payload = pending ?? CaptroTeaInterestPayload(interest: interest == value ? nil : value)
-    pending = payload; busy = true; error = nil; mutationStarted = Date()
-    defer { busy = false }
-    do {
-      let response: CaptroTeaInterestPayload = try await api.put("/tea/conversations/" + id + "/interest", body: payload)
-      guard valid else { return }
-      interest = response.interest; pending = nil; mutationStarted = Date(); insightsAt = nil
-      acceptEngagement(response.engagementCount, at: response.engagementUpdatedAt)
-      if insights != nil { await loadInsights(force: true) }
-    } catch {
-      guard valid else { return }
-      if case MIRAAPIError.server(let status, _, _) = error, [400,401,403,404].contains(status) { pending = nil }
-      self.error = "Couldn’t save your choice. Tap again to retry."
+  @discardableResult
+  func choose(_ value: String) -> Task<Void, Never>? {
+    guard valid, ["interested", "pass"].contains(value) else { return nil }
+    let desired = interest == value ? nil : value
+    // Update the shared feed/detail selection in the same action as the tap.
+    interest = desired; mutationStarted = Date()
+    if error != nil { error = nil }
+    pending = CaptroTeaInterestPayload(interest: desired)
+    if let interestWrite { return interestWrite }
+    let writer = Task { [weak self] in
+      guard let self else { return }
+      await drainInterestWrites()
+    }
+    interestWrite = writer
+    return writer
+  }
+  private func drainInterestWrites() async {
+    var shouldRefreshInsights = false
+    defer {
+      interestWrite = nil
+      if valid, shouldRefreshInsights, insights != nil {
+        Task { [weak self] in await self?.loadInsights(force: true) }
+      }
+    }
+    // Serialize per Note and only retain the latest target, not a queue of taps.
+    // Absolute PUTs remain safe to repeat after an uncertain acknowledgment.
+    while valid, !Task.isCancelled, let payload = pending {
+      pending = nil
+      do {
+        let response: CaptroTeaInterestPayload = try await api.put("/tea/conversations/" + id + "/interest", body: payload)
+        guard valid, !Task.isCancelled else { return }
+        confirmedInterest = response.interest; mutationStarted = Date()
+        insightsAt = nil; shouldRefreshInsights = true
+        acceptEngagement(response.engagementCount, at: response.engagementUpdatedAt)
+        if let next = pending, next.interest == confirmedInterest { pending = nil }
+        if pending == nil, interest != confirmedInterest { interest = confirmedInterest }
+      } catch {
+        guard valid, !Task.isCancelled else { return }
+        mutationStarted = Date()
+        // A failed earlier write must not erase newer input, even if its
+        // target equals the last known server state: the failed write may
+        // already have applied. Send the newer target explicitly.
+        if pending == nil {
+          if interest != confirmedInterest { interest = confirmedInterest }
+          error = "Couldn’t save your choice. Try again."
+        }
+      }
     }
   }
   // Called only by the rendered detail's visibility task. SwiftUI cancels it on

@@ -28,14 +28,14 @@ final class NativeConsistencyTests: XCTestCase {
       + (large ? ["--captro-quality-large-text"] : [])
     app.launch()
     let suffix = large ? "accessibility" : "default"
-    XCTAssertTrue(app.buttons["home.tea"].waitForExistence(timeout: 25))
+    XCTAssertTrue(app.tabBars.buttons["Notes"].waitForExistence(timeout: 25))
     let post = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH 'home.post.page.'")).firstMatch
     XCTAssertTrue(post.waitForExistence(timeout: 15))
     // Image network/decode is deterministic but asynchronous in the real loader.
     // A brief settling interval is identical for both captures; no UI loading is suppressed.
     Thread.sleep(forTimeInterval: 2)
     capture("home-" + suffix, app)
-    app.buttons["home.tea"].tap()
+    app.tabBars.buttons["Notes"].tap()
     let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tea.conversation.'"))
     let row = rows.firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 15))

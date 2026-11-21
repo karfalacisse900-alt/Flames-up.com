@@ -6,7 +6,7 @@ final class TeaConversationTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review", "--tea-density-fixture", "--captro-image-recovery-review"]
     app.launch()
-    XCTAssertTrue(app.buttons["home.tea"].waitForExistence(timeout: 20)); app.buttons["home.tea"].tap()
+    XCTAssertTrue(app.tabBars.buttons["Notes"].waitForExistence(timeout: 20)); app.tabBars.buttons["Notes"].tap()
     XCTAssertTrue(row(101, app).waitForExistence(timeout: 10))
     // Wait for the same real image-loader decode in both renders, not arbitrary UI delays.
     let loaded = NSPredicate { _, _ in
@@ -45,9 +45,9 @@ final class TeaConversationTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review", "--tea-request-counts"] + extra
     app.launch()
-    XCTAssertTrue(app.buttons["home.tea"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.tabBars.buttons["Notes"].waitForExistence(timeout: 20))
     XCTAssertFalse(app.buttons["home.inbox"].exists)
-    app.buttons["home.tea"].tap()
+    app.tabBars.buttons["Notes"].tap()
     XCTAssertTrue(row(101, app).waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["tea.compose"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["tea.menu"].exists)

@@ -20,9 +20,10 @@ final class NativePolishTests: XCTestCase {
       capture("home-\(suffix)", app); app.terminate()
 
       app = launch(["--captro-design-quality-test", "--captro-tea-review"], dark: dark)
-      XCTAssertTrue(app.buttons["home.tea"].waitForExistence(timeout: 20))
-      app.buttons["home.tea"].tap()
-      app.buttons["Clubs & Events"].tap()
+      XCTAssertTrue(app.tabBars.buttons["Notes"].waitForExistence(timeout: 20))
+      app.tabBars.buttons["Notes"].tap()
+      app.buttons["tea.filter.clubs"].tap()
+      app.buttons["tea.activities"].tap()
       let row = app.buttons["tea.row.activity:00000000-0000-4000-8000-000000000003"]
       XCTAssertTrue(row.waitForExistence(timeout: 10)); capture("tea-list-\(suffix)", app); row.tap()
       XCTAssertTrue(app.buttons["tea.primary-action"].waitForExistence(timeout: 10))

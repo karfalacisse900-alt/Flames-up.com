@@ -221,6 +221,7 @@ struct TeaConversationTime: View {
   let signIn: () -> Void
   @StateObject private var model: CaptroTeaConversationModel
   @StateObject private var signal: CaptroTeaNoteSignal
+  @State private var reportTarget: MIRAReportTarget?
   @State private var editing = false
   @State private var actionDestination: CaptroTeaNoteDestination?
   @State private var profile: CaptroProfileLink?
@@ -231,7 +232,7 @@ struct TeaConversationTime: View {
   @Environment(\.scenePhase) private var scenePhase
   private var readEligible: Bool {
     visible && scenePhase == .active && model.valid && model.contentReady &&
-      !editing && profile == nil && actionDestination == nil && !actionCovered
+      !editing && profile == nil && actionDestination == nil && !actionCovered && reportTarget == nil
   }
 
   init(post: CaptroTeaConversation, api: MIRAAPIClient, viewerID: String?, signIn: @escaping () -> Void) {
@@ -314,7 +315,7 @@ struct TeaConversationTime: View {
             .accessibilityLabel(post.following ? "Unfollow discussion" : "Follow discussion")
             .accessibilityIdentifier("tea.conversation.follow")
         }.listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
-        TeaReplyGroups(replies: model.replies.filter { $0.target == nil })
+        TeaReplyGroups(replies: model.replies.filter { $0.target == nil }, viewerID: viewerID, report: reportReply)
           .background(CaptroFeedViewportMarker(owner: model.viewport, postID: "general", feed: "tea:" + model.id).allowsHitTesting(false))
           .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
         if model.loadingReplies { ProgressView("Loading replies").listRowSeparator(.hidden) }
@@ -362,6 +363,13 @@ struct TeaConversationTime: View {
           if model.post?.isAuthor == true, model.valid {
             Button { editing = true } label: { Image(systemName: "pencil").frame(width: 44, height: 44) }
               .buttonStyle(.plain).accessibilityLabel("Edit Tea post").accessibilityIdentifier("tea.conversation.edit")
+          } else if let post = model.post, model.valid {
+            Button {
+              if viewerID == nil { signIn() } else {
+                reportTarget = .init(targetType: "tea_note", targetId: post.id, ownerUserId: post.author.id, title: "Report Note", subtitle: post.body)
+              }
+            } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+              .accessibilityLabel("Report or block Note author")
           } else { Color.clear.frame(width: 44, height: 44).accessibilityHidden(true) }
         }.padding(.horizontal, 8).padding(.vertical, 4).background(MIRATheme.Color.appBackground)
           .overlay(alignment: .bottom) { Rectangle().fill(MIRATheme.Color.divider).frame(height: 0.5).accessibilityHidden(true) }
@@ -405,6 +413,14 @@ struct TeaConversationTime: View {
             .overlay(alignment: .top) { Divider() }
         }
       }
+      .sheet(item: $reportTarget) { target in
+        MIRAReportSheet(target: target, api: api, onSubmitted: { result in
+          if result.blocked {
+            api.teaConversations.invalidate(); api.teaClubs.invalidate()
+            reportTarget = nil; dismiss()
+          }
+        }, onClose: { reportTarget = nil })
+      }
       .sheet(isPresented: $editing) {
         if let post = model.post { CaptroTeaComposer(api: api, editing: post) { model.updated($0) } }
       }
@@ -429,6 +445,11 @@ struct TeaConversationTime: View {
         model.viewport.setActive(phase == .active)
         if phase == .active { Task { await model.load() } }
       }
+  }
+
+  private func reportReply(_ reply: CaptroTeaReply) {
+    if viewerID == nil { signIn(); return }
+    reportTarget = .init(targetType: "tea_reply", targetId: reply.id, ownerUserId: reply.author.id, title: "Report reply", subtitle: reply.body)
   }
 
   private func authorHeader(_ post: CaptroTeaConversation) -> some View {
@@ -459,7 +480,7 @@ struct TeaConversationTime: View {
       ForEach(model.threads[group.id] ?? []) { reply in
         VStack(alignment: .leading, spacing: 4) {
           if let quote = reply.target?.quote { CaptroTeaQuote(text: quote) }
-          TeaReplyGroups(replies: [reply])
+          TeaReplyGroups(replies: [reply], viewerID: viewerID, report: reportReply)
         }
       }
       if model.loadingThreads.contains(group.id) { ProgressView("Loading replies") }
@@ -488,6 +509,8 @@ struct TeaConversationTime: View {
 
 private struct TeaReplyGroups: View {
   let replies: [CaptroTeaReply]
+  let viewerID: String?
+  let report: (CaptroTeaReply) -> Void
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       ForEach(CaptroTeaReplyGroup.consecutive(replies)) { group in
@@ -505,6 +528,12 @@ private struct TeaReplyGroups: View {
                   TeaConversationTime(value: reply.createdAt)
                 }
                 Text(reply.body).miraText(.body).fixedSize(horizontal: false, vertical: true)
+                if reply.author.id != viewerID {
+                  HStack { Spacer(minLength: 0)
+                    Button { report(reply) } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                      .buttonStyle(.plain).accessibilityLabel("Report or block reply by " + reply.author.name)
+                  }
+                }
               }.frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("tea.reply." + reply.id)
             }
           }

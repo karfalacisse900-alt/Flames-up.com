@@ -419,9 +419,8 @@ public struct MIRANativeRootView: View {
           model: startup.feedModel,
           isTabActive: selectedTab == .main,
           isGuest: authSession.isGuest,
-          teaViewerID: authSession.user?.id,
-          signInForTea: leaveGuestModeForSignIn,
-          inboxModel: startup.chatModel, openTea: { selectedTab = .notes }
+          viewerID: authSession.user?.id,
+          inboxModel: startup.chatModel
         )
       }
         .tag(MIRATab.main)

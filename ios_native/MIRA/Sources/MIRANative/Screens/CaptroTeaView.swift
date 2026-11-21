@@ -108,7 +108,6 @@ enum CaptroTeaPalette: String {
   @State private var city = ""
   @State private var cityDraft = ""
   @State private var choosingCity = false
-  @State private var followingUnavailable = false
   @State private var requestID: UUID?
   @State private var citySnapshots: [String: ActivitySnapshot] = [:]
   private struct ActivitySnapshot {
@@ -167,9 +166,6 @@ enum CaptroTeaPalette: String {
         if section == "Clubs & Events", receivedAt.map({ Date().timeIntervalSince($0) >= 30 }) != false {
           await load(reset: true)
         }
-      }
-      .alert("Following", isPresented: $followingUnavailable) { Button("OK", role: .cancel) {} } message: {
-        Text("Tea does not yet support filtering conversations by followed accounts. Your current list has not changed.")
       }
       .alert("Nearby activities", isPresented: $choosingCity) {
         TextField("City", text: $cityDraft)
@@ -292,7 +288,7 @@ enum CaptroTeaPalette: String {
 
   private func filterTabs(expanded: Bool) -> some View {
     HStack(spacing: 0) {
-      ForEach(["All", "Following", "Clubs", "Events", "Nearby"], id: \.self) { item in
+      ForEach(["All", "Clubs", "Events", "Nearby"], id: \.self) { item in
         Button { selectFilter(item) } label: {
           Text(item).font(.system(size: filterSize, weight: filter == item ? .semibold : .regular))
             .foregroundStyle(filter == item ? CaptroTeaStyle.accent : MIRATheme.Color.textPrimary)
@@ -416,7 +412,6 @@ enum CaptroTeaPalette: String {
   }
 
   private func selectFilter(_ item: String) {
-    if item == "Following" { followingUnavailable = true; return }
     if item == "Nearby" { cityDraft = city; choosingCity = true; return }
     switchCity("")
     filter = item

@@ -45,6 +45,7 @@ private struct FavoriteWrite: Encodable {
   @Published private(set) var changeVersion = 0
   private unowned let api: MIRAAPIClient
   private var epoch = UUID()
+  private var toggleTargets: [String: Bool] = [:]
   private var postVersions: [String: Int] = [:]
   private var reads: [String: UUID] = [:]
   private var collectionVersion = 0
@@ -55,6 +56,7 @@ private struct FavoriteWrite: Encodable {
   func configure(accountID: String) {
     guard self.accountID != accountID else { return }
     epoch = UUID(); self.accountID = accountID
+    toggleTargets = [:]
     states = [:]; collections = []; busy = []; postVersions = [:]; reads = [:]; collectionVersion += 1; dismissNotice()
     changeVersion += 1
   }
@@ -88,30 +90,122 @@ private struct FavoriteWrite: Encodable {
     collections = page.collections
     return page
   }
+  func canToggle(postID: String) -> Bool {
+    !busy.contains(postID) || toggleTargets[postID] != nil
+  }
+
   func toggle(_ post: MIRAPost) async {
-    guard requireAccount(), !busy.contains(post.id) else { return }
-    let generation = epoch
-    let shown = states[post.id] ?? CaptroFavoriteState(postId: post.id, saved: post.viewerSaved, revision: 0, collectionIds: [])
-    let desired = !shown.saved
-    postVersions[post.id, default: 0] += 1
-    busy.insert(post.id)
-    states[post.id] = CaptroFavoriteState(postId: post.id, saved: desired, revision: shown.revision, collectionIds: desired ? shown.collectionIds : [])
+    let postID = post.id
+    guard requireAccount(), canToggle(postID: postID) else { return }
+    let shown = states[postID] ?? CaptroFavoriteState(postId: postID, saved: post.viewerSaved, revision: 0, collectionIds: [])
+    let alreadySyncing = toggleTargets[postID] != nil
+    let desired = !(toggleTargets[postID] ?? shown.saved)
+    toggleTargets[postID] = desired
+    if !alreadySyncing { busy.insert(postID); dismissNotice() }
+    states[postID] = CaptroFavoriteState(postId: postID, saved: desired, revision: shown.revision, collectionIds: shown.collectionIds)
     CaptroHaptics.light()
-    if desired { show("Saved to Favorites") }
+    guard !alreadySyncing else { return }
+    await drainToggles(postID: postID, fallback: shown)
+  }
+
+  private func drainToggles(postID: String, fallback: CaptroFavoriteState) async {
+    let generation = epoch
+    postVersions[postID, default: 0] += 1
+    var confirmed = fallback
+    var original: CaptroFavoriteState?
+    var pendingWrite: FavoriteWrite?
+    var performedWrite = false
     do {
-      // Fetch memberships before unsaving, so Undo restores the complete server state.
-      let previous = try await loadState(postID: post.id)
+      // Obtain the revision and memberships once. A picker read must not
+      // cancel this owned read, and responses must not replace newer tap intent.
+      let initial: FavoriteResponse = try await api.get(path(postID))
       guard generation == epoch else { return }
-      // Hold the same lock across the read and write, including the async call
-      // boundary. No rapid tap may start a second operation between them.
-      _ = await write(previous: previous, saved: desired, ids: desired ? previous.collectionIds : [],
-        requestID: UUID().uuidString, ownsBusy: true)
+      guard let baseline = initial.state, baseline.postId == postID else { throw MIRAAPIError.badStatus(502) }
+      original = baseline
+      confirmed = baseline
+
+      while let desired = toggleTargets[postID], desired != confirmed.saved {
+        let ids = desired ? baseline.collectionIds : []
+        let write = FavoriteWrite(saved: desired, collectionIds: ids, expectedRevision: confirmed.revision, requestId: UUID().uuidString)
+        pendingWrite = write
+        collectionVersion += 1
+        let collectionsAtStart = collectionVersion
+        let result: FavoriteResponse = try await api.put(path(postID), body: write)
+        guard generation == epoch else { return }
+        guard let state = result.state, state.postId == postID, state.saved == desired else { throw MIRAAPIError.badStatus(502) }
+        confirmed = state
+        performedWrite = true
+        if collectionsAtStart == collectionVersion { collections = result.collections }
+      }
+
+      finishToggles(postID: postID, confirmed: confirmed)
+      if performedWrite || fallback.saved != confirmed.saved {
+        changeVersion += 1
+        MIRAPostEngagementSync.publish(.init(postId: postID, saved: confirmed.saved))
+      }
+      if performedWrite, !confirmed.saved, baseline.saved {
+        let restoredIDs = baseline.collectionIds
+        let version = postVersions[postID, default: 0]
+        let previous = confirmed
+        show("Removed from Favorites", actionTitle: "Undo") { [weak self] in
+          guard let self, self.epoch == generation, self.postVersions[postID, default: 0] == version else { return }
+          _ = await self.write(previous: previous, saved: true, ids: restoredIDs, requestID: UUID().uuidString)
+        }
+      } else if performedWrite, confirmed.saved, !baseline.saved {
+        show("Saved to Favorites")
+      }
     } catch {
       guard generation == epoch else { return }
-      states[post.id] = shown; busy.remove(post.id)
-      show("Couldn’t update Favorites.", actionTitle: "Retry") { [weak self] in await self?.toggle(post) }
+      let latestTarget = toggleTargets[postID] ?? confirmed.saved
+      finishToggles(postID: postID, confirmed: confirmed)
+      if performedWrite || original.map({ $0.saved != fallback.saved }) == true {
+        changeVersion += 1
+        MIRAPostEngagementSync.publish(.init(postId: postID, saved: confirmed.saved))
+      }
+      let version = postVersions[postID, default: 0]
+      if let apiError = error as? MIRAAPIError, case .server(status: 409, code: _, detail: _) = apiError {
+        show("Favorites changed elsewhere. Reload before choosing again.", actionTitle: "Reload") { [weak self] in
+          guard let self, self.epoch == generation, self.postVersions[postID, default: 0] == version else { return }
+          do {
+            let fresh = try await self.loadState(postID: postID)
+            MIRAPostEngagementSync.publish(.init(postId: postID, saved: fresh.saved))
+            self.changeVersion += 1
+          } catch is CancellationError {} catch { self.show("Couldn’t reload Favorites. Please try again.") }
+        }
+      } else if let pendingWrite, latestTarget == pendingWrite.saved {
+        // An ambiguous network failure can mean the write landed; replay its
+        // exact idempotency key, still subject to the original revision check.
+        let previous = confirmed
+        show("Couldn’t update Favorites. Try again.", actionTitle: "Retry") { [weak self] in
+          guard let self, self.epoch == generation, self.postVersions[postID, default: 0] == version else { return }
+          _ = await self.write(previous: previous, saved: pendingWrite.saved, ids: pendingWrite.collectionIds, requestID: pendingWrite.requestId)
+        }
+      } else {
+        // The latest intent differs from the failed write, or the read failed.
+        // Reconcile with a fresh read instead of replaying a superseded tap.
+        let previous = confirmed
+        show("Couldn’t update Favorites. Try again.", actionTitle: "Retry") { [weak self] in
+          guard let self, self.epoch == generation, self.postVersions[postID, default: 0] == version,
+                !self.busy.contains(postID) else { return }
+          self.toggleTargets[postID] = latestTarget
+          self.busy.insert(postID)
+          var optimistic = previous
+          optimistic.saved = latestTarget
+          self.states[postID] = optimistic
+          await self.drainToggles(postID: postID, fallback: previous)
+        }
+      }
     }
   }
+
+  private func finishToggles(postID: String, confirmed: CaptroFavoriteState) {
+    // Also invalidate reads that started while the optimistic queue was active.
+    postVersions[postID, default: 0] += 1
+    states[postID] = confirmed
+    toggleTargets[postID] = nil
+    busy.remove(postID)
+  }
+
   func organize(previous: CaptroFavoriteState, collectionIDs: Set<String>) async -> Bool {
     guard collectionIDs.count <= 20 else { show("Choose up to 20 collections."); return false }
     return await write(previous: previous, saved: true, ids: Array(collectionIDs).sorted(), requestID: UUID().uuidString)
@@ -119,14 +213,13 @@ private struct FavoriteWrite: Encodable {
   func remove(state: CaptroFavoriteState) async {
     _ = await write(previous: state, saved: false, ids: [], requestID: UUID().uuidString)
   }
-  private func write(previous: CaptroFavoriteState, saved: Bool, ids: [String], requestID: String,
-    ownsBusy: Bool = false) async -> Bool {
-    guard requireAccount(), ownsBusy || !busy.contains(previous.postId) else { return false }
+  private func write(previous: CaptroFavoriteState, saved: Bool, ids: [String], requestID: String) async -> Bool {
+    guard requireAccount(), !busy.contains(previous.postId) else { return false }
     let generation = epoch, postID = previous.postId
     postVersions[postID, default: 0] += 1
     collectionVersion += 1
     let collectionsAtStart = collectionVersion
-    if !ownsBusy { busy.insert(postID) }
+    busy.insert(postID)
     states[postID] = CaptroFavoriteState(postId: postID, saved: saved, revision: previous.revision, collectionIds: ids)
     do {
       let result: FavoriteResponse = try await api.put(path(postID), body: FavoriteWrite(saved: saved,
@@ -178,7 +271,7 @@ private struct FavoriteWrite: Encodable {
     else { result = try await api.post("/favorites/collections", body: Name(name: name ?? "")) }
     guard generation == epoch else { throw CancellationError() }
     if version == collectionVersion { collections = result.collections }
-    if name == nil { states = [:] } // deleted memberships need fresh revisions before another edit
+    if name == nil { states = states.filter { busy.contains($0.key) } } // idle memberships require fresh revisions
     changeVersion += 1
   }
   func runNoticeAction() async { let selected = action; dismissNotice(); await selected?() }

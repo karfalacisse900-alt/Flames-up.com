@@ -5,13 +5,12 @@ final class EditorialMenuTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-home-feed-visual-test"]
     app.launch()
-    let selector = app.buttons["home.tea"]
+    let selector = app.buttons["home.feed.selector"]
     XCTAssertTrue(selector.waitForExistence(timeout: 15))
     let header = app.otherElements["home.fixed.controls"]
     let storyRail = app.scrollViews["home.story.rail"]
     let beforeRailX = storyRail.frame.minX
-    selector.press(forDuration: 1)
-    app.buttons["Feed options"].tap()
+    selector.tap()
     for name in ["Around", "Following", "For You"] {
       XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
     }

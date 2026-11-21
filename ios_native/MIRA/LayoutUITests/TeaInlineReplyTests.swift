@@ -5,7 +5,7 @@ final class TeaInlineReplyTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test","--captro-tea-review","--tea-density-fixture","--tea-inline-fixture","--captro-image-recovery-review"] + extra
     app.launch()
-    XCTAssertTrue(app.buttons["home.tea"].waitForExistence(timeout:20))
+    XCTAssertTrue(app.tabBars.buttons["Notes"].waitForExistence(timeout:20))
     app.tabBars.buttons["Notes"].tap()
     let row = app.buttons["tea.conversation.00000000-0000-4000-8000-000000000101"]
     XCTAssertTrue(row.waitForExistence(timeout:10)); row.tap()

@@ -1124,8 +1124,7 @@ public struct MainFeedView: View {
   @StateObject private var model: MainFeedModel
   private let isTabActive: Bool
   private let isGuest: Bool
-  private let teaViewerID: String?
-  private let signInForTea: (() -> Void)?
+  private let viewerID: String?
   @EnvironmentObject private var localization: MIRALocalization
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
@@ -1139,8 +1138,6 @@ public struct MainFeedView: View {
   @State private var isFeedSelectorPresented = false
   private var inboxModel: ChatNativeModel? = nil
   @State private var showsInbox = false
-  private var openTea: (() -> Void)? = nil
-  @State private var showsTea = false
   @State private var isShowingCreatePost = false
   @State private var detailPost: MIRAPost?
   @State private var postOptionsTarget: MIRAPost?
@@ -1156,8 +1153,7 @@ public struct MainFeedView: View {
     _model = StateObject(wrappedValue: MainFeedModel(api: api))
     self.isTabActive = true
     self.isGuest = isGuest
-    self.teaViewerID = nil
-    self.signInForTea = nil
+    self.viewerID = nil
   }
 
   init(
@@ -1165,18 +1161,14 @@ public struct MainFeedView: View {
     model: MainFeedModel,
     isTabActive: Bool = true,
     isGuest: Bool = false,
-    teaViewerID: String? = nil,
-    signInForTea: (() -> Void)? = nil,
-    inboxModel: ChatNativeModel? = nil,
-    openTea: (() -> Void)? = nil
+    viewerID: String? = nil,
+    inboxModel: ChatNativeModel? = nil
   ) {
     _model = StateObject(wrappedValue: model)
     self.isTabActive = isTabActive
     self.isGuest = isGuest
-    self.teaViewerID = teaViewerID
-    self.signInForTea = signInForTea
+    self.viewerID = viewerID
     self.inboxModel = inboxModel
-    self.openTea = openTea
   }
 
   private var presentedFeed: some View {
@@ -1360,22 +1352,9 @@ public struct MainFeedView: View {
   public var body: some View {
     NavigationStack {
       activeFeed.onAppear(perform: feedDidAppear)
-      .fullScreenCover(isPresented: $showsTea) {
-        CaptroTeaView(
-          api: model.api,
-          viewerID: teaViewerID,
-          signIn: {
-            showsTea = false
-            signInForTea?()
-          },
-          close: { showsTea = false }
-        )
-        .id(teaViewerID)
-      }
-      .onChange(of: teaViewerID) { _, _ in showsTea = false }
       .sheet(isPresented: $showsInbox) {
         if let inboxModel {
-          NavigationStack { ChatNativeView(api: model.api, currentUserId: teaViewerID ?? "", model: inboxModel) }
+          NavigationStack { ChatNativeView(api: model.api, currentUserId: viewerID ?? "", model: inboxModel) }
         }
       }
       .overlay(alignment: .top) {
@@ -1444,23 +1423,17 @@ public struct MainFeedView: View {
   private var homeTopBar: some View {
     HStack(spacing: 0) {
       HStack(spacing: 8) {
-        Button { if let openTea { openTea() } else { showsTea = true } } label: {
-          Image(systemName: "cup.and.saucer")
-          .font(.system(size: 20, weight: .medium))
-          .foregroundStyle(MIRATheme.Color.textPrimary)
-          .frame(width: 44, height: 44)
-          .contentShape(Rectangle())
+        Button { isFeedSelectorPresented = true } label: {
+          Image(systemName: "line.3.horizontal")
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(MIRATheme.Color.textPrimary)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Tea")
+        .accessibilityLabel("Feed options")
         .accessibilityValue(selectedFeedSection.title)
-        .accessibilityHint("Opens Tea. Feed options are available in the actions menu.")
-        .accessibilityIdentifier("home.tea")
-        .accessibilityAction(named: Text("Feed options")) { isFeedSelectorPresented = true }
-        .contextMenu {
-          Button("Feed options") { isFeedSelectorPresented = true }
-            .accessibilityIdentifier("home.feed.options")
-        }
+        .accessibilityIdentifier("home.feed.selector")
         .popover(isPresented: $isFeedSelectorPresented, attachmentAnchor: .point(.bottomLeading), arrowEdge: .top) {
           CaptroEditorialMenu(title: "Menu") {
             ForEach(MainFeedSection.allCases, id: \.self) { section in
@@ -1882,7 +1855,7 @@ public struct MainFeedView: View {
   }
 
   private var isViewportSuspended: Bool {
-    !isTabActive || scenePhase != .active || detailPost != nil || isShowingCreatePost || showsInbox || showsTea || selectedStoryGroup != nil
+    !isTabActive || scenePhase != .active || detailPost != nil || isShowingCreatePost || showsInbox || selectedStoryGroup != nil
   }
 
   private var isFeedOverlayPresented: Bool {
@@ -1892,7 +1865,6 @@ public struct MainFeedView: View {
       reportTarget != nil ||
       isShowingCreatePost ||
       showsInbox ||
-      showsTea ||
       selectedStoryGroup != nil
   }
 }

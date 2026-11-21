@@ -39,21 +39,51 @@ import XCTest
     XCTAssertNil(model.error); XCTAssertTrue(model.items.contains { $0.id == "40" })
     XCTAssertEqual(model.items.first?.id,"0", "Retry must refresh the head, not append the next page")
   }
-  func testInterestUndoSharedStateNoDuplicateTapsAndStaleReadCannotOverwriteWrite() async throws {
+  func testSlowInterestAcknowledgmentDoesNotBlockUndoOrOverwriteTheLatestTap() async throws {
     let (api, session) = client(); defer { session.invalidateAndCancel() }
     let note = NotesStateProtocol.note(1), started = Date()
     let first = api.teaConversations.signal(for: note)
     XCTAssertTrue(first === api.teaConversations.signal(for: note))
-    async let a: Void = first.choose("interested")
-    async let b: Void = first.choose("interested")
-    _ = await (a,b)
-    XCTAssertEqual(first.interest,"interested"); XCTAssertEqual(NotesStateProtocol.counts().writes,1)
-    XCTAssertEqual(first.engagementCount,1)
-    first.hydrate(nil,readStartedAt: started); XCTAssertEqual(first.interest,"interested")
-    await first.choose("pass"); XCTAssertEqual(first.interest,"pass")
-    XCTAssertEqual(first.engagementCount,0)
-    await first.choose("pass"); XCTAssertNil(first.interest)
-    XCTAssertEqual(NotesStateProtocol.counts().choices,["interested","pass","null"])
+    NotesStateProtocol.holdNextInterestResponse()
+    let write = first.choose("interested")
+    XCTAssertEqual(first.interest, "interested", "Selection changes synchronously")
+    guard await waitForHeldInterestResponse() else { XCTFail("Expected a held interest response"); return }
+    first.choose("pass")
+    XCTAssertEqual(first.interest, "pass")
+    first.choose("pass")
+    XCTAssertNil(first.interest, "Tapping the selected reaction again clears it while the server is still busy")
+    first.hydrate("interested", readStartedAt: started)
+    XCTAssertNil(first.interest, "A stale feed response cannot replace the visible target")
+    XCTAssertEqual(NotesStateProtocol.counts().choices, ["interested"])
+    NotesStateProtocol.releaseInterestResponse()
+    await write?.value
+    XCTAssertNil(first.interest)
+    XCTAssertEqual(first.engagementCount, 0)
+    XCTAssertEqual(NotesStateProtocol.counts().choices, ["interested", "null"], "Only send the latest queued target")
+  }
+
+  func testFailedOlderInterestWriteStillSendsLatestUndo() async throws {
+    let (api, session) = client(); defer { session.invalidateAndCancel() }
+    let signal = api.teaConversations.signal(for: NotesStateProtocol.note(1))
+    NotesStateProtocol.holdNextInterestResponse()
+    NotesStateProtocol.loseNextAcknowledgment()
+    let write = signal.choose("interested")
+    guard await waitForHeldInterestResponse() else { XCTFail("Expected a held interest response"); return }
+    signal.choose("interested")
+    XCTAssertNil(signal.interest)
+    NotesStateProtocol.releaseInterestResponse()
+    await write?.value
+    XCTAssertEqual(NotesStateProtocol.counts().choices, ["interested", "null"])
+    XCTAssertNil(signal.error)
+    XCTAssertNil(signal.interest)
+  }
+
+  private func waitForHeldInterestResponse() async -> Bool {
+    for _ in 0..<100 {
+      if NotesStateProtocol.isHoldingInterestResponse() { return true }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return false
   }
   func testOpensOnlyFromDetailAndAccountSwitchErasesPrivateStateDraftsAndPages() async throws {
     MIRALocalJSONCache.setAccountScope(userId:"notes-a")
@@ -67,7 +97,7 @@ import XCTest
     await signal.qualifyRead(isAuthor:false,authenticated:true,wait: { _ in })
     await signal.qualifyRead(isAuthor:false,authenticated:true,wait: { _ in })
     XCTAssertEqual(NotesStateProtocol.counts().opens,1)
-    await signal.choose("interested")
+    await signal.choose("interested")?.value
     let detail = api.teaConversations.model(for:note); detail.draft="Half written reply"
     MIRALocalJSONCache.setAccountScope(userId:"notes-b")
     _ = api.teaConversations.notesList()
@@ -78,12 +108,12 @@ import XCTest
     let (api,session) = client(); defer { session.invalidateAndCancel() }
     let signal = api.teaConversations.signal(for:NotesStateProtocol.note(1))
     NotesStateProtocol.loseNextAcknowledgment()
-    await signal.choose("interested")
+    await signal.choose("interested")?.value
     XCTAssertNil(signal.interest); XCTAssertNotNil(signal.error)
-    await signal.choose("interested")
+    await signal.choose("interested")?.value
     XCTAssertEqual(signal.interest,"interested"); XCTAssertNil(signal.error)
     XCTAssertEqual(NotesStateProtocol.counts().choices,["interested","interested"])
-    await signal.choose("interested"); XCTAssertNil(signal.interest)
+    await signal.choose("interested")?.value; XCTAssertNil(signal.interest)
   }
   func testFourSecondsAndBackgroundResetDoNotAccumulateButFiveContinuousSecondsQualify() async throws {
     let (api,session)=client(); defer { session.invalidateAndCancel() }
@@ -103,7 +133,7 @@ import XCTest
     XCTAssertEqual(signal.engagementCount,1)
     await signal.qualifyRead(isAuthor:false,authenticated:true)
     XCTAssertEqual(NotesStateProtocol.counts().starts,2,"Qualified revisit needs no new read request")
-    await signal.choose("interested"); await signal.choose("pass")
+    await signal.choose("interested")?.value; await signal.choose("pass")?.value
     XCTAssertEqual(signal.engagementCount,1,"The server's qualified-read union survives removing plus")
   }
   func testGuestDoesNotStartReadAndOldCountResponseCannotOverwriteNewerOne() async throws {
@@ -125,8 +155,21 @@ private final class NotesStateProtocol: URLProtocol, @unchecked Sendable {
   private static var state=Counts()
   private static var fail=false
   private static var loseAcknowledgment=false
+  private static var holdInterest=false
+  private static var heldInterest: DispatchWorkItem?
   private var delivery: DispatchWorkItem?
-  static func reset() { lock.withLock { state=Counts(); fail=false; loseAcknowledgment=false } }
+  static func reset() {
+    lock.withLock {
+      state=Counts(); fail=false; loseAcknowledgment=false; holdInterest=false
+      heldInterest?.cancel(); heldInterest=nil
+    }
+  }
+  static func holdNextInterestResponse() { lock.withLock { holdInterest=true } }
+  static func isHoldingInterestResponse() -> Bool { lock.withLock { heldInterest != nil } }
+  static func releaseInterestResponse() {
+    let item = lock.withLock { let item=heldInterest; heldInterest=nil; return item }
+    if let item { DispatchQueue.global().async(execute: item) }
+  }
   static func loseNextAcknowledgment() { lock.withLock { loseAcknowledgment=true } }
   static func counts() -> Counts { lock.withLock { state } }
   static func setFailure(_ value:Bool) { lock.withLock { fail=value } }
@@ -173,7 +216,13 @@ private final class NotesStateProtocol: URLProtocol, @unchecked Sendable {
       guard let self else { return }; self.client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
       self.client?.urlProtocol(self,didLoad:bytes); self.client?.urlProtocolDidFinishLoading(self)
     }
-    delivery=item; DispatchQueue.global().asyncAfter(deadline:.now()+0.05,execute:item)
+    delivery=item
+    let held = path.hasSuffix("/interest") && Self.lock.withLock {
+      guard Self.holdInterest else { return false }
+      Self.holdInterest=false; Self.heldInterest=item
+      return true
+    }
+    if !held { DispatchQueue.global().asyncAfter(deadline:.now()+0.05,execute:item) }
   }
   override func stopLoading() { delivery?.cancel() }
 }

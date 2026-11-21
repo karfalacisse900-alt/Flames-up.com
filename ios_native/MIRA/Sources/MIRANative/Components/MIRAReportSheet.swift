@@ -357,12 +357,14 @@ public struct MIRAReportSheet: View {
           .buttonStyle(.miraPress)
         }
 
+        if !["tea_note", "tea_reply", "club_message"].contains(target.targetType) {
         Button {
           hideContentAndClose()
         } label: {
           footerButtonLabel(localization.string("report.hide_content"), systemImage: "eye.slash", filled: false)
         }
         .buttonStyle(.miraPress)
+        }
 
         Button {
           CaptroHaptics.light()

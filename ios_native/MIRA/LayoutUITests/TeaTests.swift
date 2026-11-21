@@ -5,7 +5,7 @@ final class TeaTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review"] + extra
     app.launch()
-    let tea = app.buttons["home.tea"]
+    let tea = app.tabBars.buttons["Notes"]
     XCTAssertTrue(tea.waitForExistence(timeout: 20), app.debugDescription)
     XCTAssertTrue(app.buttons["home.create.post"].exists)
     XCTAssertFalse(app.buttons["home.inbox"].exists)
@@ -97,7 +97,7 @@ final class TeaTests: XCTestCase {
     XCTAssertTrue(app.buttons["tea.createActivity"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["Isolated new club"].firstMatch.waitForExistence(timeout: 8))
     app.tabBars.buttons["Home"].tap()
-    XCTAssertTrue(app.buttons["home.tea"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.tabBars.buttons["Notes"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.staticTexts["Isolated new club"].exists)
     XCTAssertFalse(app.staticTexts["New post"].exists)
   }
@@ -110,7 +110,7 @@ final class TeaTests: XCTestCase {
     XCTAssertTrue(app.alerts.buttons["Retry"].exists)
   }
 
-  func testProfileCityDoesNotHideClubsAndHomeEntryNeedsOneTap() {
+  func testProfileCityDoesNotHideClubsAndNotesUsesBottomTab() {
     let app = launch()
     XCTAssertTrue(row(1, in: app).waitForExistence(timeout: 10),
       "The signed-in fixture has a city; eligible clubs without a matching city must still appear")
@@ -119,14 +119,13 @@ final class TeaTests: XCTestCase {
     XCTAssertFalse(app.buttons["home.menu.tea"].exists)
     attach("tea-clubs-with-profile-city", from: app)
     app.tabBars.buttons["Home"].tap()
-    let tea = app.buttons["home.tea"]
-    XCTAssertTrue(tea.waitForExistence(timeout: 8))
-    XCTAssertEqual(tea.frame.width, 44, accuracy: 1)
-    XCTAssertEqual(tea.frame.midY, app.buttons["home.create.post"].frame.midY, accuracy: 1)
-    attach("home-direct-tea-button", from: app)
+    XCTAssertTrue(app.buttons["home.feed.selector"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["home.tea"].exists)
+    XCTAssertTrue(app.tabBars.buttons["Notes"].exists)
+    attach("home-with-notes-bottom-tab", from: app)
   }
 
-  func testFiltersKeepDistinctResultsAndUnavailableFollowingIsHonest() {
+  func testFiltersKeepDistinctResultsWithoutFollowing() {
     let app = launch()
     app.buttons["tea.filter.clubs"].tap()
     XCTAssertTrue(row(1, in: app).waitForExistence(timeout: 8))
@@ -136,9 +135,7 @@ final class TeaTests: XCTestCase {
     XCTAssertTrue(row(3, in: app).waitForExistence(timeout: 8))
     XCTAssertTrue(row(3, in: app).staticTexts["Event"].exists)
     XCTAssertFalse(row(1, in: app).exists)
-    app.buttons["tea.filter.following"].tap()
-    XCTAssertTrue(app.alerts["Following"].waitForExistence(timeout: 5))
-    app.alerts["Following"].buttons["OK"].tap()
+    XCTAssertFalse(app.buttons["tea.filter.following"].exists)
     XCTAssertTrue(app.buttons["tea.filter.events"].isSelected)
     app.buttons["tea.filter.nearby"].tap()
     let city = app.alerts["Nearby activities"].textFields.firstMatch
@@ -294,7 +291,7 @@ final class TeaTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["Photo Walk"].exists)
     XCTAssertEqual(app.buttons["tea.primary-action"].label, "Buy Ticket")
     back(app); app.tabBars.buttons["Home"].tap()
-    app.buttons["home.tea"].tap()
+    app.tabBars.buttons["Notes"].tap()
     selectListings(app)
     tapRow(3, in: app)
     XCTAssertTrue(app.buttons["tea.primary-action"].waitForExistence(timeout: 3))

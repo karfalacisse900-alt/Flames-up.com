@@ -19,7 +19,7 @@ struct CaptroTeaInterestControl: View {
   }
   private func choice(_ value: String, symbol: String, label: String) -> some View {
     Button {
-      if signedIn { Task { await model.choose(value) } } else { signIn() }
+      if signedIn { model.choose(value) } else { signIn() }
     } label: {
       Image(systemName: symbol).font(.system(size: 14, weight: model.interest == value ? .bold : .regular))
         .foregroundStyle(model.interest == value ? CaptroTeaStyle.accent : MIRATheme.Color.textPrimary)
@@ -27,10 +27,10 @@ struct CaptroTeaInterestControl: View {
         .frame(width: 44, height: 44)
         .background { if model.interest == value { Capsule().fill(CaptroTeaStyle.tint).frame(width: 28, height: 20).offset(x: value == "interested" ? 6 : -6) } }
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).disabled(model.busy || !model.valid)
+    }.buttonStyle(.plain).disabled(!model.valid)
       .accessibilityLabel(label)
-      .accessibilityValue(model.busy ? "Saving" : model.interest == value ? "Selected" : "Not selected")
-      .accessibilityHint(model.error != nil ? "Retry saving your choice" : model.interest == value ? "Tap again to undo" : "Private. Does not follow the author or change the Note’s rank.")
+      .accessibilityValue(model.interest == value ? "Selected" : "Not selected")
+      .accessibilityHint(model.interest == value ? "Tap again to undo" : "Private. Does not follow the author or change the Note’s rank.")
       .accessibilityAddTraits(model.interest == value ? .isSelected : [])
       .accessibilityIdentifier("tea.interest." + value + "." + model.id)
   }

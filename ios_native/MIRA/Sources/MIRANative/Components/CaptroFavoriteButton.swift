@@ -10,9 +10,9 @@ struct CaptroFavoriteButton: View {
     self.post = post; self.api = api; _store = ObservedObject(wrappedValue: api.favorites)
   }
   var body: some View {
-    FavoritePressControl(saved: store.isSaved(post), enabled: !store.busy.contains(post.id), id: post.id,
+    FavoritePressControl(saved: store.isSaved(post), enabled: store.canToggle(postID: post.id), id: post.id,
       tap: { Task { await store.toggle(post) } },
-      organize: { if store.requireAccount() { organizing = true; CaptroHaptics.light() } })
+      organize: { if !store.busy.contains(post.id), store.requireAccount() { organizing = true; CaptroHaptics.light() } })
       .frame(width: 44, height: 44)
       .sheet(isPresented: $organizing) {
         CaptroFavoritePicker(postID: post.id, api: api)
@@ -31,7 +31,7 @@ struct CaptroFavoriteMenuAction: View {
       Label(store.isSaved(post) ? "Remove from Favorites" : "Save to Favorites",
         systemImage: store.isSaved(post) ? "star.fill" : "star")
     }
-    .disabled(store.busy.contains(post.id))
+    .disabled(!store.canToggle(postID: post.id))
   }
 }
 
@@ -46,8 +46,7 @@ private struct FavoritePressControl: UIViewRepresentable {
   func makeUIView(context: Context) -> FavoriteControl { FavoriteControl() }
   func updateUIView(_ view: FavoriteControl, context: Context) {
     view.tapAction = tap; view.organizeAction = organize
-    // Keep consuming taps while a write is pending. Disabling hit testing lets
-    // a rapid second tap fall through to the photo/video underneath this button.
+    // Keep hit testing in the control so taps never fall through to the media.
     view.enabled = enabled
     view.accessibilityIdentifier = "favorite.star.\(id)"
     view.accessibilityLabel = saved ? "Remove from Favorites" : "Save to Favorites"
@@ -55,11 +54,13 @@ private struct FavoritePressControl: UIViewRepresentable {
     view.accessibilityValue = saved ? "Saved" : "Not saved"
     view.accessibilityTraits = saved ? [.button, .selected] : [.button]
     if !enabled { view.accessibilityTraits.insert(.notEnabled) }
-    view.icon.image = UIImage(systemName: saved ? "star.fill" : "star",
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+    view.icon.image = saved ? FavoriteControl.filledStar : FavoriteControl.emptyStar
   }
 }
 private final class FavoriteControl: UIView {
+  private static let starConfiguration = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+  static let filledStar = UIImage(systemName: "star.fill", withConfiguration: starConfiguration)
+  static let emptyStar = UIImage(systemName: "star", withConfiguration: starConfiguration)
   let icon = UIImageView()
   var enabled = true
   var tapAction: (() -> Void)?

@@ -36,6 +36,7 @@ import UIKit
   let api: MIRAAPIClient
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
+  @State private var reportTarget: MIRAReportTarget?
   @State private var sheet: ClubSheet?
   @State private var linkDestination: ClubLinkDestination?
   @State private var visible = false
@@ -68,6 +69,14 @@ import UIKit
         model.drafts[model.key, default: ""] += "@" + member.username + " "
         sheet = nil; composing = true
       }
+    }
+    .sheet(item: $reportTarget) { target in
+      MIRAReportSheet(target: target, api: api, onSubmitted: { result in
+        if result.blocked {
+          api.teaClubs.invalidate(); api.teaConversations.invalidate()
+          reportTarget = nil; dismiss()
+        }
+      }, onClose: { reportTarget = nil })
     }
     .sheet(item: $linkToSave) { draft in CaptroClubLinkEditor(model: model, draft: draft) }
     .confirmationDialog("Open external link?", isPresented: Binding(get: { externalLink != nil }, set: { if !$0 { externalLink = nil } }), presenting: externalLink) { link in
@@ -217,6 +226,12 @@ import UIKit
             .font(.subheadline).foregroundStyle(MIRATheme.Color.textPrimary).frame(minHeight: 44).accessibilityLabel("Reply to " + message.author.name)
         }
         Spacer(minLength: 0)
+        if message.author.id != model.club?.viewerId {
+          Button {
+            reportTarget = .init(targetType: "club_message", targetId: message.id, ownerUserId: message.author.id, title: "Report club message", subtitle: message.body)
+          } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+            .buttonStyle(.plain).accessibilityLabel("Report or block message by " + message.author.name)
+        }
       }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.padding(.top, showAuthor ? 12 : 4).padding(.bottom, 8)

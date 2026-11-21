@@ -4,7 +4,7 @@ final class TeaNoteTests: XCTestCase {
   private func launch(largeText: Bool = false) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test","--captro-tea-review","--tea-notes-fixture"] + (largeText ? ["--captro-quality-large-text"] : [])
-    app.launch(); XCTAssertTrue(app.buttons["home.tea"].waitForExistence(timeout:20)); app.buttons["home.tea"].tap()
+    app.launch(); XCTAssertTrue(app.tabBars.buttons["Notes"].waitForExistence(timeout:20)); app.tabBars.buttons["Notes"].tap()
     XCTAssertTrue(app.buttons[id("tea.conversation.",101)].waitForExistence(timeout:10))
     return app
   }
