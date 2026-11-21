@@ -3,6 +3,10 @@ name: Native iOS TestFlight
 on:
   workflow_dispatch:
     inputs:
+      prepare_review_account:
+        description: Prepare the private non-admin App Review login; never submit publicly
+        type: boolean
+        default: false
       staging_security_probe:
         description: Test two disposable accounts against schema-only staging; no production data or payments
         type: boolean
@@ -106,6 +110,14 @@ jobs:
         run: |
           node scripts/app-store/testflight-status.mjs
           node scripts/app-store/launch-readiness-audit.mjs
+      - name: Prepare private ordinary App Review account
+        if: ${{ inputs.prepare_review_account == true }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          CAPTRO_REVIEW_EMAIL: ${{ secrets.CAPTRO_REVIEW_EMAIL }}
+          CAPTRO_REVIEW_PASSWORD: ${{ secrets.CAPTRO_REVIEW_PASSWORD }}
+        run: node scripts/app-store/prepare-review-account.mjs
+
   retry-upload:
     if: ${{ inputs.configure_support_links != true && inputs.read_testflight_status != true && inputs.configure_only != true && inputs.retry_upload_run != '' && inputs.retry_upload_run != null }}
     name: Retry preserved TestFlight IPA upload
