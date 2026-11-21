@@ -1,6 +1,6 @@
 # Captro update-path and launch follow-up — November 21, 2026
 
-This is an internal TestFlight candidate, not permission for a public release. This pass follows `2026-11-21-readiness.md`; its earlier results are not silently relabeled as new tests. Home photos, Notes conversations, layout, Support, free/paid Clubs, pricing and payment gates are unchanged. No production schema/data mutations were made in this follow-up. A narrowly scoped Hono dependency patch is being validated for the existing code-only Worker workflow; deployment evidence will be recorded below.
+This is an internal TestFlight candidate, not permission for a public release. This pass follows `2026-11-21-readiness.md`; its earlier results are not silently relabeled as new tests. Home photos, Notes conversations, layout, Support, free/paid Clubs, pricing and payment gates are unchanged. No production schema/data mutations were made in this follow-up. The existing code-only Worker workflow deployed the narrowly scoped Hono dependency patch, with unchanged bindings/configuration hash and no migrations.
 
 ## Actual upgrade baseline
 
@@ -29,7 +29,7 @@ Already fixed before this pass: 120-second Notes freshness, shared account-scope
 
 ## Backend dependency fix
 
-The installed Hono 4.13.13 was covered by [the upstream wildcard middleware authorization advisory](https://github.com/honojs/hono/security/advisories/GHSA-h7mg-cq63-vhpq). Updated only Hono to 4.13.16 and added actual-router regressions for equivalent parameter patterns, broad handlers, and encoded line terminators. All six path cases deny unauthenticated requests; the complete 474-test suite and TypeScript check pass. This does not claim a customer-data exploit was reproduced. The deployment guard allows exactly package.json/package-lock.json relative to audited Worker source ea719362, with exact version/configuration checks; no application route, migration, payment binding or secret is changed.
+The installed Hono 4.13.13 was covered by [the upstream wildcard middleware authorization advisory](https://github.com/honojs/hono/security/advisories/GHSA-h7mg-cq63-vhpq). Updated only Hono to 4.13.16 and added actual-router regressions for equivalent parameter patterns, broad handlers, and encoded line terminators. All six path cases deny unauthenticated requests; the complete 474-test suite and TypeScript check pass. This does not claim a customer-data exploit was reproduced. The deployment guard allows exactly package.json/package-lock.json relative to audited Worker source ea719362, with exact version/configuration checks; no application route, migration, payment binding or secret is changed. Staging run **44944998715** repeated all 8 checks successfully on the patched dependency. Production run **44945229084** passed compile, all 474 tests, live security-schema checks and post-deploy browsing/anonymous-denial checks. New Worker **7c13f59e-2bf5-4b81-96c7-f4046119320d**, source **84a629f90560ab71e6db1a9a5d9b41c07ada5099**; configuration hash unchanged. This is an API security patch, not a public App Store release.
 
 ## Health monitoring
 
@@ -45,7 +45,7 @@ Existing operational controls: business ordering pause and current payment-readi
 
 1. Record current Worker version **be996260-71a5-4ded-828e-3e7bac5d252a**, configuration hash **1301827a84a80cfca3d2dca6ee31e08e346a1d2a4125da2e603c849f2a21f33a**, migration versions and internal build 769.1. Verify a recoverable backup/PITR window and rehearse restoration in an isolated project before a future data migration.
 2. This candidate changes no schema. Stop internal distribution if regression appears; eligible testers may select 769.1 under Previous Builds, without deleting the app. Confirm compatibility first. Public App Store releases cannot be instantly downgraded; they require a corrected higher build. Reinstalling is not a safe rollback plan.
-3. Preserve the deployed security fixes. Do not roll the Worker back to a revision that reopens report/block/privacy gaps. Prefer a narrow forward fix or the existing scoped maintenance gate.
+3. Preserve the deployed security fixes. Do not roll the Worker back to a revision that reopens report/block/privacy gaps or the patched Hono routing advisory. Prefer a narrow forward fix or the existing scoped maintenance gate.
 4. Do not run destructive down migrations or restore a production snapshot over newer user writes. Use additive compatibility changes, verify old-client fixtures, and recover affected records from a separately restored backup with an audited reconciliation plan.
 5. Never reset payment flags, replay charges, drop entitlements, or delete transaction history as a rollback step.
 
@@ -79,4 +79,4 @@ No physical-device cold-launch, profile-open, Home hitch, FPS, memory, or slow-W
 - `backend-cf/scripts/verify-tea-release.mjs`
 - This report.
 
-Archive attempt 44943239751 stopped before building because the existing release gate requires both phone stages, whereas successful validation 44941216139 used only iPhone 13 mini. No gate was weakened. Run 44943360722 repeats the same 110 tests on both required devices; its results and the subsequent archive/Apple status will be appended. No public release is authorized.
+Archive attempt 44943239751 stopped before building because the existing release gate requires both phone stages, whereas successful validation 44941216139 used only iPhone 13 mini. No gate was weakened. Run **44943360722 passed 110/110 tests on iPhone 17 and 110/110 on iPhone 13 mini**, with the same 40-row/draft/zero-request result on each. Internal archive **44945856165** uses that successful identical-native-tree attestation. Apple availability remains to be appended. No public release is authorized.
