@@ -326,7 +326,7 @@ jobs:
           set -euo pipefail
           BUILD_NUMBER="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
-          xcodebuild \
+          xcodebuild -quiet \
             -project Captro.xcodeproj \
             -scheme "$SCHEME" \
             -configuration Release \
@@ -335,7 +335,14 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             MARKETING_VERSION="1.0.1" \
             OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN_PATH" \
-            clean archive
+            clean archive 2>&1 | tee "$RUNNER_TEMP/captro-archive.log"
+
+      - name: Preserve native compiler diagnostics
+        if: ${{ failure() && !inputs.configure_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Captro-native-compiler-log
+          path: ${{ runner.temp }}/captro-archive.log
 
       - name: Validate Release authentication configuration
         if: ${{ !inputs.configure_only }}

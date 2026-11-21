@@ -12,7 +12,7 @@ async function req(url,init={},statuses=[200]) {
  if(!statuses.includes(r.status))throw Error(`${new URL(url).pathname}: HTTP ${r.status} ${String(body?.code??body?.error_code??'').slice(0,80)}`);
  return body;
 }
-const management=(path,body)=>req(`https://api.supabase.com/v1/projects/${ref}/${path}`,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.SUPABASE_ACCESS_TOKEN,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+const management=(path,body)=>req(`https://api.supabase.com/v1/projects/${ref}/${path}`,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.SUPABASE_ACCESS_TOKEN,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})},[200,201]);
 const sql=query=>management('database/query',{query});
 const headers=token=>({apikey:anon,Authorization:'Bearer '+token,'Content-Type':'application/json'});
 const admin=()=>({...headers(service),apikey:service,Prefer:'return=representation'});
