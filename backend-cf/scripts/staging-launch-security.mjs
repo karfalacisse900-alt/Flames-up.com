@@ -29,6 +29,7 @@ try {
   await sql('begin;'+schema+'commit;');console.log('Initialized empty staging with production DDL only.');
  }
  await sql(await readFile(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8'));
+ await sql(await readFile(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql',import.meta.url),'utf8'));
  const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
@@ -82,6 +83,21 @@ try {
   const [row]=await req(base+'/rest/v1/app_tea_replies?id=eq.'+reply,{headers:admin()});assert.equal(row.status,'removed');
   await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
  });
+ await check('ordinary group members cannot bypass blocks via direct REST or legacy pins',async()=>{
+  const group=randomUUID();
+  await insert('app_group_chats',{id:group,created_by:a.id,name:'Disposable group',metadata:{pinned_message:'Unattributed private fixture'}});
+  await insert('app_group_chat_members',[{id:randomUUID(),group_id:group,user_id:a.id},{id:randomUUID(),group_id:group,user_id:b.id}]);
+  await insert('app_group_messages',{id:randomUUID(),group_id:group,sender_id:a.id,body:'Block protected fixture'});
+  const messages=()=>req(base+'/rest/v1/app_group_messages?group_id=eq.'+group,{headers:headers(b.token)});
+  assert.equal((await messages()).length,1);
+  for(const [blocker,blocked] of [[a.id,b.id],[b.id,a.id]]) {
+   await insert('app_blocks',{id:randomUUID(),blocker_id:blocker,blocked_id:blocked});
+   assert.equal((await messages()).length,0);
+   assert.equal((await req(base+'/rest/v1/app_group_chats?id=eq.'+group,{headers:headers(b.token)})).length,0);
+   assert.equal((await req(base+'/rest/v1/app_group_chat_members?group_id=eq.'+group,{headers:headers(b.token)})).length,1);
+   await req(base+'/rest/v1/app_blocks?blocker_id=eq.'+blocker+'&blocked_id=eq.'+blocked,{method:'DELETE',headers:admin()},[200,204]);
+  }
+ });
  await check('rate limits reject spam on Notes, replies, messages and uploads before any content is written',async()=>{
   await req(base+'/rest/v1/app_users?id=eq.'+b.id,{method:'PATCH',headers:admin(),body:JSON.stringify({phone_verified:true})},[200,204]);
   for(const [path,count] of [['/posts',35],['/tea/conversations',25],['/tea/conversations/'+note+'/replies',25],['/messages',50],['/media/upload-intent',85]]) {
@@ -104,7 +120,7 @@ try {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){
   // Only this run's disposable staging identities and content. Never production.
-  for(const [table,filter] of [['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
+  for(const [table,filter] of [['app_group_messages','sender_id'],['app_group_chat_members','user_id'],['app_group_chats','created_by'],['app_blocks','blocker_id'],['app_blocks','blocked_id'],['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
   await fetch(base+'/rest/v1/app_users?id=eq.'+u.id,{method:'DELETE',headers:admin()});
   await fetch(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()});
  }

@@ -259,6 +259,10 @@ test('SQL: unrelated accounts, self-enrollment, forged roles and message rewriti
     const helper = baseline.match(/create or replace function private\.captro_users_not_blocked[\s\S]*?\$\$;/)[0];
     await db.exec(helper);
     await db.exec(baseline.slice(baseline.indexOf('drop policy if exists "users can read own direct messages"'), baseline.indexOf('drop policy if exists "users can create own direct messages"')));
+    await db.exec("alter table app_group_messages add column media jsonb default '{}';alter table app_group_chats add column metadata jsonb default '{}'");
+    const teaSafety=readFileSync(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8');
+    await db.exec(teaSafety.slice(0,teaSafety.indexOf('create or replace function public.captro_tea_club(')));
+    await db.exec(readFileSync(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql',import.meta.url),'utf8'));
     const asUser = async id => {
       await db.exec('reset role');
       await db.query("select set_config('test.uid', $1, false)", [`00000000-0000-0000-0000-00000000000${id}`]);
@@ -283,6 +287,15 @@ test('SQL: unrelated accounts, self-enrollment, forged roles and message rewriti
     await assert.rejects(db.exec("insert into app_media_assets (id,user_id,moderation_status) values ('forged','alice','approved')"), /permission denied/);
     assert.equal((await db.query('select * from app_group_messages')).rows.length, 1);
     assert.equal((await db.query('select * from app_group_chat_members')).rows.length, 1);
+    await db.exec("reset role; insert into app_group_chat_members(id,group_id,user_id,role) values('bob-member','room','bob','member');insert into app_group_messages(id,group_id,sender_id,body) values('bob-message','room','bob','blocked body');update app_group_chats set metadata='{\"pinned_message\":\"unattributed old text\"}';insert into app_blocks values('bob','alice');set role authenticated");
+    assert.equal((await db.query('select * from app_group_messages')).rows.length,1);
+    assert.equal((await db.query('select * from app_group_chat_members')).rows.length,1);
+    assert.equal((await db.query('select * from app_group_chats')).rows.length,0);
+    await db.exec("reset role;delete from app_blocks;insert into app_blocks values('alice','00000000-0000-0000-0000-000000000002');set role authenticated");
+    assert.equal((await db.query('select * from app_group_messages')).rows.length,1);
+    await db.exec("reset role;delete from app_blocks;update app_group_messages set media='{\"removed_at\":\"2026-11-21\"}' where id='bob-message';set role authenticated");
+    assert.equal((await db.query('select * from app_group_messages')).rows.length,1);
+    assert.equal((await db.query('select * from app_group_chats')).rows.length,1);
     // Same database connection remains open through server-side revocation.
     await db.exec("reset role; set role service_role; delete from app_group_chat_members where user_id='alice'; reset role; set role authenticated;");
     assert.equal((await db.query('select * from app_group_messages')).rows.length, 0);
