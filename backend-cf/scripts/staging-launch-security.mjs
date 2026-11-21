@@ -75,7 +75,10 @@ try {
   await insert('app_admin_roles',{user_id:b.id,role:'moderator'});
   const [report]=await req(base+'/rest/v1/app_reports?target_id=eq.'+reply,{headers:admin()});
   const detail=await call('/admin/reports/'+report.id,b.token);assert.ok(JSON.stringify(detail).includes('Exact reply evidence.'));
-  await call('/admin/reports/'+report.id+'/action',b.token,'POST',{action:'remove_content',reason:'Staging removal test'});
+  const operation={id:randomUUID(),action:'remove_reported_content',target:report.id,version:report.admin_version,reason:'Staging removal test'};
+  const removed=await call('/admin/console/operations',b.token,'POST',operation);assert.equal(removed.ok,true);
+  assert.deepEqual(await call('/admin/console/operations',b.token,'POST',operation),removed);
+  await call('/admin/console/operations',b.token,'POST',{...operation,id:randomUUID()},[409]);
   const [row]=await req(base+'/rest/v1/app_tea_replies?id=eq.'+reply,{headers:admin()});assert.equal(row.status,'removed');
   await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
  });

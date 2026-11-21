@@ -22,6 +22,7 @@ export const consolePermissions: Record<string, string> = {
   dismiss: "reports:write",
   escalate: "reports:write",
   resolve: "reports:write",
+  remove_reported_content: "reports:write",
   duplicate: "reports:write",
   warn: "users:warn",
   restrict: "users:restrict",

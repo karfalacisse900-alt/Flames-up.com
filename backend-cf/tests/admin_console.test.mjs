@@ -230,6 +230,9 @@ test("real database console workflows and negative authorization", async (t) => 
     await db.exec(
       `insert into app_users(id) values('owner'),('moderator'),('support'),('ordinary'),('other');insert into app_admin_roles(user_id,role) values('owner','owner'),('moderator','moderator'),('support','support');insert into app_reports(id,reporter_id,target_type,target_id,reason) values('case-one','ordinary','post','post-one','spam'),('case-two','ordinary','post','post-two','spam');`,
     );
+    await db.exec(`create table app_tea_conversations(id text primary key,status text);create table app_tea_replies(id text primary key,status text);create table app_group_messages(id text primary key,media jsonb);`);
+    const safety = readFileSync(new URL("../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql",import.meta.url),"utf8");
+    await db.exec(safety.slice(safety.indexOf("create or replace function public.captro_admin_execute")));
     const execute = async (actor, op) =>
       (
         await db.query("select captro_admin_execute($1,$2) as result", [
@@ -237,6 +240,21 @@ test("real database console workflows and negative authorization", async (t) => 
           JSON.stringify(op),
         ])
       ).rows[0].result;
+    await t.test("reported Note, reply and Club message removal is exact, versioned and moderator-only",async()=>{
+      for(const [type,table] of [["tea_note","app_tea_conversations"],["tea_reply","app_tea_replies"],["club_message","app_group_messages"]]) {
+        await db.exec(`insert into ${table}(id) values('reported'),('untouched')`);
+        await db.query("insert into app_reports(id,reporter_id,target_type,target_id,reason) values($1,'ordinary',$2,'reported','spam')",[type,type]);
+        const op=command("remove_reported_content",type);
+        assert.equal((await execute("ordinary",op)).code,"FORBIDDEN");
+        assert.equal((await execute("support",op)).code,"FORBIDDEN");
+        const result=await execute("moderator",op);assert.equal(result.ok,true,JSON.stringify(result));
+        assert.deepEqual(await execute("moderator",op),result);
+        assert.equal((await execute("moderator",{...op,id:crypto.randomUUID()})).code,"STALE_VERSION");
+        const rows=(await db.query(`select * from ${table} order by id`)).rows;
+        if(type==="club_message") {assert.ok(rows[0].media.removed_at);assert.equal(rows[1].media,null);}
+        else {assert.equal(rows[0].status,"removed");assert.equal(rows[1].status,null);}
+      }
+    });
     for (const table of ['app_audit_logs','app_moderation_actions','app_reports','app_admin_roles']) {
       const privilege = await db.query("select has_table_privilege('authenticated',$1,'SELECT,INSERT,UPDATE,DELETE') allowed",[table]);
       assert.equal(privilege.rows[0].allowed,false,table+' remains server-only');

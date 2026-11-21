@@ -812,6 +812,7 @@ function Reports({
                   remain.
                 </p>
               ) : null}
+              {typeof report.target?.body === "string" ? <p style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{report.target.body}</p> : null}
               <div className="case-facts">
                 <strong>Reason</strong>
                 <p>{label(report.reason)}</p>
@@ -856,6 +857,7 @@ function Reports({
                       ["escalate", "Escalate"],
                       ["duplicate", "Group duplicate"],
                       ["resolve", "Resolve case"],
+                      ...(["tea_note", "tea_reply", "club_message"].includes(report.target_type) ? [["remove_reported_content", "Remove reported content"]] : []),
                     ].map(([a, l]) => (
                       <button key={a} onClick={() => setAction(a)}>
                         {l}

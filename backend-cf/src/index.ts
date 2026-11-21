@@ -15211,6 +15211,7 @@ api.post('/auth/login', async (c) => {
       const supabaseSession = await signInSupabasePassword(c, email, password);
       const session = await issueCaptroTokenForSupabaseAccessToken(c, supabaseSession.access_token, {
         email,
+        termsVersion: termsAcceptance?.version, termsAcceptedAt: termsAcceptance?.acceptedAt,
         full_name: supabaseSession.user?.user_metadata?.full_name || supabaseSession.user?.user_metadata?.name || '',
         profile_image: supabaseSession.user?.user_metadata?.avatar_url || supabaseSession.user?.user_metadata?.picture || '',
       });
@@ -15218,6 +15219,7 @@ api.post('/auth/login', async (c) => {
       return c.json(supabaseAuthSessionResponse(supabaseSession, session.user));
     } catch (error: any) {
       const code = getErrorCode(error);
+      if (code === 'AGE_TERMS_REQUIRED') return c.json({code,detail:'Confirm that you are 16 or older and accept Captro’s Terms and Community Guidelines.'},400);
       if (code === 'ACCOUNT_DISABLED') return c.json({ detail: 'This account cannot be used.' }, 403);
       await logSecurityEvent(c, 'login_failed', '', { reason: 'supabase_password' });
       if (code === 'SUPABASE_AUTH_KEY_MISSING' || code === 'SUPABASE_NOT_CONFIGURED' || code === 'SUPABASE_SERVICE_ROLE_MISSING') {
@@ -23314,7 +23316,9 @@ async function adminReportDetail(c: any, report: any) {
   if (supabasePrimaryConfigured(c)) {
     const type = reportTargetType(report);
     let target: any = { type, missing: true };
-    if ((type === 'post' || type === 'discover_post') && report.post_id) {
+    if (teaReportTables[type] && report.target_preview) {
+      target = {type, id: report.target_id, body: report.target_preview, privacy_warning: type === 'club_message'};
+    } else if ((type === 'post' || type === 'discover_post') && report.post_id) {
       target = {
         type: 'post',
         post: adminPostPayload({
@@ -24021,20 +24025,7 @@ api.post('/admin/reports/:reportId/action', authMiddleware, async (c) => {
       const type = reportTargetType(report);
       if (supabasePrimaryConfigured(c)) {
         const ts = now();
-        if (teaReportTables[type]) {
-          const id = publicId(report.target_id,160);
-          const table = teaReportTables[type];
-          const patch: any = {status:'removed'};
-          if (type === 'club_message') {
-            const [message] = await supabaseAdminQueryRows(c,table,{select:'id,media',filters:{id:postgrestEqFilter(id)},limit:1});
-            if (!message) return c.json({detail:'Reported message not found.'},404);
-            delete patch.status;
-            patch.media = {...parseJsonObject(message.media),removed_at:ts,removed_by:admin.userId,removal_reason:reason};
-          }
-          await supabaseAdminPatchRows(c,table,{id:postgrestEqFilter(id)},patch);
-          await writeAdminAuditLog(c,admin,{actionType:'content_removed_from_report',targetType:type,targetId:id,
-            targetUserId:report.target_owner_user_id || '',reason,note,afterState:{status:'removed'}});
-        } else if ((type === 'post' || type === 'discover_post') && (report.post_id || report.target_id || report.reported_id)) {
+        if ((type === 'post' || type === 'discover_post') && (report.post_id || report.target_id || report.reported_id)) {
           const postId = report.post_id || report.target_id || report.reported_id;
           const identity = await supabaseResolvePostIdentity(c, postId);
           let existingPostRows: any[] = [];
