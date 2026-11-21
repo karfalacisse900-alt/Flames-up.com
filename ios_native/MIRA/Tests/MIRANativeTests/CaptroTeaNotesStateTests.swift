@@ -8,6 +8,21 @@ import XCTest
     let session = URLSession(configuration: config)
     return (MIRAAPIClient(session: session), session)
   }
+  func testUnrelatedDeleteKeepsFortyLoadedNotesAndReplyDraft() async throws {
+    let (api, session) = client(); defer { session.invalidateAndCancel() }
+    api.teaConversations.saveListing((1...40).map(NotesStateProtocol.note), cursor: "old40", receivedAt: Date())
+    let list = api.teaConversations.notesList()
+    let detail = api.teaConversations.model(for: NotesStateProtocol.note(1))
+    detail.draft = "Unfinished isolated reply"
+    let _: EmptyResponse = try await api.delete("/favorites/collections/fixture")
+    print("READINESS delete_cached_rows=\(list.items.count) draft_retained=\(!detail.draft.isEmpty) list_requests=\(NotesStateProtocol.counts().list)")
+    XCTAssertEqual(list.items.count, 40)
+    XCTAssertEqual(list.nextCursor, "old40")
+    XCTAssertEqual(detail.draft, "Unfinished isolated reply")
+    XCTAssertTrue(detail.valid)
+    await list.load(reset: true)
+    XCTAssertEqual(NotesStateProtocol.counts().list, 0, "Fresh tab return must not refetch because an unrelated collection was removed")
+  }
   func testPagedRefreshIsAtomicKeepsTailAndDeduplicatesConcurrentReaders() async throws {
     let (api, session) = client(); defer { session.invalidateAndCancel() }
     api.teaConversations.saveListing((1...40).map(NotesStateProtocol.note), cursor: "old40", receivedAt: Date().addingTimeInterval(-700))
@@ -182,7 +197,9 @@ private final class NotesStateProtocol: URLProtocol, @unchecked Sendable {
   override func startLoading() {
     let url=request.url!, path=url.path
     var data=Data(), status=200
-    if path.hasSuffix("/interest") {
+    if request.httpMethod == "DELETE" {
+      data = Data("{}".utf8)
+    } else if path.hasSuffix("/interest") {
       var bytes=request.httpBody ?? Data()
       if bytes.isEmpty,let stream=request.httpBodyStream {
         stream.open(); defer { stream.close() }; var buffer=[UInt8](repeating:0,count:1024)
