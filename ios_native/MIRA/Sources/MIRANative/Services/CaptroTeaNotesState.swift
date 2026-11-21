@@ -202,7 +202,7 @@ struct CaptroTeaInterestPayload: Codable {
         // already have applied. Send the newer target explicitly.
         if pending == nil {
           if interest != confirmedInterest { interest = confirmedInterest }
-          error = "Couldn’t save your choice. Try again."
+          self.error = "Couldn’t save your choice. Try again."
         }
       }
     }
