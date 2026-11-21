@@ -199,9 +199,6 @@ struct CaptroTeaLink: Identifiable, Hashable {
 }
 
 func captroTeaDate(_ value: String) -> Date? {
-  let formatter = ISO8601DateFormatter()
-  formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-  if let date = formatter.date(from: value) { return date }
-  formatter.formatOptions = [.withInternetDateTime]
-  return formatter.date(from: value)
+  (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+    ?? (try? Date.ISO8601FormatStyle().parse(value))
 }

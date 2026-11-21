@@ -195,7 +195,7 @@ enum CaptroTeaPalette: String {
           Button("Write a Note") { pendingNote = true; choosingActivity = false }
         }
         ForEach(activityChoices) { kind in
-        Button([.club: "Create a Club", .deal: "Post a Deal", .event: "Create an Event", .meetup: "Host a Meetup"][kind] ?? kind.displayName) {
+        Button(section == "Conversations" ? postChoiceTitle(kind) : kind.displayName) {
           pendingActivity = kind
           choosingActivity = false
         }.frame(minHeight: 44)
@@ -209,6 +209,16 @@ enum CaptroTeaPalette: String {
     }
     .presentationDetents([.medium])
     .tint(CaptroTeaStyle.accent)
+  }
+
+  private func postChoiceTitle(_ kind: CaptroStampKind) -> String {
+    switch kind {
+    case .club: return "Create a Club"
+    case .deal: return "Post a Deal"
+    case .event: return "Create an Event"
+    case .meetup: return "Host a Meetup"
+    default: return kind.displayName
+    }
   }
 
   private func openSelectedActivity() {

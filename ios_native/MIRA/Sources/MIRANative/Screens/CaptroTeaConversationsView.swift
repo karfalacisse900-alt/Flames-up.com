@@ -712,6 +712,9 @@ struct CaptroTeaComposer: View {
     }
   }
   @ViewBuilder private var configuredSummary: some View {
+    if panel == .action {
+      Text("Tap Done to attach the action.").font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
+    }
     if panel != .action, let action {
       VStack(alignment: .leading, spacing: 4) {
         Text(action.label).font(.subheadline.weight(.semibold)).foregroundStyle(CaptroTeaStyle.accent)
