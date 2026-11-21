@@ -3300,7 +3300,10 @@ async function enforceRateLimit(c: any, bucket: string, identity: string, limit:
   const windowStart = Math.floor(nowSeconds / windowSeconds) * windowSeconds;
   const key = `${safeRateLimitPart(bucket)}:${safeRateLimitPart(identity)}:${windowStart}`;
   const updatedAt = now();
-  if (c.env.KV) {
+  // KV read/modify/write loses concurrent increments. Content writes use the
+  // existing transactional D1 counter; read/presence traffic keeps its cache.
+  const atomicWrite = /^(post_create|post_response_write|comment_create|story_create|story_reply|story_thought_create|message_send|group_message_send|group_chat_create|tea_discussion_write|tea_club_write|media_upload_|upload_)/.test(bucket);
+  if (c.env.KV && !atomicWrite) {
     try {
       const cached: any = await c.env.KV.get(key, 'json');
       const count = Math.max(0, Number(cached?.count || 0)) + 1;
@@ -3332,7 +3335,11 @@ async function enforceRateLimit(c: any, bucket: string, identity: string, limit:
     return c.json({ detail: 'Temporary protection is unavailable. Please try again in a moment.' }, 503);
   }
 
-  await ensureReliabilitySchema(c.env.DB);
+  try {
+  if (atomicWrite) {
+    // Only initialize the counter table, not unrelated legacy post schemas.
+    await c.env.DB.prepare('CREATE TABLE IF NOT EXISTS request_rate_limits (key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)').run();
+  } else await ensureReliabilitySchema(c.env.DB);
   const results = await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO request_rate_limits (key, window_start, count, updated_at) VALUES (?, ?, 0, ?) ON CONFLICT(key) DO NOTHING')
       .bind(key, windowStart, updatedAt),
@@ -3347,6 +3354,10 @@ async function enforceRateLimit(c: any, bucket: string, identity: string, limit:
     return c.json({ detail: 'Too many requests. Try again in a moment.', retry_after_seconds: windowSeconds }, 429);
   }
   return null;
+  } catch {
+    console.warn(JSON.stringify({event:'atomic_rate_limit_unavailable',bucket:safeRateLimitPart(bucket)}));
+    return c.json({detail:'Temporary protection is unavailable. Please try again in a moment.'},503);
+  }
 }
 
 async function usersAreBlocked(db: D1Database, firstUserId: string, secondUserId: string): Promise<boolean> {

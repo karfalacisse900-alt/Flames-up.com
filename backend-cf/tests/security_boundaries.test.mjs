@@ -177,6 +177,7 @@ test('duplicate detection works without putting private text into a PostgREST UR
       messageMediaOwnedBy: async () => true, validateDirectMessagePeer: async () => null,
       requireGroupMember: async () => true,
       supabaseAdminQueryRows: async (c, table, query) => {
+        if (table === 'app_purchasables') return [];
         queries++; assert.equal(JSON.stringify(query).includes(secretText), false);
         assert.equal(query.filters.body, undefined);
         return [{ id: 'duplicate', body: secretText }];

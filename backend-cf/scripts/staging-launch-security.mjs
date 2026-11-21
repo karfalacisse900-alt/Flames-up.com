@@ -83,12 +83,13 @@ try {
   await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
  });
  await check('rate limits reject spam on Notes, replies, messages and uploads before any content is written',async()=>{
-  for(const [path,count] of [['/tea/conversations',25],['/tea/conversations/'+note+'/replies',25],['/messages',50],['/media/upload-intent',85]]) {
+  await req(base+'/rest/v1/app_users?id=eq.'+b.id,{method:'PATCH',headers:admin(),body:JSON.stringify({phone_verified:true})},[200,204]);
+  for(const [path,count] of [['/posts',35],['/tea/conversations',25],['/tea/conversations/'+note+'/replies',25],['/messages',50],['/media/upload-intent',85]]) {
    const statuses=[];
    for(let start=0;start<count;start+=10) statuses.push(...await Promise.all(Array.from({length:Math.min(10,count-start)},async()=>{
     const r=await fetch(api+path,{method:'POST',headers:headers(b.token),body:'{}',signal:AbortSignal.timeout(30000)});await r.text();return r.status;
    })));
-   assert.ok(statuses.includes(429),path+' throttles spam');
+   assert.ok(statuses.includes(429),path+' throttles spam: '+JSON.stringify(statuses));
    assert.ok(statuses.every(status=>[400,403,404,429].includes(status)),path+' fails safely: '+JSON.stringify(statuses));
   }
  });

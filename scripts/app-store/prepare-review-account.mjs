@@ -17,6 +17,8 @@ assert.equal(raw.status,200);const authenticated=await raw.json();
 await request('https://flames-up-api.karfalacisse900.workers.dev/api/auth/supabase',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_token:authenticated.access_token,full_name:'Captro App Review',terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString()})});
 const session=await request('https://flames-up-api.karfalacisse900.workers.dev/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,termsVersion:'2026-07-03',termsAcceptedAt:new Date().toISOString()})});
 assert.ok(session.access_token);
+if(session.user?.username_required===true || session.user?.onboarding_required===true) await request('https://flames-up-api.karfalacisse900.workers.dev/api/users/me/username',{method:'PUT',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({username:'captro_app_review'})});
+
 const auth=await request(base+'/auth/v1/user',{headers:{apikey:anon,Authorization:'Bearer '+session.access_token}});
 const users=await request(base+'/rest/v1/app_users?select=id&supabase_user_id=eq.'+encodeURIComponent(auth.id),{headers:admin});
 assert.equal(users.length,1);
