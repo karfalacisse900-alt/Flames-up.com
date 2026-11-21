@@ -1,6 +1,6 @@
 # Captro update-path and launch follow-up — November 21, 2026
 
-This is an internal TestFlight candidate, not permission for a public release. This pass follows `2026-11-21-readiness.md`; its earlier results are not silently relabeled as new tests. Home photos, Notes conversations, layout, Support, free/paid Clubs, pricing and payment gates are unchanged. No production schema/data mutations or Worker deployment were made in this follow-up.
+This is an internal TestFlight candidate, not permission for a public release. This pass follows `2026-11-21-readiness.md`; its earlier results are not silently relabeled as new tests. Home photos, Notes conversations, layout, Support, free/paid Clubs, pricing and payment gates are unchanged. No production schema/data mutations were made in this follow-up. A narrowly scoped Hono dependency patch is being validated for the existing code-only Worker workflow; deployment evidence will be recorded below.
 
 ## Actual upgrade baseline
 
@@ -22,10 +22,14 @@ Already fixed before this pass: 120-second Notes freshness, shared account-scope
 
 ## Safety and backend checks
 
-- Local backend suite: **472/472 passed**, approximately **40.4 seconds**. Includes legacy Favorites, authorization, reporting, moderator version/idempotency, blocking, spam limits, cleanup checkpoint/retry and disabled-payment fixtures. This is not a live-charge test.
+- Local backend suite: **474/474 passed**, approximately **40.1 seconds** after the Hono patch. Includes legacy Favorites, authorization, reporting, moderator version/idempotency, blocking, spam limits, cleanup checkpoint/retry and disabled-payment fixtures. This is not a live-charge test.
 - Staging run **44941218363**: **7 real checks passed**, with two disposable accounts and signed-out requests. DM/private-media record isolation, unauthorized Note edits/admin actions, exact-item reports and moderator removal/replay, ordinary-member bidirectional Club blocking, concurrent spam rejection, deletion reauthentication/immediate hiding/session revocation. No real users' private data used.
 - Additional staging run **44943517246** passed **8 checks**, adding the exact public 290.1 `/library/save` and `/library/saved` routes against current Favorites. A legacy collection was preserved, not duplicated on re-read, invisible to the other account, and old-client unsave retained the original post. This is backend old-client compatibility, not an actual installed-app upgrade.
 - Permanent provider cleanup and private CDN/R2 byte access remain unverified. The cleanup manifest gate remains off; do not enable destructive deletion without inventory and financial-retention review.
+
+## Backend dependency fix
+
+The installed Hono 4.13.13 was covered by [the upstream wildcard middleware authorization advisory](https://github.com/honojs/hono/security/advisories/GHSA-h7mg-cq63-vhpq). Updated only Hono to 4.13.16 and added actual-router regressions for equivalent parameter patterns, broad handlers, and encoded line terminators. All six path cases deny unauthenticated requests; the complete 474-test suite and TypeScript check pass. This does not claim a customer-data exploit was reproduced. The deployment guard allows exactly package.json/package-lock.json relative to audited Worker source ea719362, with exact version/configuration checks; no application route, migration, payment binding or secret is changed.
 
 ## Health monitoring
 
@@ -51,7 +55,7 @@ Existing operational controls: business ordering pause and current payment-readi
 - Advertised permanent deletion schedule has not been demonstrated across Auth, database, legacy stores and media; manifest gate remains closed.
 - Private media byte delivery/revocation, physical upgrade/fresh install, review-account complete flow, and older-iPhone slow-network performance remain unverified.
 - Live age-rating/16+ policy mismatch and broken developer-domain link still need the prepared metadata corrections and privacy-label review. Verified replacement website/support/privacy/terms URLs return HTTP 200; no public store metadata was published.
-- Repository dependency advisories remain; the previous admin-specific fix was not a whole-repository clearance.
+- Whole-repository/development-tool advisories remain. Production dependency audits for the candidate API and admin app each report zero after patching Hono 4.13.13 to 4.13.16; this is not a whole-repository clearance.
 
 ## Performance claims
 
@@ -69,6 +73,10 @@ No physical-device cold-launch, profile-open, Home hitch, FPS, memory, or slow-W
 - `scripts/app-store/launch-readiness-audit.mjs`
 - `backend-cf/tests/launch_health.test.mjs`
 - `backend-cf/scripts/staging-launch-security.mjs`
+- `backend-cf/package.json`
+- `backend-cf/package-lock.json`
+- `backend-cf/tests/router_authorization.test.mjs`
+- `backend-cf/scripts/verify-tea-release.mjs`
 - This report.
 
 Archive attempt 44943239751 stopped before building because the existing release gate requires both phone stages, whereas successful validation 44941216139 used only iPhone 13 mini. No gate was weakened. Run 44943360722 repeats the same 110 tests on both required devices; its results and the subsequent archive/Apple status will be appended. No public release is authorized.
