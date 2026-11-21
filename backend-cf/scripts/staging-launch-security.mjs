@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {randomUUID,randomBytes} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {setTimeout as sleep} from 'node:timers/promises';
 const ref='ylytxuvabfsqmaimdbte',base=`https://${ref}.supabase.co`,api='http://127.0.0.1:8788/api';
 assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -35,6 +36,7 @@ try {
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
  const config={name:'captro-staging-security',main:resolve('src/index.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
   d1_databases:[{binding:'DB',database_name:'ephemeral-security',database_id:'00000000-0000-0000-0000-000000000001'}],
+  r2_buckets:[{binding:'MEDIA_BACKUP',bucket_name:'fixture-backups'}],
   kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
@@ -58,6 +60,28 @@ try {
    const r=await fetch(base+`/rest/v1/${table}?select=*`,{headers:headers(token)});const value=await r.json();
    assert.ok([401,403].includes(r.status)||(r.ok&&Array.isArray(value)&&value.length===0),table+' denied');
   }
+ });
+ await check('private attachment bytes are readable by the participant and denied after removal',async()=>{
+  const objectId=randomUUID(), messageId=randomUUID();
+  const bytes=Buffer.from('disposable attachment bytes');
+  const fixturePath=join(dir,'fixture.bin');
+  await writeFile(fixturePath,bytes);
+  const local=(args)=>promisify(execFile)(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),...args,'--local','--config',join(dir,'wrangler.json')]);
+  const mediaUrl=api+'/media/'+objectId;
+  assert.equal((await fetch(mediaUrl)).status,404); // Initializes the same backup schema as a normal read.
+  await local(['r2','object','put','fixture-backups/'+objectId,'--file',fixturePath]);
+  const run=statement=>local(['d1','execute','DB','--command',statement]);
+  await run("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY,sender_id TEXT,receiver_id TEXT)");
+  await run(`INSERT INTO messages(id,sender_id,receiver_id) VALUES('${messageId}','${a.id}','${a.id}')`);
+  await run(`INSERT INTO media_backups(id,user_id,message_id,media_kind,provider,r2_key,created_at,updated_at)
+    VALUES('${objectId}','${a.id}','${messageId}','image','fixture','${objectId}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`);
+  const permitted=await fetch(mediaUrl,{headers:headers(a.token)});
+  assert.equal(permitted.status,200);
+  assert.deepEqual(Buffer.from(await permitted.arrayBuffer()),bytes);
+  assert.match(permitted.headers.get('cache-control'),/no-store/);
+  for(const authHeaders of [{},headers(b.token)])assert.equal((await fetch(mediaUrl,{headers:authHeaders})).status,404);
+  await run(`DELETE FROM messages WHERE id='${messageId}'`);
+  assert.equal((await fetch(mediaUrl,{headers:headers(a.token)})).status,404);
  });
  await check('Note ownership and admin endpoints reject unrelated and signed-out actors',async()=>{
   for(const token of [null,b.token]) {
