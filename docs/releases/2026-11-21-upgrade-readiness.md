@@ -1,0 +1,72 @@
+# Captro update-path and launch follow-up — November 21, 2026
+
+This is an internal TestFlight candidate, not permission for a public release. This pass follows `2026-11-21-readiness.md`; its earlier results are not silently relabeled as new tests. Home photos, Notes conversations, layout, Support, free/paid Clubs, pricing and payment gates are unchanged. No production schema/data mutations or Worker deployment were made in this follow-up.
+
+## Actual upgrade baseline
+
+Read-only Apple audit run **44941934231** identifies the live App Store version as **1.0 (290.1)**, uploaded July 3, minimum iOS 17.0. GitHub archive run **28692171351** maps it to source **6d4cb9e37c0e0a0a34cf362845491cc77f711dfa**, branch `codex/supabase-primary-architecture`. The recent internal baseline **1.0.1 (769.1)** is not the public-version upgrade baseline.
+
+Source comparison confirms the bundle identifier, entitlement file, Keychain service `com.captro.auth`, legacy service `com.mira.auth`, and token account names remain compatible. This is a code comparison, **not a signed physical-device Keychain upgrade test**. Existing native authentication tests use isolated session storage rather than claiming real Keychain persistence.
+
+Existing Favorites SQL extends canonical save interactions, imports old single-collection saves once and reconciles older clients' save deletions. The backend suite executes these compatibility fixtures in PostgreSQL-compatible PGlite. Notification routing tests exercise historical typed post/message/group targets and reject arbitrary URLs. Neither proves all old push payloads against a real App Store installation.
+
+Required before public release: keep public 290.1 installed on an older supported iPhone with a disposable staging/test account; record sign-in state, owned post identifiers, Favorites/collections, and delivered old notifications. Update in place without deleting the app, verify these again, then test a separate clean installation. Use test media and capture only fixture content. Repeat with interrupted connectivity. No suitable physical device has been confirmed; these checks remain **unverified**.
+
+## New fix and regression evidence
+
+`MIRAAPIClient` previously treated every DELETE as grounds to erase the complete Notes list/model and reply draft. Deleting a personal Favorite collection therefore invalidated unrelated Notes and could expose an empty loading screen on return. Personal Favorites, notification-token and music-Favorite deletes now preserve discussion state. Content deletion, unknown DELETE routes, blocking, privacy and account boundaries still invalidate it.
+
+The new paired native regression seeds 40 Notes and a reply draft, deletes an unrelated collection, then reopens the list. It records retained row count, retained draft and requests on a fresh cache hit. Baseline source **3d4fc25**, CI **44940886662**; candidate native source **51a1cf5**, CI **44941216139**. Results will be recorded after execution. This does not claim the every-tab flash was reproduced on a physical iPhone.
+
+Already fixed before this pass: 120-second Notes freshness, shared account-scoped list models, refresh of all loaded pages, coalesced requests, stable viewport, immediate serialized latest-intent Favorites and +/−, bounded media prefetch/downsampling, and single-player ownership. These were inspected and regression-tested rather than rewritten.
+
+## Safety and backend checks
+
+- Local backend suite: **472/472 passed**, approximately **40.4 seconds**. Includes legacy Favorites, authorization, reporting, moderator version/idempotency, blocking, spam limits, cleanup checkpoint/retry and disabled-payment fixtures. This is not a live-charge test.
+- Staging run **44941218363**: **7 real checks passed**, with two disposable accounts and signed-out requests. DM/private-media record isolation, unauthorized Note edits/admin actions, exact-item reports and moderator removal/replay, ordinary-member bidirectional Club blocking, concurrent spam rejection, deletion reauthentication/immediate hiding/session revocation. No real users' private data used.
+- Permanent provider cleanup and private CDN/R2 byte access remain unverified. The cleanup manifest gate remains off; do not enable destructive deletion without inventory and financial-retention review.
+
+## Health monitoring
+
+`captro-launch-health.yml` is installed on the default branch independently of app/backend releases, commit **5e2bc453**. First run **44941845082** passed. It is scheduled at minutes 11, 26, 41 and 56, subject to GitHub scheduling delays. It queries only aggregate counts and probes public browsing without retaining the response body.
+
+Alerts fail the workflow for: at least 5 sign-in failures and 25% failure rate in 15 minutes; at least 3 upload failures and 20% rate; a crash summary in the last hour; unresolved reports older than 24 hours; unavailable browsing/monitoring. The new app sends anonymous credential-outcome enums and a deduplicated MetricKit crash count using the existing bounded telemetry queue. No credentials, message bodies, raw crash diagnostics, or account identifiers are added to those events.
+
+First check observed no new auth/upload signals; **absence is not proof of health**. MetricKit is delayed/best-effort. Threshold tests passed, but delivery of an alert to the owner's email/phone has not been verified; GitHub Actions notification settings determine delivery. Inspect the private admin queue for exact report evidence, never public workflow logs.
+
+Existing operational controls: business ordering pause and current payment-readiness gates; compiled Worker reliability maintenance mode can pause its documented write routes without an iPhone update while allowing reads/webhooks/existing payment confirmation. It is not a universal dynamic video/chat kill switch. No switches or payment settings were changed.
+
+## Rollback before any production data change
+
+1. Record current Worker version **be996260-71a5-4ded-828e-3e7bac5d252a**, configuration hash **1301827a84a80cfca3d2dca6ee31e08e346a1d2a4125da2e603c849f2a21f33a**, migration versions and internal build 769.1. Verify a recoverable backup/PITR window and rehearse restoration in an isolated project before a future data migration.
+2. This candidate changes no schema. Stop internal distribution if regression appears; eligible testers may select 769.1 under Previous Builds, without deleting the app. Confirm compatibility first. Public App Store releases cannot be instantly downgraded; they require a corrected higher build. Reinstalling is not a safe rollback plan.
+3. Preserve the deployed security fixes. Do not roll the Worker back to a revision that reopens report/block/privacy gaps. Prefer a narrow forward fix or the existing scoped maintenance gate.
+4. Do not run destructive down migrations or restore a production snapshot over newer user writes. Use additive compatibility changes, verify old-client fixtures, and recover affected records from a separately restored backup with an audited reconciliation plan.
+5. Never reset payment flags, replay charges, drop entitlements, or delete transaction history as a rollback step.
+
+## Still blocks public launch
+
+- Stream retention remains unconfirmed: November 27 deletion warning, subscription API HTTP 403, five sampled playable clips but zero stored-backup records for them. Playback does not prove retention. No new video upload test or billing change performed.
+- Advertised permanent deletion schedule has not been demonstrated across Auth, database, legacy stores and media; manifest gate remains closed.
+- Private media byte delivery/revocation, physical upgrade/fresh install, review-account complete flow, and older-iPhone slow-network performance remain unverified.
+- Live age-rating/16+ policy mismatch and broken developer-domain link still need the prepared metadata corrections and privacy-label review. Verified replacement website/support/privacy/terms URLs return HTTP 200; no public store metadata was published.
+- Repository dependency advisories remain; the previous admin-specific fix was not a whole-repository clearance.
+
+## Performance claims
+
+No physical-device cold-launch, profile-open, Home hitch, FPS, memory, or slow-Wi-Fi before/after numbers are available. Native CI provides deterministic row retention/request-count/state tests only. Do not invent device timings from CI duration. No layout/media architecture was changed without device measurements.
+
+## Files changed in this follow-up
+
+- `ios_native/MIRA/Sources/MIRANative/Services/MIRAAPIClient.swift`
+- `ios_native/MIRA/Sources/MIRANative/Services/MIRAObservability.swift`
+- `ios_native/MIRA/Sources/MIRANative/Services/MIRAPerformance.swift`
+- `ios_native/MIRA/Tests/MIRANativeTests/CaptroTeaNotesStateTests.swift`
+- `ios_native/MIRA/Tests/MIRANativeTests/CaptroPublicationTransportTests.swift`
+- `.github/workflows/captro-launch-health.yml`
+- `scripts/app-store/launch-health.mjs`
+- `scripts/app-store/launch-readiness-audit.mjs`
+- `backend-cf/tests/launch_health.test.mjs`
+- This report.
+
+Internal archive/Apple availability will be appended once verified. No public release is authorized.
