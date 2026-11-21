@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Verified rollout 44937216056: close the legacy Club send moderation bypass.
-// Commerce, professional roles, variables and secrets stay intact.
-export const baseline='26fe78e3a2b3e68332b8450cde2bc2d736f6c5c1';
-export const precedingVersion='c30776dc-54d1-4b1b-ac7d-da7c74d757bb';
-export const teaRepairFiles=['backend-cf/src/index.ts'];
+// Read-only audit 44941934231: patch only Hono's published routing advisories.
+// Application routes, schema, commerce, variables and secrets stay intact.
+export const baseline='ea719362fe38feecca798d9d189fe3a5c004c192';
+export const precedingVersion='be996260-71a5-4ded-828e-3e7bac5d252a';
+export const teaRepairFiles=['backend-cf/package-lock.json','backend-cf/package.json'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');
   if(after) {
