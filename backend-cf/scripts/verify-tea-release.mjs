@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Verified rollout 44669070758. Bounded inline sentence reply reads only.
+// Read-only inspection 44936732106: moderation, blocking and age-consent repairs.
 // Commerce, professional roles, variables and secrets stay intact.
-export const baseline='634bacd703683b46b6cf1c9934b92ccc6a836b87';
-export const precedingVersion='c073d728-b967-4c82-83d5-1ae5aa858cac';
-export const teaRepairFiles=['backend-cf/src/tea-conversations.ts'];
+export const baseline='9daa95c94f0a6fbe2b272280d9580a24bdb26dbe';
+export const precedingVersion='9c0b1317-8863-4a9b-8bb6-ec0d6e3ac022';
+export const teaRepairFiles=['backend-cf/src/admin-console.ts','backend-cf/src/age-consent.ts','backend-cf/src/index.ts','backend-cf/src/tea-clubs.ts','backend-cf/src/tea-conversations.ts','backend-cf/src/tea-safety.ts'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');
   if(after) {

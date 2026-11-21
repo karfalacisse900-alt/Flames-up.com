@@ -5986,18 +5986,21 @@ async function supabaseBlockedUserIds(c: any, viewerId: string): Promise<Set<str
   const blocked = new Set<string>();
   if (!aliases.length) return blocked;
   try {
+    for (let offset = 0; ; offset += 500) {
     const rows = await supabaseAdminQueryRows(c, 'app_blocks', {
       select: 'blocker_id,blocked_id',
       filters: {
         or: `(blocker_id.${postgrestInFilter(aliases)},blocked_id.${postgrestInFilter(aliases)})`,
       },
-      limit: Math.max(50, aliases.length * 20),
+      limit: 500, offset, order: 'blocker_id.asc,blocked_id.asc',
     });
     for (const row of rows) {
       const blockerId = publicId(row?.blocker_id, 120);
       const blockedId = publicId(row?.blocked_id, 120);
       if (blockerId && aliases.includes(blockerId) && blockedId) blocked.add(blockedId);
       if (blockedId && aliases.includes(blockedId) && blockerId) blocked.add(blockerId);
+    }
+    if (rows.length < 500) break;
     }
   } catch (error: any) {
     console.warn(JSON.stringify({ event: 'supabase_blocks_read_failed', code: getErrorCode(error).slice(0, 180) }));
