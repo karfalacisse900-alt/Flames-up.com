@@ -25,6 +25,7 @@ Already fixed before this pass: 120-second Notes freshness, shared account-scope
 - Local backend suite: **474/474 passed**, approximately **40.1 seconds** after the Hono patch. Includes legacy Favorites, authorization, reporting, moderator version/idempotency, blocking, spam limits, cleanup checkpoint/retry and disabled-payment fixtures. This is not a live-charge test.
 - Staging run **44941218363**: **7 real checks passed**, with two disposable accounts and signed-out requests. DM/private-media record isolation, unauthorized Note edits/admin actions, exact-item reports and moderator removal/replay, ordinary-member bidirectional Club blocking, concurrent spam rejection, deletion reauthentication/immediate hiding/session revocation. No real users' private data used.
 - Additional staging run **44943517246** passed **8 checks**, adding the exact public 290.1 `/library/save` and `/library/saved` routes against current Favorites. A legacy collection was preserved, not duplicated on re-read, invisible to the other account, and old-client unsave retained the original post. This is backend old-client compatibility, not an actual installed-app upgrade.
+- Final staging run **44946482052** passed **9 checks**, adding a real free Club/group-message report, moderator queue evidence and exact removal while retaining the unrelated message. A subsequent aggregate query verified zero remaining disposable Auth accounts, app accounts and fixture posts. This is fixture cleanup, not proof of scheduled customer deletion.
 - Permanent provider cleanup and private CDN/R2 byte access remain unverified. The cleanup manifest gate remains off; do not enable destructive deletion without inventory and financial-retention review.
 
 ## Backend dependency fix
@@ -33,7 +34,7 @@ The installed Hono 4.13.13 was covered by [the upstream wildcard middleware auth
 
 ## Health monitoring
 
-`captro-launch-health.yml` is installed on the default branch independently of app/backend releases, commit **5e2bc453**. First run **44941845082** passed. It is scheduled at minutes 11, 26, 41 and 56, subject to GitHub scheduling delays. It queries only aggregate counts and probes public browsing without retaining the response body.
+`captro-launch-health.yml` is installed on the default branch independently of app/backend releases, commit **5e2bc453**. First run **44941845082** and post-security-rollout run **44945962883** passed. It is scheduled at minutes 11, 26, 41 and 56, subject to GitHub scheduling delays. It queries only aggregate counts and probes public browsing without retaining the response body.
 
 Alerts fail the workflow for: at least 5 sign-in failures and 25% failure rate in 15 minutes; at least 3 upload failures and 20% rate; a crash summary in the last hour; unresolved reports older than 24 hours; unavailable browsing/monitoring. The new app sends anonymous credential-outcome enums and a deduplicated MetricKit crash count using the existing bounded telemetry queue. No credentials, message bodies, raw crash diagnostics, or account identifiers are added to those events.
 
