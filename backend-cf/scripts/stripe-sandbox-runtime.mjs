@@ -178,7 +178,7 @@ async function createLocalUser(local, admin, api, label) {
   });
   const session = await json(`${api}/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, termsVersion: "2026-07-03", termsAcceptedAt: new Date().toISOString() }),
   });
   const authorized = { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' };
   await json(`${api}/auth/me`, { headers: authorized });

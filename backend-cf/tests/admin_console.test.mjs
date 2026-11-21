@@ -246,7 +246,7 @@ test("real database console workflows and negative authorization", async (t) => 
         await db.query("insert into app_reports(id,reporter_id,target_type,target_id,reason) values($1,'ordinary',$2,'reported','spam')",[type,type]);
         const op=command("remove_reported_content",type);
         assert.equal((await execute("ordinary",op)).code,"FORBIDDEN");
-        assert.equal((await execute("support",op)).code,"FORBIDDEN");
+        assert.equal((await execute("support",{...op,id:crypto.randomUUID()})).code,"FORBIDDEN");
         const result=await execute("moderator",op);assert.equal(result.ok,true,JSON.stringify(result));
         assert.deepEqual(await execute("moderator",op),result);
         assert.equal((await execute("moderator",{...op,id:crypto.randomUUID()})).code,"STALE_VERSION");

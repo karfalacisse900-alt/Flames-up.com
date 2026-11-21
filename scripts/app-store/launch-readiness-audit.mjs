@@ -1,5 +1,5 @@
 // Read-only service evidence. Never print tokens, media URLs, or customer data.
-import {createPrivateKey, sign} from 'node:crypto';
+import {createPrivateKey, sign, createHash} from 'node:crypto';
 import {findApp} from './find-app.mjs';
 const report = {};
 async function check(name, fn) { try { report[name] = await fn(); } catch(e) { report[name] = {error:e.message}; } }
@@ -8,6 +8,15 @@ async function json(url, token) {
  const j=await r.json().catch(()=>({})); if(!r.ok)throw Error('HTTP '+r.status+' '+(j.errors?.[0]?.code??'')); return j;
 }
 const cf=path=>json('https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+path,process.env.CLOUDFLARE_API_TOKEN);
+await check('workerBaseline',async()=>{
+ const root='/workers/scripts/flames-up-api';const deployments=(await cf(root+'/deployments')).result.deployments;
+ const version=deployments[0].versions[0].version_id;
+ const metadata=(await cf(root+'/versions/'+version)).result;
+ const settings=(await cf(root+'/settings')).result;
+ const bindings=settings.bindings;
+ return {version,annotations:metadata.annotations,configurationHash:createHash('sha256').update(JSON.stringify(bindings.slice().sort((a,b)=>a.name.localeCompare(b.name)))).digest('hex'),
+  readiness:bindings.filter(b=>b.type==='plain_text'&&/^(CAPTRO_.*(ENABLED|CHECKOUT|CLEANUP|MANIFEST)|STRIPE_MODE)$/.test(b.name)).map(b=>({name:b.name,value:b.text}))};
+});
 await check('streamSubscriptions',async()=>{
  const j=await cf('/subscriptions'); return (j.result??[]).map(s=>({product:s.rate_plan?.public_name??s.rate_plan?.id,status:s.state,currentPeriodEnd:s.current_period_end,canceled:s.canceled_on}));
 });
@@ -36,5 +45,5 @@ await check('appStore',async()=>{
  const privacy=[];for(const i of infos.data??[]){const loc=await get(`appInfos/${i.id}/appInfoLocalizations`);privacy.push(...loc.data.map(l=>({locale:l.attributes.locale,url:l.attributes.privacyPolicyUrl})));}
  return {ratings:out,localizations,privacy};
 });
-for(const url of ['https://flames-up.com','https://captro-site.pages.dev','https://captro-site.pages.dev/support','https://captro-site.pages.dev/privacy'])await check(url,async()=>{const r=await fetch(url,{signal:AbortSignal.timeout(20000)});return {status:r.status,finalURL:r.url};});
+for(const url of ['https://captro.app','https://captro-site.pages.dev','https://captro-site.pages.dev/support/','https://captro-site.pages.dev/legal/privacy/','https://captro-site.pages.dev/legal/terms/'])await check(url,async()=>{const r=await fetch(url,{signal:AbortSignal.timeout(20000)});return {status:r.status,finalURL:r.url};});
 console.log(JSON.stringify(report,null,2));
