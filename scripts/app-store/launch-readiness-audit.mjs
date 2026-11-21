@@ -55,7 +55,11 @@ await check('appStore',async()=>{
  const infos=await get(`apps/${app.id}/appInfos`);const out=[];
  for(const i of infos.data??[]){const rating=await get(`appInfos/${i.id}/ageRatingDeclaration`);out.push({state:i.attributes?.appStoreState,ageRating:rating.data?.attributes});}
  const versions=await get(`apps/${app.id}/appStoreVersions?filter[platform]=IOS&limit=3`);
- const localizations=[];for(const v of versions.data??[]){const loc=await get(`appStoreVersions/${v.id}/appStoreVersionLocalizations`);localizations.push({version:v.attributes.versionString,state:v.attributes.appStoreState,urls:loc.data.map(l=>({locale:l.attributes.locale,marketing:l.attributes.marketingUrl,support:l.attributes.supportUrl}))});}
+ const localizations=[];for(const v of versions.data??[]){
+  const loc=await get(`appStoreVersions/${v.id}/appStoreVersionLocalizations`);
+  let build;try {const b=await get(`appStoreVersions/${v.id}/build`);build=b.data?{number:b.data.attributes.version,uploaded:b.data.attributes.uploadedDate,minimumOS:b.data.attributes.minOsVersion}:null;}catch(e){build={unverified:e.message};}
+  localizations.push({version:v.attributes.versionString,state:v.attributes.appStoreState,build,urls:loc.data.map(l=>({locale:l.attributes.locale,marketing:l.attributes.marketingUrl,support:l.attributes.supportUrl}))});
+ }
  const privacy=[];for(const i of infos.data??[]){const loc=await get(`appInfos/${i.id}/appInfoLocalizations`);privacy.push(...loc.data.map(l=>({locale:l.attributes.locale,url:l.attributes.privacyPolicyUrl})));}
  return {ratings:out,localizations,privacy};
 });
