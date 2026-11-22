@@ -67,6 +67,20 @@ import XCTest
     XCTAssertEqual(rank.order(clubs + [candidate("late", "z", 50)], freeze: true).prefix(2), ["club", "late"])
   }
 
+  func testSingleCreatorCanKeepScrollingBeforeTheFinalCursor() {
+    let rank = CaptroTeaDiscoveryRanking()
+    let sameAuthor = (0..<60).map { candidate("note-\($0)", "x", Double(60 - $0)) }
+    let first = rank.order(Array(sameAuthor.prefix(20)), freeze: true, moreNotes: true)
+    XCTAssertEqual(first, ["note-0"])
+    let buffered = rank.order(sameAuthor, freeze: true, moreNotes: true)
+    XCTAssertGreaterThanOrEqual(buffered.count, 20)
+    XCTAssertLessThan(buffered.count, sameAuthor.count)
+    let final = rank.order(sameAuthor + [candidate("another", "y", -1)], freeze: true)
+    XCTAssertEqual(Array(final.prefix(buffered.count)), buffered)
+    XCTAssertEqual(final[buffered.count], "another")
+    XCTAssertEqual(Set(final).count, 61)
+  }
+
   private func client() -> (MIRAAPIClient, URLSession) {
     NotesStateProtocol.reset()
     let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [NotesStateProtocol.self]

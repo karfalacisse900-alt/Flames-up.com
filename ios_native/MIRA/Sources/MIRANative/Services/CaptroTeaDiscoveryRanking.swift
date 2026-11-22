@@ -11,6 +11,9 @@ final class CaptroTeaDiscoveryRanking {
     var isActivity = false
   }
 
+  // Both endpoints return twenty candidates per page. After checking two
+  // buffered pages for another author, allow sparse feeds to advance.
+  private let authorLookahead = 40
   private var committed: [String] = []
   private(set) var referenceDate = Date()
 
@@ -91,8 +94,9 @@ final class CaptroTeaDiscoveryRanking {
       // Leave the tail uncommitted while the next cursor can supply a better
       // separator. The list footer fetches that page when the reader reaches it.
       let canSupplyAlternative = moreNotes || (moreActivities && last?.isActivity != true)
-      if (repeatsActivity && moreNotes) || (repeatsAuthor && (moreNotes || moreActivities)) ||
-          (repeatsRecent && canSupplyAlternative) { break }
+      let needsAuthorLookahead = pending.count < authorLookahead &&
+        ((repeatsAuthor && (moreNotes || moreActivities)) || (repeatsRecent && canSupplyAlternative))
+      if (repeatsActivity && moreNotes) || needsAuthorLookahead { break }
       pending.remove(at: best)
       result.append(next)
       if let id = next.creatorID {
