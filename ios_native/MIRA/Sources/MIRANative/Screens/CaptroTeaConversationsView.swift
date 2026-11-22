@@ -66,6 +66,11 @@ struct CaptroTeaConversationsList: View {
   let open: (CaptroTeaConversation) -> Void
   @StateObject private var model: CaptroTeaNotesListModel
   @State private var actionDestination: CaptroTeaNoteDestination?
+  @State private var eligibilityDate = Date()
+  private var nextDeadline: Date? {
+    guard active else { return nil }
+    return activities.compactMap(\.discoveryDeadline).filter { $0 > eligibilityDate }.min()
+  }
   @Environment(\.scenePhase) private var scenePhase
 
   init(api: MIRAAPIClient, active: Bool, viewerID: String?, signIn: @escaping () -> Void, created: CaptroTeaConversation?, activities: [CaptroTeaEntry] = [], activityCursor: String? = nil, activitiesLoaded: Bool = true, activityError: String? = nil, loadActivities: @escaping (Bool) async -> Void = { _ in }, openActivity: @escaping (CaptroTeaEntry) -> Void = { _ in }, open: @escaping (CaptroTeaConversation) -> Void) {
@@ -82,7 +87,7 @@ struct CaptroTeaConversationsList: View {
     var timestamp: String { switch self { case .note(let n): return n.createdAt; case .listing(let a): return a.timestamp } }
   }
   private var rows: [Row] {
-    let now = Date()
+    let now = max(eligibilityDate, Date())
     let rank = model.discovery
     var byID: [String: Row] = [:]
     var candidates: [CaptroTeaDiscoveryRanking.Candidate] = []
@@ -109,12 +114,13 @@ struct CaptroTeaConversationsList: View {
     return rank.order(candidates, freeze: model.loaded && activitiesLoaded).compactMap { byID[$0] }
   }
   var body: some View {
-    List {
-      if rows.isEmpty {
+    let visibleRows = rows
+    return List {
+      if visibleRows.isEmpty {
         if (model.loading || !activitiesLoaded) && activityError == nil && model.error == nil { ProgressView("Loading Notes…").listRowSeparator(.hidden).accessibilityIdentifier("tea.conversations.loading") }
         else if model.error == nil, model.loaded && activitiesLoaded && activityError == nil { Text("No Notes yet. Tap Post to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
       }
-      ForEach(rows) { row in
+      ForEach(visibleRows) { row in
         switch row {
         case .listing(let activity):
           Button { openActivity(activity) } label: {
@@ -175,6 +181,12 @@ struct CaptroTeaConversationsList: View {
     }
     .listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden).background(MIRATheme.Color.appBackground)
     .accessibilityIdentifier("tea.conversations.list")
+    .task(id: nextDeadline) {
+      guard let deadline = nextDeadline else { return }
+      do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) }
+      catch { return }
+      eligibilityDate = max(Date(), deadline)
+    }
     .navigationDestination(item: $actionDestination) { destination in
       CaptroTeaNoteDestinationView(destination: destination, api: api, viewerID: viewerID, signIn: signIn)
     }
@@ -185,12 +197,12 @@ struct CaptroTeaConversationsList: View {
     }
     .onAppear {
       api.teaConversations.listViewport.select("tea-list")
-      api.teaConversations.listViewport.updateOrder(rows.map(\.id))
+      api.teaConversations.listViewport.updateOrder(visibleRows.map(\.id))
       api.teaConversations.listViewport.setActive(active)
     }
     .onDisappear { api.teaConversations.listViewport.setActive(false) }
     .onChange(of: active) { _, active in api.teaConversations.listViewport.setActive(active) }
-    .onChange(of: rows.map(\.id)) { _, ids in api.teaConversations.listViewport.updateOrder(ids) }
+    .onChange(of: visibleRows.map(\.id)) { _, ids in api.teaConversations.listViewport.updateOrder(ids) }
     .onChange(of: scenePhase) { _, phase in
       api.teaConversations.listViewport.setActive(phase == .active && active)
       if phase == .active, active { Task { await model.load(reset: true) } }

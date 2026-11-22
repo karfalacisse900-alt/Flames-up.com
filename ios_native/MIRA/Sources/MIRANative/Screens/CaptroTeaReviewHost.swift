@@ -139,6 +139,10 @@ private final class TeaReviewProtocol: URLProtocol {
        let data = Data(base64Encoded: raw),
        let notes = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
       if path == "/tea/conversations" { reply(200, ["items":notes]); return }
+      if path == "/tea", let raw = ProcessInfo.processInfo.environment["CAPTRO_STAGING_LISTINGS"],
+         let data = Data(base64Encoded: raw), let listings = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+        reply(200, ["items": listings]); return
+      }
       if path == "/tea", let stamp = notes.first?["createdAt"] as? String, let date = captroTeaDate(stamp) {
         let listings = [1,2,3,5].map { index -> [String:Any] in
           var row = entry(index)

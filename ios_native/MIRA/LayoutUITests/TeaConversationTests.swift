@@ -2,6 +2,42 @@ import XCTest
 import UIKit
 
 final class TeaConversationTests: XCTestCase {
+  @MainActor func testRankedAllWithSecondViewerStagingResponses() throws {
+    guard let url = Bundle(for: Self.self).url(forResource: "ranked-staging", withExtension: "json") else {
+      throw XCTSkip("Requires the two-account staging publication artifact.")
+    }
+    let capture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let app = XCUIApplication()
+    app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review"]
+    for (key, variable) in [("notes", "CAPTRO_PUBLIC_NOTES_SAMPLE"), ("listings", "CAPTRO_STAGING_LISTINGS")] {
+      let rows = try XCTUnwrap(capture[key] as? [[String: Any]])
+      XCTAssertEqual(rows.count, key == "notes" ? 2 : 4)
+      app.launchEnvironment[variable] = try JSONSerialization.data(withJSONObject: rows).base64EncodedString()
+    }
+    app.launch()
+    let tab = app.tabBars.buttons["Notes"]
+    XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 20))
+    tab.tap()
+    let top = app.staticTexts["Weekend plans"]
+    let club = app.staticTexts["Neighborhood photo club"]
+    XCTAssertTrue(top.waitForExistence(timeout: 15))
+    XCTAssertTrue(club.waitForExistence(timeout: 10))
+    XCTAssertLessThan(top.frame.minY, club.frame.minY)
+    shot("ranked-all-second-viewer", app)
+    var seen = Set<String>()
+    let titles = ["Weekend plans", "Local studios", "Neighborhood photo club", "Saturday bakery deal", "Open studio evening", "Sunday photo walk"]
+    let list = app.collectionViews["tea.conversations.list"]
+    for _ in 0..<5 {
+      for title in titles where app.staticTexts[title].isHittable {
+        XCTAssertEqual(app.staticTexts.matching(identifier: title).count, 1)
+        seen.insert(title)
+      }
+      if seen.count == titles.count { break }
+      if list.exists { list.swipeUp() } else { app.swipeUp() }
+    }
+    XCTAssertEqual(seen, Set(titles))
+  }
+
   @MainActor func testMixedPublicNotesAndTestActivities() async throws {
     continueAfterFailure = false
     let url = URL(string: "https://flames-up-api.karfalacisse900.workers.dev/api/tea/conversations")!
