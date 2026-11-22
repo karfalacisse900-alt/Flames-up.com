@@ -236,3 +236,14 @@ test('NYC aliases resolve only public city listings with author identity and lis
   assert.equal(page.items[0].creatorPhoto,'https://example.org/creator.jpg');
   assert.equal(page.items[0].summary,'Artist workshops');
 });
+
+test('mixed discovery excludes a past start without an end and keeps ongoing activities', async () => {
+  const f = fixture();
+  const future = new Date(now + 86400000).toISOString();
+  f.activity(1, 'event', {row: {starts_at: old}});
+  f.activity(2, 'meetup', {row: {starts_at: old, ends_at: future}});
+  f.activity(3, 'deal', {row: {expires_at: old}});
+  const page = await teaPage(f.deps, key, viewer, {includePosts: true}, now);
+  assert.deepEqual(page.items.map(item => item.kind), ['meetup']);
+  assert.equal(page.items[0].endsAt, future);
+});
