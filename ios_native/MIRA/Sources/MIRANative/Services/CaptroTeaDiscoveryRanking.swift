@@ -11,6 +11,55 @@ final class CaptroTeaDiscoveryRanking {
     var isActivity = false
   }
 
+  /// For a small remaining pool, check whether each possible next row can lead
+  /// to a completion with both hard gaps intact. This prevents spending the
+  /// only Note that could separate two later clubs. Each state is solved once.
+  private final class Tail {
+    static let limit = 12
+    let indexByID: [String: Int]
+    let successors: [Int]
+    var remaining: Int
+    var memo: [Int: Bool] = [:]
+
+    init(_ rows: [Candidate]) {
+      indexByID = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+      remaining = (1 << rows.count) - 1
+      successors = rows.map { row in
+        rows.enumerated().reduce(0) { mask, other in
+          let repeatsAuthor = row.creatorID != nil && row.creatorID == other.element.creatorID
+          guard !repeatsAuthor, !row.isActivity || !other.element.isActivity else { return mask }
+          return mask | (1 << other.offset)
+        }
+      }
+    }
+
+    func canPlace(_ row: Candidate) -> Bool {
+      guard let index = indexByID[row.id] else { return true }
+      return canFinish(after: index, unused: remaining & ~(1 << index))
+    }
+
+    func consume(_ row: Candidate) {
+      if let index = indexByID[row.id] { remaining &= ~(1 << index) }
+    }
+
+    private func canFinish(after index: Int, unused: Int) -> Bool {
+      if unused == 0 { return true }
+      let key = unused * successors.count + index
+      if let answer = memo[key] { return answer }
+      var options = unused & successors[index]
+      while options != 0 {
+        let next = options.trailingZeroBitCount
+        if canFinish(after: next, unused: unused & ~(1 << next)) {
+          memo[key] = true
+          return true
+        }
+        options &= options - 1
+      }
+      memo[key] = false
+      return false
+    }
+  }
+
   // Both endpoints return twenty candidates per page. After checking two
   // buffered pages for another author, allow sparse feeds to advance.
   private let authorLookahead = 40
@@ -56,6 +105,7 @@ final class CaptroTeaDiscoveryRanking {
       if !row.isActivity, let id = row.creatorID { counts[id, default: 0] += 1 }
     }
     var notesInARow = result.reversed().prefix(while: { !$0.isActivity }).count
+    var tail: Tail?
     while !pending.isEmpty {
       if awaitingFirstPage && !result.isEmpty { break }
       let last = result.last
@@ -69,6 +119,7 @@ final class CaptroTeaDiscoveryRanking {
       // If one account owns more than half the remaining inventory, spending
       // another creator here can force an extra adjacent repeat at the end.
       let majority = byAuthor.first { $0.value > pending.count / 2 }?.key
+      if tail == nil && pending.count <= Tail.limit { tail = Tail(pending) }
       var best = 0
       var priority: (Int, Int, Int, Int, Int, Int)?
       for (index, row) in pending.enumerated() {
@@ -82,7 +133,12 @@ final class CaptroTeaDiscoveryRanking {
         let hasSuccessor = row.isActivity ? notes > sameNotes : pending.count > same
         let stranded = pending.count > 1 && !hasSuccessor
         let delaysMajority = majority != nil && row.creatorID != majority
-        let cost = (sameAuthor ? 1 : 0, consecutiveActivities ? 1 : 0, stranded ? 1 : 0,
+        let remainingActivities = activities - (row.isActivity ? 1 : 0)
+        let remainingNotes = notes - (row.isActivity ? 0 : 1)
+        let shortOfSeparators = remainingActivities > remainingNotes + (row.isActivity ? 0 : 1)
+        let strandsTail = tail.map { !$0.canPlace(row) } ?? shortOfSeparators
+        let futureCost = (strandsTail ? 2 : 0) + (stranded ? 1 : 0)
+        let cost = (sameAuthor ? 1 : 0, consecutiveActivities ? 1 : 0, futureCost,
                     delaysMajority ? 1 : 0, recentlySeen ? 1 : 0, preferActivity && !row.isActivity ? 1 : 0)
         if priority.map({ cost < $0 }) ?? true { best = index; priority = cost }
         if cost == (0, 0, 0, 0, 0, 0) { break }
@@ -97,6 +153,7 @@ final class CaptroTeaDiscoveryRanking {
       let needsAuthorLookahead = pending.count < authorLookahead &&
         ((repeatsAuthor && (moreNotes || moreActivities)) || (repeatsRecent && canSupplyAlternative))
       if (repeatsActivity && moreNotes) || needsAuthorLookahead { break }
+      tail?.consume(next)
       pending.remove(at: best)
       result.append(next)
       if let id = next.creatorID {

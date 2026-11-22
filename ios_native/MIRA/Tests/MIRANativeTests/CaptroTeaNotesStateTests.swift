@@ -67,6 +67,20 @@ import XCTest
     XCTAssertEqual(rank.order(clubs + [candidate("late", "z", 50)], freeze: true).prefix(2), ["club", "late"])
   }
 
+  func testDoesNotSpendTheOnlyCompatibleSeparatorTooEarly() {
+    let rank = CaptroTeaDiscoveryRanking()
+    let rows = [candidate("club-a", "x", 6, activity: true), candidate("club-b", "x", 5, activity: true),
+                candidate("meetup", "y", 4, activity: true), candidate("note-x", "x", 3),
+                candidate("note-y", "y", 2), candidate("note-z", "z", 1)]
+    let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    let ordered = rank.order(rows, freeze: true).compactMap { byID[$0] }
+    XCTAssertEqual(ordered.count, rows.count)
+    for (before, after) in zip(ordered, ordered.dropFirst()) {
+      XCTAssertNotEqual(before.creatorID, after.creatorID)
+      XCTAssertFalse(before.isActivity && after.isActivity)
+    }
+  }
+
   func testSingleCreatorCanKeepScrollingBeforeTheFinalCursor() {
     let rank = CaptroTeaDiscoveryRanking()
     let sameAuthor = (0..<60).map { candidate("note-\($0)", "x", Double(60 - $0)) }
