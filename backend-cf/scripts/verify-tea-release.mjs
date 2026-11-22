@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Production baseline checked in run 44945229084. This release only changes
-// screened activity submission and the authorized public listing metadata.
-export const baseline='84a629f90560ab71e6db1a9a5d9b41c07ada5099';
-export const precedingVersion='7c13f59e-2bf5-4b81-96c7-f4046119320d';
-export const teaRepairFiles=['backend-cf/src/index.ts','backend-cf/src/tea.ts'];
+// Production baseline verified in release 44971801392. Only the public creator ID is added.
+export const baseline='e478de78878eb6d586f56fff841d5608966929a0';
+export const precedingVersion='24617692-8c72-490a-904d-8383688d4f48';
+export const teaRepairFiles=['backend-cf/src/tea.ts'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');
   if(after) {
