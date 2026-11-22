@@ -232,6 +232,7 @@ test('NYC aliases resolve only public city listings with author identity and lis
   f.activity(2,'event',{row:{city:'New York Mills'}});
   const page=await teaPage(f.deps,key,viewer,{city:'NYC'},now);
   assert.equal(page.items.length,1);
+  assert.equal(page.items[0].creatorID, 'user-1');
   assert.equal(page.items[0].creatorName,'Club creator');
   assert.equal(page.items[0].creatorPhoto,'https://example.org/creator.jpg');
   assert.equal(page.items[0].summary,'Artist workshops');
