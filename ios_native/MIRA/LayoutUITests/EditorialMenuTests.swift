@@ -3,9 +3,10 @@ import XCTest
 final class EditorialMenuTests: XCTestCase {
   func testHomeHeaderKeepsComposerAndStoryRail() {
     let app = XCUIApplication()
-    app.launchArguments = ["--captro-home-feed-visual-test"]
+    app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review"]
     app.launch()
     XCTAssertTrue(app.buttons["home.create.post"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.tabBars.buttons["Notes"].exists)
     XCTAssertFalse(app.buttons["home.feed.selector"].exists)
     XCTAssertTrue(app.scrollViews["home.story.rail"].exists)
     capture(app, "home-header-without-selector")

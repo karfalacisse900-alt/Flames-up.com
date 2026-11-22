@@ -18,18 +18,18 @@ final class TeaConversationTests: XCTestCase {
     let tab = app.tabBars.buttons["Notes"]
     XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 20))
     tab.tap()
-    let top = app.staticTexts["Weekend plans"]
-    let club = app.staticTexts["Neighborhood photo club"]
+    let list = app.collectionViews["tea.conversations.list"]
+    let top = list.staticTexts["Weekend plans"]
+    let club = list.staticTexts["Neighborhood photo club"]
     XCTAssertTrue(top.waitForExistence(timeout: 15))
     XCTAssertTrue(club.waitForExistence(timeout: 10))
     XCTAssertLessThan(top.frame.minY, club.frame.minY)
     shot("ranked-all-second-viewer", app)
     var seen = Set<String>()
     let titles = ["Weekend plans", "Local studios", "Neighborhood photo club", "Saturday bakery deal", "Open studio evening", "Sunday photo walk"]
-    let list = app.collectionViews["tea.conversations.list"]
     for _ in 0..<5 {
-      for title in titles where app.staticTexts[title].isHittable {
-        XCTAssertEqual(app.staticTexts.matching(identifier: title).count, 1)
+      for title in titles where list.staticTexts[title].exists && list.staticTexts[title].isHittable {
+        XCTAssertEqual(list.staticTexts.matching(identifier: title).count, 1)
         seen.insert(title)
       }
       if seen.count == titles.count { break }
