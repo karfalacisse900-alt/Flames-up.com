@@ -205,6 +205,7 @@ public struct MIRANativeRootView: View {
       destinationView
         .opacity(startup.isSplashVisible ? 0.001 : 1)
         .allowsHitTesting(!startup.isSplashMounted)
+        .accessibilityHidden(startup.isSplashMounted)
         .animation(.easeInOut(duration: 0.28), value: startup.isSplashVisible)
 
       if startup.isSplashMounted {

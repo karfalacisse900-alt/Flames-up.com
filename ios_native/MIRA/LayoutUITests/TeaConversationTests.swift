@@ -3,6 +3,7 @@ import UIKit
 
 final class TeaConversationTests: XCTestCase {
   @MainActor func testMixedPublicNotesAndTestActivities() async throws {
+    continueAfterFailure = false
     let url = URL(string: "https://flames-up-api.karfalacisse900.workers.dev/api/tea/conversations")!
     let (data, response) = try await URLSession.shared.data(from: url)
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
@@ -14,7 +15,10 @@ final class TeaConversationTests: XCTestCase {
     app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review"]
     app.launch()
     let tab = app.tabBars.buttons["Notes"]
-    XCTAssertTrue(tab.waitForExistence(timeout: 20)); tab.tap()
+    XCTAssertTrue(tab.waitForExistence(timeout: 20))
+    XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    tab.tap()
+    XCTAssertTrue(app.buttons["tea.compose"].waitForExistence(timeout: 10), app.debugDescription)
     XCTAssertTrue(app.staticTexts[first].waitForExistence(timeout: 15))
     XCTAssertTrue(app.staticTexts["Night Garden"].waitForExistence(timeout: 10))
     shot("mixed-all-public-note-and-fixture-activities", app)
