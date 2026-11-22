@@ -13,6 +13,7 @@ final class ComposerCreationTests: XCTestCase {
     let app = launch()
     XCTAssertFalse(app.buttons["composer.create"].isEnabled)
     XCTAssertFalse(app.buttons["composer.edit"].isEnabled)
+    capture(app, "home-empty-composer")
     let editor = app.textViews["composer.writing"]
     editor.tap()
     if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
@@ -42,9 +43,15 @@ final class ComposerCreationTests: XCTestCase {
     XCTAssertTrue(assets.firstMatch.waitForExistence(timeout: 12), app.debugDescription)
     // Prefer a simulator sample photo to the transparent lockup imported by CI.
     let asset = assets.element(boundBy: !video && photos.count > 1 ? 1 : 0)
-    asset.tap()
+    // PhotosUI exposes grid thumbnails as images. AX reports no hit point
+    // for those images, even when they are visible in the remote picker.
+    let frame = asset.frame
+    XCTAssertTrue(app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)))
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)).tap()
     let confirm = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Add' OR label == 'Done'")).firstMatch
     XCTAssertTrue(confirm.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
     confirm.tap()
     XCTAssertTrue(app.buttons["composer.edit"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
   }
