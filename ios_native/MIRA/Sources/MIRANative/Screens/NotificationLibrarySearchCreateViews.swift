@@ -1026,7 +1026,8 @@ public struct CreatePostNativeView: View {
   private let onClose: (() -> Void)?
   private let activityType: String?
   private let onCreated: ((MIRAPost) -> Void)?
-  @State private var openedActivityForm = false
+  @State private var showingAccess = false
+  @State private var showingMore = false
   private let initialMedia: MIRAPickedMedia?
   private let initialAdditionalMedia: [MIRAPickedMedia]
   private let initialCaption: String?
@@ -1177,7 +1178,7 @@ public struct CreatePostNativeView: View {
   public var body: some View {
     NavigationStack {
       composerSheetPage
-        .navigationTitle(activityType == nil ? "Create post" : "Create " + selectedStampKind.displayName.lowercased())
+        .navigationTitle(activityType == nil ? "" : "Create " + selectedStampKind.displayName.lowercased())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { compositionNavigation }
         .miraNavigationSurface()
@@ -1251,12 +1252,18 @@ public struct CreatePostNativeView: View {
     Button { Task { await submit() } } label: {
       Group {
         if isPosting { ProgressView().controlSize(.small) }
-        else { Text("Done").font(.body.weight(.semibold)) }
+        else { Text(activityType == nil ? "Post" : "Publish").font(.body.weight(.semibold)) }
       }.fixedSize(horizontal: true, vertical: false)
         .frame(minWidth: 60, minHeight: 44).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .foregroundStyle(canPost && !isPosting && !isLoadingMedia ? MIRATheme.Color.forest : MIRATheme.Color.textMuted)
+    .padding(.horizontal, activityType == nil ? 6 : 0)
+    .foregroundStyle(activityType == nil ? Color.white : MIRATheme.Color.forest)
+    .background {
+      if activityType == nil {
+        Capsule().fill(canPost && !isLoadingMedia ? MIRATheme.Color.forest : Color.secondary.opacity(0.35)).frame(height: 34)
+      }
+    }
     .disabled(isPosting || isLoadingMedia || !canPost)
     .accessibilityIdentifier("composer.create")
   }
@@ -1288,7 +1295,10 @@ public struct CreatePostNativeView: View {
     .onChange(of: title) { _, _ in cacheComposerDraft() }
     .onChange(of: bodyText) { _, _ in cacheComposerDraft() }
     .onChange(of: mediaItems) { _, _ in cacheComposerDraft(includeMedia: true) }
-    .onChange(of: selectedPlace) { _, _ in cacheComposerDraft() }
+    .onChange(of: selectedPlace) { _, place in
+      if isEventStamp { eventDraft.venueName = place?.displayName ?? ""; eventDraft.address = place?.addressText ?? ""; eventDraft.city = place?.city ?? "" }
+      cacheComposerDraft()
+    }
     .onChange(of: selectedStampKind) { _, kind in
       if kind.commerceContentType != nil {
         commerceDraft.enabled = true
@@ -1338,8 +1348,11 @@ public struct CreatePostNativeView: View {
       } else { writingAfterMediaSelection = false }
       didCommitFraming = false
     }) {
-      CaptroPostFramingEditor(items: pendingFramingItems, selected: writingMediaIndex) { updated in
-        mediaItems = updated; didCommitFraming = true
+      CaptroPostFramingEditor(items: pendingFramingItems, selected: writingMediaIndex, coverMode: draft.isCover) { updated in
+        for previous in mediaItems where !updated.contains(where: { $0.localID == previous.localID }) && !draft.originalMediaItems.contains(previous) {
+          draft.originalMediaItems.append(previous)
+        }
+        mediaItems = updated; writingMediaIndex = min(writingMediaIndex, max(0, updated.count - 1)); didCommitFraming = true
         if errorMessage == "Review media framing before publishing. Your originals stay unchanged." { errorMessage = nil }
       }
     }
@@ -1347,7 +1360,7 @@ public struct CreatePostNativeView: View {
       CaptroMediaWritingEditor(items: mediaItems, initialIndex: writingMediaIndex, coverMode: draft.isCover) { updated in mediaItems = updated }
     }
     .photosPicker(isPresented: presentationBinding(.media), selection: $pickerItems,
-      maxSelectionCount: max(1, 10 - mediaItems.count),
+      maxSelectionCount: max(1, CaptroComposerMediaHandoff.maximumItems - mediaItems.count), selectionBehavior: .ordered,
       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
     .fullScreenCover(isPresented: presentationBinding(.camera), onDismiss: {
       if !pendingFramingItems.isEmpty {
@@ -1457,175 +1470,195 @@ public struct CreatePostNativeView: View {
 
   private var mediaFirstPage: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 16) {
-        Button { openPresentation(.audience) } label: {
-          Label {
-            HStack(spacing: 6) {
-              Text(draft.audience.title)
-              Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-            }
-          } icon: { Image(systemName: draft.audience.icon) }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(MIRATheme.Color.editorialCream)
-            .overlay(Rectangle().stroke(MIRATheme.Color.editorialBorder, lineWidth: 0.65))
-            .frame(minHeight: 44).contentShape(Rectangle())
+      VStack(alignment: .leading, spacing: 12) {
+        if activityType == nil { homePostFields } else { activityFields }
+        if !pendingInitialCapture.isEmpty {
+          Text("Remove an item to make room for your capture.").font(.footnote)
+          Button("Add capture") { retryInitialCapture() }
+            .disabled(mediaItems.count >= CaptroComposerMediaHandoff.maximumItems)
         }
-        .buttonStyle(.plain).foregroundStyle(MIRATheme.Color.forest)
-        .frame(minHeight: 44, alignment: .leading)
-        .accessibilityLabel("Audience, \(draft.audience.title)")
-        .accessibilityIdentifier("composer.audience")
-        .popover(isPresented: presentationBinding(.audience), attachmentAnchor: .point(.bottomLeading), arrowEdge: .top) {
-          audiencePicker
-        }
-
-        compositionCard
-        composerToolBar
-        if activityType != nil, let capabilitiesError {
-          Text(capabilitiesError).font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
-          Button("Retry creation access") { Task { await loadCreationCapabilities() } }.frame(minHeight: 44)
-        }
-        if !mediaItems.isEmpty || draft.structured || draft.hasWriting {
-          Text("\(bodyText.count)/\(draft.bodyCharacterLimit)")
-            .font(.caption).monospacedDigit()
-            .foregroundStyle(bodyText.count > draft.bodyCharacterLimit ? Color.red : MIRATheme.Color.textMuted)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .accessibilityIdentifier("composer.count")
-        }
-        if let validation = draft.writingValidationMessage {
-          Text(validation).font(.footnote).foregroundStyle(.red)
-            .accessibilityIdentifier("composer.writingLimit")
-        }
+        if isLoadingMedia { ProgressView("Preparing media…") }
         if isPosting {
           HStack {
             if let postUploadFraction { ProgressView(value: postUploadFraction) }
-            Text(postStage).font(.footnote).foregroundStyle(.secondary)
-          }.accessibilityAddTraits(.updatesFrequently)
+            Text(postStage)
+          }.font(.footnote).accessibilityAddTraits(.updatesFrequently)
         }
         if let errorMessage {
           Text(errorMessage).font(.footnote).foregroundStyle(.red)
             .accessibilityIdentifier("composer.error")
         }
       }
-      .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
-      .disabled(isPosting)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 16).padding(.vertical, 12)
     }
-    .scrollDismissesKeyboard(.immediately)
-    .background(MIRATheme.Color.appBackground.ignoresSafeArea())
-  }
-
-  private var compositionCard: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack(alignment: .top, spacing: 10) {
-        RemoteAvatar(url: composerUser?.profileImage, size: 36)
-          .accessibilityHidden(true)
+    .scrollDismissesKeyboard(.interactively)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if activityType == nil {
         VStack(alignment: .leading, spacing: 0) {
-          Text((composerUser?.fullName?.isEmpty == false ? composerUser?.fullName : nil)
-            ?? composerUser?.displayName ?? "You")
-            .font(.subheadline.weight(.semibold)).foregroundStyle(MIRATheme.Color.textPrimary)
-          if draft.isCover || draft.structured { intentSelector }
-        }
-        Spacer(minLength: 0)
-      }
-      if !mediaItems.isEmpty { compositionAttachments }
-      if !pendingInitialCapture.isEmpty {
-        VStack(alignment: .leading, spacing: 8) {
-          Text("This draft can contain up to 10 photos or videos. Remove a media item, then add your capture. Your capture is kept.")
-            .font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
-          Button("Add capture") { retryInitialCapture() }
-            .frame(minHeight: 44)
-            .disabled(mediaItems.count >= CaptroComposerMediaHandoff.maximumItems)
-            .accessibilityIdentifier("composer.retryCapture")
-        }.accessibilityIdentifier("composer.pendingCapture")
-      }
-      if !draft.structured && mediaItems.isEmpty {
-        Button { openPresentation(.media) } label: {
-          Label("Add a photo or video", systemImage: "photo.on.rectangle")
-            .font(.body.weight(.medium))
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("composer.addRequiredMedia")
-      }
-      // No blank writing-only composer. Preserve text from an older saved draft
-      // so it can become a caption after the user adds required media.
-      if !mediaItems.isEmpty || draft.structured || draft.hasWriting {
-      ZStack(alignment: .topLeading) {
-        if bodyText.isEmpty {
-          Text(draft.structured ? "Add a message…" : draft.intent.placeholder)
-            .font(.system(size: writingSize)).foregroundStyle(MIRATheme.Color.textMuted)
-            .allowsHitTesting(false)
-        }
-        CaptroCompositionTextView(text: $draft.bodyText, focused: $writingFocused,
-          fontSize: writingSize, placeholder: draft.intent.placeholder)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("composer.writing")
-      }
-      }
-      if isLoadingMedia { ProgressView("Preparing media…").font(.footnote) }
-      if legacyVoiceDraft != nil {
-        Text("Voice attachments are no longer supported. The saved recording has not been deleted and will not be published.")
-          .font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
-      }
-      if draft.structured {
-        Button { isEditingPostDetails = true } label: {
-          HStack(spacing: 8) {
-            Image(systemName: stampPickerDetails(for: selectedStampKind).icon)
-            VStack(alignment: .leading, spacing: 3) {
-              Text(title.isEmpty ? "Configure \(selectedStampKind.displayName)" : title)
-                .font(.subheadline.weight(.semibold))
-              Text(stampSummary).font(.caption).foregroundStyle(.secondary)
+          audienceControl
+          Divider()
+          HStack(spacing: 0) {
+            mediaTool("Gallery", "photo.on.rectangle", enabled: canAddMedia) { openPresentation(.media) }
+            mediaTool("Camera", "camera", enabled: canAddMedia) { openPresentation(.camera) }
+            mediaTool("Edit", "crop", enabled: !mediaItems.isEmpty && !isLoadingMedia) {
+              pendingFramingItems = mediaItems
+              openPresentation(.framing)
             }
-            Spacer()
-            Image(systemName: "chevron.right").font(.caption)
-          }.frame(minHeight: 44)
-        }.buttonStyle(.plain).accessibilityIdentifier("composer.object")
-      }
-      if let message = draft.mediaRequirementMessage {
-        Text(message).font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
-          .accessibilityIdentifier("composer.mediaRequired")
-      }
-      if postResponse != nil {
-        Text("This saved draft contains retired response choices. They remain saved in the draft, but will not appear in the published post.")
-          .font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
-      }
-      if !draft.isCover {
-      Divider().overlay(MIRATheme.Color.hairline)
-      CaptroCompositionChipLayout {
-        if selectedPlace == nil && shouldPublishBroadLocation {
-          Menu {
-            Button("Edit location") { activePostDetailSheet = .city }
-            Button("Remove location", role: .destructive) { showBroadLocation = false; broadLocation = MIRABroadDisplayLocation() }
-          } label: { chipLabel(broadLocation.label ?? "Location", icon: "mappin") }
-            .accessibilityLabel("Location, \(broadLocation.label ?? "")")
-        } else if selectedPlace == nil {
-          compositionChip("Add location", icon: "mappin") { activePostDetailSheet = .location }
-        } else {
-          Menu {
-            Button("Edit location") { activePostDetailSheet = .location }
-            Button("Remove location", role: .destructive) { selectedPlace = nil; showBroadLocation = false }
-          } label: { chipLabel(selectedPlace!.displayName, icon: "mappin") }
-            .accessibilityLabel("Location, \(selectedPlace!.displayName)")
-        }
-        if !draft.structured && draft.intent != .free && draft.intent != .concern {
-          if let time = draft.time {
-            Menu {
-              Button("Edit time") { pendingTime = time; openPresentation(.time) }
-              Button("Remove time", role: .destructive) { draft.time = nil }
-            } label: { chipLabel(time.formatted(date: .abbreviated, time: .shortened), icon: "clock") }
-          } else {
-            compositionChip("Add time", icon: "clock") { pendingTime = Date(); openPresentation(.time) }
+            mediaTool("Location", "mappin", enabled: true) { activePostDetailSheet = .location }
           }
         }
-      }
-      .buttonStyle(.plain)
+        .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
+        .background(MIRATheme.Color.surface)
       }
     }
-    .padding(16)
-    .background(MIRATheme.Color.editorialCream)
-    .overlay(Rectangle().stroke(MIRATheme.Color.editorialBorder, lineWidth: 0.65))
-    .onGeometryChange(for: CGFloat.self) { max(1, $0.size.width - 32) } action: { compositionCardWidth = $0 }
+    .disabled(isPosting)
+    .background(MIRATheme.Color.surface.ignoresSafeArea())
+    .tint(MIRATheme.Color.forest)
+  }
+
+  private var canAddMedia: Bool {
+    !isLoadingMedia && mediaItems.count < CaptroComposerMediaHandoff.maximumItems
+  }
+
+  private func mediaTool(_ name: String, _ icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon).font(.body.weight(.medium)).frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).foregroundStyle(enabled ? MIRATheme.Color.forest : MIRATheme.Color.textMuted)
+      .disabled(!enabled).accessibilityLabel(name).accessibilityIdentifier("composer." + name.lowercased())
+  }
+
+  private var audienceControl: some View {
+    Button { openPresentation(.audience) } label: {
+      HStack(spacing: 6) {
+        Image(systemName: draft.audience.icon)
+        Text(draft.audience.title)
+        if activityType != nil { Image(systemName: "chevron.down").font(.caption) }
+      }.font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).foregroundStyle(MIRATheme.Color.forest)
+    .accessibilityLabel("Audience, \(draft.audience.title)").accessibilityIdentifier("composer.audience")
+    .popover(isPresented: presentationBinding(.audience), attachmentAnchor: .point(.bottomLeading), arrowEdge: .top) { audiencePicker }
+  }
+
+  @ViewBuilder private var homePostFields: some View {
+    HStack(alignment: .top, spacing: 10) {
+      RemoteAvatar(url: composerUser?.profileImage, size: 36).accessibilityHidden(true)
+      ZStack(alignment: .topLeading) {
+        if bodyText.isEmpty {
+          Text("Write a caption…").font(.system(size: writingSize)).foregroundStyle(MIRATheme.Color.textMuted)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        CaptroCompositionTextView(text: $draft.bodyText, focused: $writingFocused,
+          fontSize: writingSize, placeholder: "Write a caption…")
+          .fixedSize(horizontal: false, vertical: true)
+      }.padding(.top, 5)
+    }
+    if !mediaItems.isEmpty { composerPreview }
+    if let validation = draft.writingValidationMessage { fieldError(validation) }
+    if legacyVoiceDraft != nil {
+      Text("Your saved voice attachment is retained in the draft and cannot be published.").font(.footnote)
+    }
+  }
+
+  private var composerPreview: some View {
+    GeometryReader { proxy in
+      TabView(selection: $writingMediaIndex) {
+        ForEach(Array(mediaItems.enumerated()), id: \.element.localID) { index, item in
+          CaptroPickedMediaPreview(media: item, size: proxy.size)
+            .clipShape(RoundedRectangle(cornerRadius: 5)).tag(index)
+        }
+      }.tabViewStyle(.page(indexDisplayMode: .never))
+        .overlay(alignment: .topTrailing) {
+          if mediaItems.count > 1 {
+            Text("\(writingMediaIndex + 1) / \(mediaItems.count)").font(.caption.monospacedDigit())
+              .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 3)
+              .background(.black.opacity(0.65), in: Capsule()).padding(8).allowsHitTesting(false)
+          }
+        }
+    }.aspectRatio(1.9, contentMode: .fit).accessibilityIdentifier("composer.preview")
+  }
+
+  private var nameLabel: String { selectedStampKind == .deal ? "Deal title" : selectedStampKind.displayName + " name" }
+
+  @ViewBuilder private var activityFields: some View {
+    HStack(spacing: 10) {
+      RemoteAvatar(url: composerUser?.profileImage, size: 42)
+      Text(composerUser?.fullName ?? composerUser?.displayName ?? "You").font(.headline)
+      Divider().frame(height: 24)
+      audienceControl
+    }
+    VStack(alignment: .leading, spacing: 5) {
+      Text(nameLabel).font(.subheadline).foregroundStyle(.secondary)
+      TextField(nameLabel, text: $draft.title).font(.title3).accessibilityLabel(nameLabel)
+      if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Text("Required").font(.caption).foregroundStyle(.secondary) }
+      if let message = draft.titleValidationMessage { fieldError(message) }
+    }
+    Divider()
+    VStack(alignment: .leading, spacing: 5) {
+      Text("Description").font(.subheadline).foregroundStyle(.secondary)
+      TextField("Description", text: $draft.bodyText, axis: .vertical).lineLimit(1...)
+        .accessibilityIdentifier("activity.description")
+      if bodyText.count > draft.bodyCharacterLimit, let message = draft.writingValidationMessage { fieldError(message) }
+    }
+    Divider()
+    if isEventStamp {
+      DatePicker("Date and time", selection: $draft.eventDraft.startsAt, displayedComponents: [.date, .hourAndMinute])
+        .onChange(of: eventDraft.startsAt) { _, _ in eventDraft.hasSchedule = true }
+      if let validation = eventDraft.validationError { fieldError(validation) }
+      Divider()
+    } else if selectedStampKind == .deal {
+      Toggle("Expiration", isOn: $draft.commerceDraft.hasExpiration)
+      if commerceDraft.hasExpiration { DatePicker("Ends", selection: $draft.commerceDraft.expiresAt) }
+      Divider()
+    }
+    if selectedStampKind == .club { activityAccess }
+    Button { activePostDetailSheet = .location } label: {
+      HStack {
+        Text(selectedStampKind == .club ? "Location (optional)" : selectedStampKind == .meetup ? "Meeting spot" : selectedStampKind == .deal ? "Redemption location" : "Venue")
+        Spacer()
+        Text(selectedPlace?.displayName ?? (eventDraft.venueName.isEmpty ? "Add location" : eventDraft.venueName)).foregroundStyle(.secondary)
+        Image(systemName: "chevron.right").font(.caption)
+      }.frame(minHeight: 44)
+    }.buttonStyle(.plain)
+    Divider()
+    if selectedStampKind == .event { activityAccess }
+    DisclosureGroup("More options", isExpanded: $showingMore) {
+      VStack(alignment: .leading, spacing: 12) {
+        capacitySection
+        if selectedStampKind == .deal {
+          TextField("Redemption instructions", text: $draft.commerceDraft.redemptionRules, axis: .vertical)
+        }
+        if selectedStampKind == .club { optionalScheduleSection(label: "Add date (optional)") }
+        Button("Add photos or videos") { openPresentation(.media) }.disabled(!canAddMedia)
+        if !mediaItems.isEmpty {
+          composerPreview
+          Button("Edit media") { pendingFramingItems = mediaItems; openPresentation(.framing) }
+        }
+      }.padding(.top, 10)
+    }.frame(minHeight: 44)
+    if let validation = commerceDraft.validationError { fieldError(validation) }
+    Divider()
+    if let capabilitiesError {
+      fieldError(capabilitiesError)
+      Button("Retry creation access") { Task { await loadCreationCapabilities() } }
+    }
+  }
+
+  private var activityAccess: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      DisclosureGroup(isExpanded: $showingAccess) {
+        accessSection
+      } label: {
+        HStack { Text("Access"); Spacer(); Text(commerceDraft.isPaid ? "Paid" : "Free").foregroundStyle(.secondary) }
+      }.frame(minHeight: 44).accessibilityIdentifier("activity.access")
+      Divider()
+    }
+  }
+
+  private func fieldError(_ message: String) -> some View {
+    Text(message).font(.footnote).foregroundStyle(.red)
   }
 
   private var intentSelector: some View {
@@ -2475,18 +2508,9 @@ public struct CreatePostNativeView: View {
       }
     }
     if mediaItems.contains(where: { $0.postFraming?.isValid != true }) {
-      writingFocused = false
-      pendingFramingItems = mediaItems
-      writingMediaIndex = 0
-      errorMessage = "Review media framing before publishing. Your originals stay unchanged."
-      openPresentation(.framing)
-    } else if !mediaItems.isEmpty && !draft.hasWriting && !draft.isCover { writingFocused = true }
-    if activityType != nil, !openedActivityForm {
-      openedActivityForm = true
-      openPresentation(.structured)
+      await prepareDraftMedia()
     }
-    // Draft restoration is required to open the right editor. The profile and
-    // capabilities calls only affect audience defaults and the publish action.
+    if activityType == nil { writingFocused = true }
     await loadBroadLocationDefaultIfNeeded()
   }
 
@@ -2527,27 +2551,46 @@ public struct CreatePostNativeView: View {
     } else {
       errorMessage = nil
     }
-    let remainingSlots = max(0, 10 - mediaItems.count)
-    if !loaded.isEmpty {
-      pendingFramingItems = mediaItems + loaded.prefix(remainingSlots)
-      writingMediaIndex = mediaItems.count
-      openPresentation(.framing)
+    await appendMedia(loaded)
+  }
+
+  @MainActor private func prepareDraftMedia() async {
+    for item in mediaItems where item.postFraming?.isValid != true {
+      let prepared = await item.preparedForPost()
+      if let index = mediaItems.firstIndex(where: { $0.localID == item.localID }) {
+        mediaItems[index] = prepared
+      }
     }
   }
 
+  @MainActor private func appendMedia(_ incoming: [MIRAPickedMedia]) async {
+    let firstNewIndex = mediaItems.count
+    var prepared: [MIRAPickedMedia] = []
+    for item in incoming {
+      var next = await item.preparedForPost()
+      guard next.sourceDimension?.originalAspectRatio != nil else {
+        errorMessage = "Couldn’t read this item. Select it again."
+        continue
+      }
+      if let ratio = (mediaItems.first ?? prepared.first)?.postFraming?.displayAspectRatio {
+        next.postFraming?.displayAspectRatio = ratio
+      }
+      prepared.append(next)
+    }
+    let result = CaptroComposerMediaHandoff.merge(existing: mediaItems, incoming: prepared)
+    mediaItems = result.media
+    pendingInitialCapture += result.pending
+    if mediaItems.count > firstNewIndex { writingMediaIndex = firstNewIndex }
+  }
+
   private func addCapturedMediaAndContinue(_ media: MIRAPickedMedia) {
-    editedCameraMedia = nil
-    isCameraReviewingMedia = false
-    pendingFramingItems = mediaItems + [media]
-    focusedPostDetailsField = .caption
+    addGalleryMedia([media])
   }
 
   private func addGalleryMedia(_ media: [MIRAPickedMedia]) {
     guard !media.isEmpty else { return }
-    editedCameraMedia = nil
-    isCameraReviewingMedia = false
-    pendingFramingItems = mediaItems + media.prefix(max(0, 10 - mediaItems.count))
-    writingMediaIndex = mediaItems.count
+    isLoadingMedia = true
+    Task { await appendMedia(media); isLoadingMedia = false }
   }
 
   private func continueToPostDetails() {

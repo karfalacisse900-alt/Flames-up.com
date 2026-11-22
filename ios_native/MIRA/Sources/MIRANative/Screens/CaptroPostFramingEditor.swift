@@ -9,9 +9,18 @@ struct CaptroPostFramingEditor: View {
   @State private var origin: CaptroPostMediaGeometry?
   @State private var ready = false
   @State private var failure: String?
+  @State private var tool: Tool?
+  @State private var showingCrop = false
+  @State private var preparingEdit = false
+  private enum Tool: String, Identifiable {
+    case text, adjustments
+    var id: String { rawValue }
+  }
+  let coverMode: Bool
   let onSave: ([MIRAPickedMedia]) -> Void
-  init(items: [MIRAPickedMedia], selected: Int = 0, onSave: @escaping ([MIRAPickedMedia]) -> Void) {
+  init(items: [MIRAPickedMedia], selected: Int = 0, coverMode: Bool = false, onSave: @escaping ([MIRAPickedMedia]) -> Void) {
     _items = State(initialValue: items); _selected = State(initialValue: min(selected, max(0, items.count - 1)))
+    self.coverMode = coverMode
     self.onSave = onSave
   }
   private var geometry: CaptroPostMediaGeometry {
@@ -48,6 +57,15 @@ struct CaptroPostFramingEditor: View {
                 .accessibilityLabel("Crop preview")
                 .accessibilityHint("Use the vertical or horizontal position adjustment below to reposition the media")
                 .accessibilityIdentifier("post.crop.preview")
+              HStack(spacing: 18) {
+                Button { showingCrop.toggle() } label: { Label("Crop", systemImage: "crop") }
+                Button { tool = .text } label: { Label("Text", systemImage: "textformat") }
+                Button { tool = .adjustments } label: {
+                  Label(items[selected].kind == .video ? "Trim" : "Adjust",
+                    systemImage: items[selected].kind == .video ? "scissors" : "slider.horizontal.3")
+                }
+              }.font(.subheadline).frame(minHeight: 44)
+              if showingCrop {
               Picker("Post format", selection: Binding(get: { geometry.displayAspectRatio }, set: { ratio in
                 for index in items.indices { items[index].postFraming?.displayAspectRatio = ratio }
               })) {
@@ -55,6 +73,7 @@ struct CaptroPostFramingEditor: View {
               }.pickerStyle(.segmented).accessibilityIdentifier("post.crop.format")
               Text(items.count > 1 ? "One format for this carousel. Drag each photo to frame it." : "Drag to frame. Your original stays unchanged.")
                 .font(.footnote).foregroundStyle(.secondary)
+              }
               if let index = clippedWritingIndex {
                 Text("Writing on item \(index + 1) is outside this crop. Reposition the photo or choose another format.")
                   .font(.footnote).foregroundStyle(.red)
@@ -69,27 +88,65 @@ struct CaptroPostFramingEditor: View {
                 .accessibilityLabel("Horizontal crop position")
                 .accessibilityValue("\(Int(geometry.cropX * 100)) percent")
                 .accessibilityAdjustableAction { direction in adjust(vertical: false, direction: direction) }
-              if items.count > 1 {
-                HStack {
-                  Button { selected -= 1 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                    .disabled(selected == 0).accessibilityLabel("Previous media")
-                  Text("\(selected + 1) / \(items.count)").monospacedDigit()
-                  Button { selected += 1 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
-                    .disabled(selected == items.count - 1).accessibilityLabel("Next media")
+              ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                  ForEach(Array(items.enumerated()), id: \.element.localID) { index, item in
+                    Button { selected = index; origin = nil } label: {
+                      CaptroPickedMediaPreview(media: item, size: CGSize(width: 48, height: 48))
+                        .clipped().overlay(Rectangle().stroke(index == selected ? MIRATheme.Color.forest : .clear, lineWidth: 2))
+                    }.accessibilityLabel("Item \(index + 1), \(item.kind == .video ? "video" : "photo")")
+                      .accessibilityAddTraits(index == selected ? .isSelected : [])
+                  }
                 }
+              }.scrollIndicators(.hidden)
+              HStack(spacing: 16) {
+                Button { move(by: -1) } label: { Image(systemName: "arrow.left").frame(width: 44, height: 44) }
+                  .disabled(selected == 0).accessibilityLabel("Move earlier")
+                Button { move(by: 1) } label: { Image(systemName: "arrow.right").frame(width: 44, height: 44) }
+                  .disabled(selected + 1 == items.count).accessibilityLabel("Move later")
+                Button(role: .destructive) {
+                  items.remove(at: selected)
+                  selected = min(selected, max(0, items.count - 1))
+                } label: { Image(systemName: "trash").frame(width: 44, height: 44) }.accessibilityLabel("Remove item")
               }
-            } else if let failure { Text(failure).foregroundStyle(.secondary) }
+            } else if ready && items.isEmpty { Text("No media selected").foregroundStyle(.secondary) }
+            else if let failure { Text(failure).foregroundStyle(.secondary) }
             else { ProgressView("Preparing media") }
           }.padding(16).frame(maxWidth: .infinity)
         }
       }
       .background(MIRATheme.Color.appBackground)
-      .navigationTitle("Frame media").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("Edit media").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { onSave(items); dismiss() }.disabled(!ready || clippedWritingIndex != nil)
+          Button("Done") { onSave(items); dismiss() }.disabled(preparingEdit || !ready || clippedWritingIndex != nil)
             .accessibilityIdentifier("post.crop.done")
+        }
+      }
+    }
+    .tint(MIRATheme.Color.forest)
+    .disabled(preparingEdit)
+    .fullScreenCover(item: $tool) { tool in
+      if items.indices.contains(selected) {
+        let index = selected
+        let source = items[index]
+        switch tool {
+        case .text:
+          CaptroMediaWritingEditor(items: [source], coverMode: coverMode) { changed in
+            if let result = changed.first { items[index] = result }
+          }
+        case .adjustments:
+          MIRANativeMediaEditorView(media: source, mode: .post, startWithTrim: source.kind == .video) { edited in
+            preparingEdit = true
+            Task {
+              var prepared = await edited.preparedForPost()
+              prepared.postFraming?.displayAspectRatio = source.postFraming?.displayAspectRatio ?? 0.8
+              prepared.mediaWriting = source.mediaWriting
+              items[index] = prepared
+              preparingEdit = false
+            }
+          }
         }
       }
     }
@@ -106,6 +163,13 @@ struct CaptroPostFramingEditor: View {
       items = prepared; ready = true
     }
   }
+  private func move(by offset: Int) {
+    let destination = selected + offset
+    guard items.indices.contains(destination) else { return }
+    items.swapAt(selected, destination)
+    selected = destination
+  }
+
   private func adjust(vertical: Bool, direction: AccessibilityAdjustmentDirection) {
     var next = geometry
     let delta = direction == .increment ? 0.05 : -0.05

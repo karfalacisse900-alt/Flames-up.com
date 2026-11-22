@@ -24,23 +24,6 @@ struct CaptroCompositionTextView: UIViewRepresentable {
     view.accessibilityLabel = "Writing"
     view.accessibilityIdentifier = "composer.writing"
     context.coordinator.view = view
-    // UIKit owns this editor's first responder, so its keyboard accessory belongs
-    // here (a SwiftUI keyboard toolbar is not attached to this native text view).
-    let accessory = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-    accessory.autoresizingMask = [.flexibleWidth]
-    accessory.tintColor = UIColor(MIRATheme.Color.forest)
-    let done = UIButton(type: .system)
-    done.setTitle("Done", for: .normal)
-    done.titleLabel?.font = .preferredFont(forTextStyle: .body)
-    done.titleLabel?.adjustsFontForContentSizeCategory = true
-    let buttonSize = done.sizeThatFits(CGSize(width: 500, height: 200))
-    done.frame = CGRect(x: 0, y: 0, width: max(64, buttonSize.width + 16), height: max(44, buttonSize.height + 8))
-    accessory.frame.size.height = done.frame.height
-    done.addTarget(context.coordinator, action: #selector(Coordinator.dismissKeyboard), for: .touchUpInside)
-    done.accessibilityIdentifier = "composer.keyboardDone"
-    done.accessibilityLabel = "Dismiss keyboard"
-    accessory.items = [UIBarButtonItem(systemItem: .flexibleSpace), UIBarButtonItem(customView: done)]
-    view.inputAccessoryView = accessory
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--captro-quality-composer") {
       // Make synthesized keyboard input deterministic; production keeps iOS correction.
@@ -75,7 +58,7 @@ struct CaptroCompositionTextView: UIViewRepresentable {
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
     guard let width = proposal.width, width > 0 else { return nil }
-    return CGSize(width: width, height: max(fontSize * 4.5,
+    return CGSize(width: width, height: max(fontSize * 1.3,
       uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height))
   }
 

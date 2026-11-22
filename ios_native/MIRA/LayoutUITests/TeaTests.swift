@@ -41,7 +41,7 @@ final class TeaTests: XCTestCase {
   }
 
   func testDealCreationUsesExistingForm() {
-    assertActivityForm("Deal", field: "Title")
+    assertActivityForm("Deal", field: "Deal title")
   }
 
   private func assertActivityForm(_ name: String, field: String) {
@@ -56,12 +56,21 @@ final class TeaTests: XCTestCase {
       XCTFail("Existing \(name) form did not open: " + app.debugDescription); return
     }
     XCTAssertFalse(app.buttons["Photos & videos"].exists, "No regular post prerequisite")
-    if name == "Club" {
-      XCTAssertTrue(app.buttons["Free"].exists)
-      app.buttons["Paid"].tap()
-      XCTAssertTrue(app.staticTexts["Currency"].exists || app.buttons["Currency"].exists)
-    }
+    let titles = ["Club": "The City Walkers", "Deal": "$4 Iced Matcha", "Event": "Open Studio Night", "Meetup": "Saturday Sketch Walk"]
+    let descriptions = ["Club": "A club for people who like exploring NYC.", "Deal": "Pick up at the counter. One per person.", "Event": "Meet local artists and see their work.", "Meetup": "Bring a sketchbook. All levels welcome."]
+    app.textFields[field].tap()
+    app.textFields[field].typeText(titles[name]!)
+    let description = app.descendants(matching: .any).matching(identifier: "activity.description").firstMatch
+    description.tap()
+    description.typeText(descriptions[name]!)
+    app.buttons["composer.audience"].tap()
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Public")).firstMatch.tap()
     attach("tea-create-" + name.lowercased(), from: app)
+    if name == "Club" {
+      app.buttons["activity.access"].tap()
+      app.buttons["Paid"].tap()
+      XCTAssertTrue(app.textFields["Price"].exists)
+    }
   }
 
   func testFreeClubPublicationReturnsToTeaAndNotHome() {
@@ -70,17 +79,8 @@ final class TeaTests: XCTestCase {
     XCTAssertTrue(app.buttons["Club"].waitForExistence(timeout: 8)); app.buttons["Club"].tap()
     let name = app.textFields["Club name"]
     XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 20)); name.tap(); name.typeText("Isolated new club")
-    // Restored drafts keep their real access settings. This journey creates a
-    // free club explicitly, independent of the paid-choice fixture above.
+    app.buttons["activity.access"].tap()
     app.buttons["Free"].tap()
-    XCTAssertTrue(app.navigationBars["Club"].buttons["Done"].isEnabled)
-    app.navigationBars["Club"].buttons["Done"].tap()
-    XCTAssertTrue(app.buttons["composer.intent"].waitForExistence(timeout: 8))
-    app.buttons["composer.intent"].tap()
-    XCTAssertTrue(name.waitForExistence(timeout: 8))
-    XCTAssertEqual(name.value as? String, "Isolated new club")
-    XCTAssertFalse(app.buttons["Photo or video"].exists, "A listing cannot turn into a Home post")
-    app.navigationBars["Club"].buttons["Done"].tap()
     let publish = app.buttons["composer.create"]
     XCTAssertTrue(publish.wait(for: \.isEnabled, toEqual: true, timeout: 25)); publish.tap()
     // The title also exists in the composer. Wait for confirmed publication

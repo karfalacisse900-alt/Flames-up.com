@@ -119,6 +119,9 @@ jobs:
           device=$(xcrun simctl create 'Captro polish ${{ matrix.phone }}' "$device_type" "$runtime")
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
+          if [[ "$TEST_FILTER" == *"ComposerCreationTests"* ]]; then
+            xcrun simctl addmedia "$device" AppTarget/Assets.xcassets/CaptroLaunchLogo.imageset/captro-lockup-black.png ValidationMedia/composer-clip.mp4
+          fi
           destination="platform=iOS Simulator,id=$device"
           xcodebuild -version
           xcrun simctl list runtimes

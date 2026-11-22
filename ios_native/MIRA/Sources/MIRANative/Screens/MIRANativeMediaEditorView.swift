@@ -33,6 +33,7 @@ public struct MIRANativeMediaEditorView: View {
     media: MIRAPickedMedia,
     mode: MIRANativeMediaEditorMode,
     onClose: (() -> Void)? = nil,
+    startWithTrim: Bool = false,
     onComplete: @escaping (MIRAPickedMedia) -> Void
   ) {
     self.media = media
@@ -56,7 +57,7 @@ public struct MIRANativeMediaEditorView: View {
       mediaType: mediaType,
       aspectRatio: initialAspectRatio
     ))
-    _activePanel = State(initialValue: .crop)
+    _activePanel = State(initialValue: startWithTrim && media.kind == .video ? .trim : .crop)
   }
 
   public var body: some View {

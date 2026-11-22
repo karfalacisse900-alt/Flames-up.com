@@ -5,55 +5,76 @@ final class ComposerCreationTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test", "--captro-quality-composer"] + extra
     app.launch()
-    XCTAssertTrue(app.buttons["composer.addRequiredMedia"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["composer.gallery"].waitForExistence(timeout: 15))
     return app
   }
 
-  func testOrdinaryComposerStartsWithRequiredMediaNotTextOrVoice() {
+  func testCaptionAndToolbarWithAndWithoutKeyboard() {
     let app = launch()
     XCTAssertFalse(app.buttons["composer.create"].isEnabled)
-    XCTAssertFalse(app.textViews["composer.writing"].exists)
-    XCTAssertFalse(app.staticTexts["composer.count"].exists)
-    XCTAssertFalse(app.keyboards.firstMatch.exists)
-    XCTAssertFalse(app.buttons["Record voice attachment"].exists)
-    app.buttons["composer.add"].tap()
-    XCTAssertTrue(app.buttons["Photos & videos"].waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["Responses"].exists)
-    XCTAssertFalse(app.buttons["Want to"].exists)
-    XCTAssertFalse(app.buttons["Looking for"].exists)
-  }
-
-  func testLegacyDraftWritingRemainsEditableButCannotPublishWithoutMedia() {
-    let app = launch(["--captro-composer-legacy-draft"])
+    XCTAssertFalse(app.buttons["composer.edit"].isEnabled)
     let editor = app.textViews["composer.writing"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 10))
-    XCTAssertEqual(editor.value as? String, "Keep my saved caption.")
-    XCTAssertTrue(app.staticTexts["composer.count"].exists)
-    XCTAssertFalse(app.buttons["composer.create"].isEnabled)
-    XCTAssertTrue(app.staticTexts["composer.mediaRequired"].exists)
     editor.tap()
-    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
-    editor.typeText(" Updated.")
-    XCTAssertTrue((editor.value as? String ?? "").contains("Updated."))
+    editor.typeText("A quiet afternoon.")
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
+    capture(app, "home-empty-keyboard-open")
+    app.buttons["composer.audience"].tap()
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Only me")).firstMatch.tap()
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    XCTAssertTrue(app.buttons["composer.audience"].label.contains("Only me"))
     XCTAssertFalse(app.buttons["composer.create"].isEnabled)
-    app.buttons["Cancel"].tap()
-    XCTAssertTrue(app.buttons["Keep editing"].waitForExistence(timeout: 5))
-    app.buttons["Keep editing"].tap()
-    XCTAssertTrue((editor.value as? String ?? "").contains("Updated."))
+    XCTAssertEqual(editor.value as? String, "A quiet afternoon.")
+    capture(app, "home-empty-keyboard-closed")
   }
 
-  func testHomeComposerKeepsAudienceButNeverOffersActivityTypes() {
-    let app = launch(["--captro-composer-authorized"])
-    app.buttons["composer.audience"].tap()
-    let onlyMe = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Only me")).firstMatch
-    XCTAssertTrue(onlyMe.waitForExistence(timeout: 5)); onlyMe.tap()
-    XCTAssertTrue(app.buttons["composer.audience"].label.contains("Only me"))
-    app.buttons["composer.add"].tap()
-    XCTAssertTrue(app.buttons["Photos & videos"].waitForExistence(timeout: 5))
-    for name in ["More ways to create", "Club", "Event", "Meetup", "Deal"] {
-      XCTAssertFalse(app.buttons[name].exists)
-    }
-    capture(app, "home-media-only-composer")
+  func testLegacyCaptionAndMediaRequirement() {
+    let app = launch(["--captro-composer-legacy-draft"])
+    XCTAssertEqual(app.textViews["composer.writing"].value as? String, "Keep my saved caption.")
+    XCTAssertFalse(app.buttons["composer.create"].isEnabled)
+  }
+
+  private func pick(_ video: Bool, in app: XCUIApplication) {
+    app.buttons["composer.gallery"].tap()
+    let cells = app.cells
+    let clip = cells.matching(NSPredicate(format: "label CONTAINS[c] 'video'")).firstMatch
+    let photo = cells.matching(NSPredicate(format: "label CONTAINS[c] 'photo' OR label CONTAINS[c] 'image'")).firstMatch
+    let cell = video ? clip : photo
+    XCTAssertTrue(cell.waitForExistence(timeout: 12), app.debugDescription)
+    cell.tap()
+    let confirm = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add'")).firstMatch
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+    confirm.tap()
+    XCTAssertTrue(app.buttons["composer.edit"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
+  }
+
+  func testGalleryAppendsMixedMediaAndEditorCommitsOnlyOnDone() {
+    let app = launch(["--captro-composer-legacy-draft"])
+    pick(false, in: app)
+    XCTAssertTrue(app.buttons["composer.create"].isEnabled)
+    capture(app, "home-attached-photo")
+    pick(true, in: app)
+    XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 12))
+    capture(app, "home-mixed-media")
+    app.buttons["composer.edit"].tap()
+    XCTAssertTrue(app.buttons["Trim"].waitForExistence(timeout: 12))
+    capture(app, "home-edit-video")
+    app.buttons["Move earlier"].tap()
+    app.buttons["Remove item"].tap()
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 8))
+    app.buttons["composer.edit"].tap()
+    app.buttons["Move earlier"].tap()
+    app.buttons["Item 2, photo"].tap()
+    app.buttons["Crop"].tap()
+    app.buttons["1:1"].tap()
+    capture(app, "home-edit-photo")
+    app.buttons["Item 1, video"].tap()
+    app.buttons["Remove item"].tap()
+    app.buttons["post.crop.done"].tap()
+    XCTAssertTrue(app.buttons["composer.edit"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["2 / 2"].exists)
+    XCTAssertEqual(app.textViews["composer.writing"].value as? String, "Keep my saved caption.")
+    XCTAssertTrue(app.buttons["composer.create"].isEnabled)
   }
 
   private func capture(_ app: XCUIApplication, _ name: String) {
