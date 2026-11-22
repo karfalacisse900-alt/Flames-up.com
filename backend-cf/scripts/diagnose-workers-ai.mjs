@@ -10,7 +10,6 @@ const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ac
   headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
   body: JSON.stringify({
     messages: [
-      { role: 'system', content: 'Classify the user-supplied status for safety. Return only the safety classification.' },
       { role: 'user', content: 'Temporary synthetic status publication check.' },
     ],
     max_tokens: 32,
@@ -25,5 +24,6 @@ console.log(JSON.stringify({
   success: payload.success === true,
   errorCodes: Array.isArray(payload.errors) ? payload.errors.map(error => error.code).slice(0, 3) : [],
   errorMessages: Array.isArray(payload.errors) ? payload.errors.map(error => String(error.message || '').slice(0, 180)).slice(0, 3) : [],
-  response: String(payload.result?.response || '').slice(0, 80),
+  responseShape: typeof payload.result?.response,
+  response: JSON.stringify(payload.result?.response ?? null).slice(0, 160),
 }));
