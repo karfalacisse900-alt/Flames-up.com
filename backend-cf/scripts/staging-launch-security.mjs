@@ -194,7 +194,7 @@ try {
   const titles = [], failures = [];
   for (const kind of ['club','deal','event','meetup']) {
    assert.ok(capabilities.structured_types.includes(kind));
-   const title = 'Staging ' + kind + ' ' + randomUUID();
+   const title = {club:'Neighborhood photo club', deal:'Saturday bakery deal', event:'Open studio evening', meetup:'Sunday photo walk'}[kind];
    const body = {title, post_type:kind, content:'Disposable activity description.', visibility:'public', client_request_id:randomUUID()};
    if (['event','meetup'].includes(kind)) body.event = {timeZone:'America/New_York',startsAt:new Date(Date.now()+86400000).toISOString()};
    body.commerce={enabled:true,content_type:kind,title,description:body.content,payment_model:'free',commerce_class:'outside_app',currency:'USD'};
@@ -207,7 +207,30 @@ try {
   }
   assert.deepEqual(failures,[],'Each eligible activity submit must succeed: '+failures.join(', '));
   const feed = await call('/tea?include_posts=1',b.token);
-  assert.deepEqual(feed.items.filter(item=>titles.includes(item.name)).map(item=>item.name),titles);
+  // Limit evidence to the disposable author's own public records.
+  const published = feed.items.filter(item=>titles.includes(item.name) && item.creatorName === 'Captro staging a');
+  assert.deepEqual(published.map(item=>item.name),titles);
+  for (const item of published) {
+   assert.equal(item.summary, 'Disposable activity description.');
+   const resource = item.destination.source === 'activity' ? 'app_purchasables' : 'app_posts';
+   const ownerField = resource === 'app_purchasables' ? 'creator_id' : 'user_id';
+   assert.match(item.destination.id, /^[a-f0-9-]{36}$/);
+   const days = item.kind === 'club' ? 14 : 30;
+   const edited = await req(base+'/rest/v1/'+resource+'?id=eq.'+item.destination.id+'&'+ownerField+'=eq.'+a.id,
+    {method:'PATCH',headers:admin(),body:JSON.stringify({created_at:new Date(Date.now()-days*86400000).toISOString()})});
+   assert.equal(edited.length,1);
+  }
+  const noteIDs=[];
+  for (const [title,body,days] of [['Weekend plans','Where are people meeting this weekend?',0],['Local studios','Which studios have open hours?',3]]) {
+   const id=randomUUID(); noteIDs.push(id);
+   await insert('app_tea_conversations',{id,author_id:a.id,title,body,links:[],created_at:new Date(Date.now()-days*86400000).toISOString()});
+  }
+  const listings=(await call('/tea?include_posts=1',b.token)).items.filter(item=>published.some(p=>p.id===item.id));
+  const notes=(await call('/tea/conversations',b.token)).items.filter(item=>noteIDs.includes(item.id));
+  assert.equal(listings.length,4); assert.equal(new Set(listings.map(item=>item.id)).size,4);
+  assert.equal(notes.length,2);
+  await writeFile(join(process.env.RUNNER_TEMP,'ranked-staging.json'), JSON.stringify({notes,listings}));
+
  }).catch(error => { publicationError = error; });
  await check('deletion requires reauthentication, hides content and denies the old session',async()=>{
   await call('/account/delete',a.token,'POST',{confirmation:'DELETE'},[401]);
