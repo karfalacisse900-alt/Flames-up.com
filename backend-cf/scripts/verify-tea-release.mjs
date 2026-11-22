@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Read-only audit 44941934231: patch only Hono's published routing advisories.
-// Application routes, schema, commerce, variables and secrets stay intact.
-export const baseline='ea719362fe38feecca798d9d189fe3a5c004c192';
-export const precedingVersion='be996260-71a5-4ded-828e-3e7bac5d252a';
-export const teaRepairFiles=['backend-cf/package-lock.json','backend-cf/package.json'];
+// Production baseline checked in run 44945229084. This release only changes
+// screened activity submission and the authorized public listing metadata.
+export const baseline='84a629f90560ab71e6db1a9a5d9b41c07ada5099';
+export const precedingVersion='7c13f59e-2bf5-4b81-96c7-f4046119320d';
+export const teaRepairFiles=['backend-cf/src/index.ts','backend-cf/src/tea.ts'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');
   if(after) {

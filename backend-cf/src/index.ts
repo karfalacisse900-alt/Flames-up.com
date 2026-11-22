@@ -17189,10 +17189,18 @@ api.post('/posts', authMiddleware, async (c) => {
   if (creationIntent === 'cover' && !mediaWriting.some(item => item.mediaIndex === 0 && item.writing.schemaVersion === 2)) {
     return c.json({ detail: 'Write a headline on the first cover item.', code: 'COVER_HEADLINE_REQUIRED' }, 400);
   }
-  if (postTitle || postContent || mediaWriting.length) {
-    const safety = await screenCaptroText(c.env, [postTitle, postContent, ...mediaWriting.map(item => item.writing.text)].filter(Boolean).join('\n'), {
+  if (postTitle || postContent || mediaWriting.length || b.commerce?.title || b.commerce?.description) {
+    const activity = ['club', 'deal', 'meetup', 'event'].includes(postType);
+    const fields = [postTitle, postContent, ...mediaWriting.map(item => item.writing.text)];
+    if (activity) fields.push(b.commerce?.title, b.commerce?.description);
+    const textToScreen = [...new Set(fields.filter(value => typeof value === 'string' && value.trim()))].join('\n');
+    let safety = await screenCaptroText(c.env, textToScreen, {
       surface: 'post_text', subjectId: id, requestId: c.get?.('requestId') || '',
     });
+    if (activity && safety === 'unavailable') {
+      safety = await screenStoryWithWorkersAI(c.env.AI, textToScreen, c.env.AI_TEXT_MODERATION_MODEL || '@cf/meta/llama-guard-3-8b',
+        code => console.warn(JSON.stringify({event: 'activity_screening_unavailable', provider: 'workers_ai', code})));
+    }
     if (safety === 'review') return c.json({
       detail: 'This post text may violate Captro’s Community Guidelines. Please revise it before posting.',
       code: 'TEXT_NEEDS_REVISION',
@@ -20350,11 +20358,11 @@ function teaDependencies(c: any, viewerId: string) {
         : { id: postgrestInFilter(ownerIds) };
       const [posts, owners, aliases] = await Promise.all([
         postIds.length ? supabaseAdminQueryRows(c, 'app_posts', {
-          select: 'id,legacy_post_id,app_user_id,user_id,status,visibility,metadata',
+          select: 'id,legacy_post_id,app_user_id,user_id,content,status,visibility,metadata',
           filters: { id: postgrestInFilter(postIds) }, limit: postIds.length,
         }) : Promise.resolve([]),
         ownerIds.length ? supabaseAdminQueryRows(c, 'app_users', {
-          select: 'id,supabase_user_id,is_private,metadata',
+          select: 'id,supabase_user_id,is_private,metadata,full_name,username,avatar_url',
           filters: ownerFilters, limit: ownerIds.length,
         }) : Promise.resolve([]),
         viewerId ? supabaseRelatedInteractionUserIds(c, viewerId) : Promise.resolve([]),
@@ -20363,7 +20371,10 @@ function teaDependencies(c: any, viewerId: string) {
         select:'user_id', filters:{user_id:postgrestInFilter(owners.map(owner=>owner.id)),role:'eq.business',status:'eq.active'},limit:owners.length,
       }) : [];
       const approved = new Set(professional.map(role=>role.user_id));
-      for (const owner of owners) owner.professional_business_active = approved.has(owner.id);
+      for (const owner of owners) {
+        owner.professional_business_active = approved.has(owner.id);
+        owner.avatar_url = safeMediaReference(owner.avatar_url);
+      }
       if (viewerId && !aliases.length) throw new Error('TEA_VIEWER_IDENTITY_UNAVAILABLE');
       const targets = Array.from(new Set(owners.flatMap((owner: any) => [owner.id, owner.supabase_user_id]).filter(Boolean)));
       const blocked = new Set<string>();

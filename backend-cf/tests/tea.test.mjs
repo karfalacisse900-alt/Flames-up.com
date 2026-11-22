@@ -126,7 +126,7 @@ test('legacy structured posts remain in Tea exactly once without creating commer
   const owner = f.owners.get(linked.creator_id);
   f.owners.set(owner.id, owner);
   for (const [number, type, patch] of [
-    [801, 'event', {}], [802, 'meetup', {}], [803, 'deal', {}],
+    [801, 'event', {}], [802, 'meetup', {activity_object: {kind:'event',public_data:{}}}], [803, 'deal', {}],
     [804, 'general', { title: 'A normal photo mentions a club' }],
     [805, 'event', { visibility: 'private' }], [806, 'event', { metadata: { moderation_status: 'pending' } }],
     [807, 'event', { metadata: { creator_event: { endsAt: old } } }],
@@ -225,3 +225,25 @@ test('Tea continues beyond an empty scan window without disclosing a hidden reco
   assert.deepEqual((await teaPage(f.deps,key,viewer,{},now)).items.map(v=>v.kind),['event']);
   await assert.rejects(teaDetail(f.deps,viewer,'business',shop.id,now),TeaUnavailable);
  });
+
+test('Tea returns authorized listings with creator identity and description',async()=>{
+  const f=fixture();
+  f.activity(1,'club',{row:{city:'New York City',description:'Artist workshops'},owner:{full_name:'Club creator',avatar_url:'https://example.org/creator.jpg'}});
+  f.activity(2,'event',{row:{city:'New York Mills'}});
+  const page=await teaPage(f.deps,key,viewer,{city:'New York City'},now);
+  assert.equal(page.items.length,1);
+  assert.equal(page.items[0].creatorName,'Club creator');
+  assert.equal(page.items[0].creatorPhoto,'https://example.org/creator.jpg');
+  assert.equal(page.items[0].summary,'Artist workshops');
+});
+
+test('mixed discovery excludes a past start without an end and keeps ongoing activities', async () => {
+  const f = fixture();
+  const future = new Date(now + 86400000).toISOString();
+  f.activity(1, 'event', {row: {starts_at: old}});
+  f.activity(2, 'meetup', {row: {starts_at: old, ends_at: future}});
+  f.activity(3, 'deal', {row: {expires_at: old}});
+  const page = await teaPage(f.deps, key, viewer, {includePosts: true}, now);
+  assert.deepEqual(page.items.map(item => item.kind), ['meetup']);
+  assert.equal(page.items[0].endsAt, future);
+});
