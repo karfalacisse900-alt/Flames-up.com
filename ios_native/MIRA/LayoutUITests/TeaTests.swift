@@ -64,13 +64,20 @@ final class TeaTests: XCTestCase {
     description.tap()
     description.typeText(descriptions[name]!)
     app.buttons["composer.audience"].tap()
-    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Public")).firstMatch.tap()
+    app.buttons["Public"].tap()
     attach("tea-create-" + name.lowercased(), from: app)
     if name == "Club" {
       app.buttons["activity.access"].tap()
       app.buttons["Paid"].tap()
       XCTAssertTrue(app.textFields["Price"].exists)
+      app.buttons["Free"].tap()
     }
+    let publish = app.buttons["composer.create"]
+    XCTAssertTrue(publish.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+    publish.tap()
+    XCTAssertTrue(publish.waitForNonExistence(timeout: 32), app.debugDescription)
+    XCTAssertTrue(app.staticTexts[titles[name]!].firstMatch.waitForExistence(timeout: 12))
+
   }
 
   func testFreeClubPublicationReturnsToTeaAndNotHome() {

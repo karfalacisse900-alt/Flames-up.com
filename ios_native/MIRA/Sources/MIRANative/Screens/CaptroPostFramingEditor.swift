@@ -13,14 +13,19 @@ struct CaptroPostFramingEditor: View {
   @State private var showingCrop = false
   @State private var preparingEdit = false
   private enum Tool: String, Identifiable {
-    case text, adjustments
+    case text, adjustments, cover
     var id: String { rawValue }
   }
-  let coverMode: Bool
+  @State private var coverMode: Bool
+  @State private var originals: [MIRAPickedMedia] = []
+  let onCommit: (Int, [MIRAPickedMedia], Bool) -> Void
+  let allowsCover: Bool
   let onSave: ([MIRAPickedMedia]) -> Void
-  init(items: [MIRAPickedMedia], selected: Int = 0, coverMode: Bool = false, onSave: @escaping ([MIRAPickedMedia]) -> Void) {
+  init(items: [MIRAPickedMedia], selected: Int = 0, coverMode: Bool = false, onCommit: @escaping (Int, [MIRAPickedMedia], Bool) -> Void = { _, _, _ in }, allowsCover: Bool = false, onSave: @escaping ([MIRAPickedMedia]) -> Void) {
     _items = State(initialValue: items); _selected = State(initialValue: min(selected, max(0, items.count - 1)))
-    self.coverMode = coverMode
+    _coverMode = State(initialValue: coverMode)
+    self.onCommit = onCommit
+    self.allowsCover = allowsCover
     self.onSave = onSave
   }
   private var geometry: CaptroPostMediaGeometry {
@@ -59,12 +64,15 @@ struct CaptroPostFramingEditor: View {
                 .accessibilityIdentifier("post.crop.preview")
               HStack(spacing: 18) {
                 Button { showingCrop.toggle() } label: { Label("Crop", systemImage: "crop") }
+                if allowsCover && selected == 0 {
+                  Button { tool = .cover } label: { Label("Cover", systemImage: "text.rectangle") }
+                }
                 Button { tool = .text } label: { Label("Text", systemImage: "textformat") }
                 Button { tool = .adjustments } label: {
                   Label(items[selected].kind == .video ? "Trim" : "Adjust",
                     systemImage: items[selected].kind == .video ? "scissors" : "slider.horizontal.3")
                 }
-              }.font(.subheadline).frame(minHeight: 44)
+              }.font(.subheadline).labelStyle(.iconOnly).frame(minHeight: 44)
               if showingCrop {
               Picker("Post format", selection: Binding(get: { geometry.displayAspectRatio }, set: { ratio in
                 for index in items.indices { items[index].postFraming?.displayAspectRatio = ratio }
@@ -120,7 +128,7 @@ struct CaptroPostFramingEditor: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { onSave(items); dismiss() }.disabled(preparingEdit || !ready || clippedWritingIndex != nil)
+          Button("Done") { onCommit(selected, originals, coverMode && !items.isEmpty); onSave(items); dismiss() }.disabled(preparingEdit || !ready || clippedWritingIndex != nil)
             .accessibilityIdentifier("post.crop.done")
         }
       }
@@ -132,9 +140,12 @@ struct CaptroPostFramingEditor: View {
         let index = selected
         let source = items[index]
         switch tool {
-        case .text:
-          CaptroMediaWritingEditor(items: [source], coverMode: coverMode) { changed in
-            if let result = changed.first { items[index] = result }
+        case .text, .cover:
+          CaptroMediaWritingEditor(items: [source], coverMode: tool == .cover || (coverMode && index == 0)) { changed in
+            if let result = changed.first {
+              items[index] = result
+              if tool == .cover { coverMode = true }
+            }
           }
         case .adjustments:
           MIRANativeMediaEditorView(media: source, mode: .post, startWithTrim: source.kind == .video) { edited in
@@ -143,6 +154,7 @@ struct CaptroPostFramingEditor: View {
               var prepared = await edited.preparedForPost()
               prepared.postFraming?.displayAspectRatio = source.postFraming?.displayAspectRatio ?? 0.8
               prepared.mediaWriting = source.mediaWriting
+              if !originals.contains(source) { originals.append(source) }
               items[index] = prepared
               preparingEdit = false
             }

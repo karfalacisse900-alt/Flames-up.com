@@ -6,7 +6,7 @@ final class VoiceEntryTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-design-quality-test", "--captro-quality-composer"]
     app.launch()
-    XCTAssertTrue(app.buttons["composer.addRequiredMedia"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["composer.gallery"].waitForExistence(timeout: 15))
     XCTAssertFalse(app.buttons["Record voice attachment"].exists)
     XCTAssertFalse(app.textViews["composer.writing"].exists)
     XCTAssertFalse(app.buttons["composer.create"].isEnabled)

@@ -18,14 +18,13 @@ final class PostPresentationReviewTests: XCTestCase {
   }
   func testComposerRequiresMediaAndHasNoResponses() {
     let app = launch(["--captro-quality-composer", "--captro-composer-authorized"])
-    XCTAssertTrue(app.buttons["composer.addRequiredMedia"].waitForExistence(timeout: 20))
-    XCTAssertFalse(app.textViews["composer.writing"].exists, "No ordinary text-only entry surface")
+    XCTAssertTrue(app.buttons["composer.gallery"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.textViews["composer.writing"].exists)
     XCTAssertFalse(app.buttons["composer.create"].isEnabled)
-    XCTAssertTrue(app.staticTexts["composer.mediaRequired"].exists)
+    XCTAssertFalse(app.buttons["composer.edit"].isEnabled)
     XCTAssertFalse(app.buttons["Record voice attachment"].exists)
     capture(app, "composer-media-first-no-voice")
-    app.buttons["composer.add"].tap()
-    XCTAssertTrue(app.buttons["Photos & videos"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["composer.camera"].exists)
     XCTAssertFalse(app.buttons["Responses"].exists)
     XCTAssertFalse(app.buttons["Yes / No"].exists)
     capture(app, "attachments-no-poll-or-voice")

@@ -8,6 +8,7 @@ final class MediaWritingTests: XCTestCase {
     let done = app.buttons["post.crop.done"]
     XCTAssertTrue(done.waitForExistence(timeout: 30))
     let format = app.segmentedControls["post.crop.format"]
+    app.buttons["Crop"].tap()
     XCTAssertTrue(format.waitForExistence(timeout: 10))
     XCTAssertTrue(format.buttons["4:5"].isSelected, "Tall source defaults to the supported 4:5 crop")
     let canvas = app.descendants(matching: .any)["post.crop.preview"].firstMatch
@@ -23,6 +24,7 @@ final class MediaWritingTests: XCTestCase {
     let crop = app.staticTexts["framing.savedCropY"].label
     XCTAssertNotEqual(crop, "0.5", "Drag must change the stored focal point")
     app.buttons["Edit text on media"].tap()
+    app.buttons["Crop"].tap()
     XCTAssertTrue(format.waitForExistence(timeout: 5))
     format.buttons["16:9"].tap()
     app.buttons["Cancel"].tap()

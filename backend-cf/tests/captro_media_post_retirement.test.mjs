@@ -40,8 +40,8 @@ test('legacy text has no Home card or empty Profile tile; stored records remain 
 
 test('media-first composer, Details chrome, and lower Favorites placement do not reintroduce voice or feed scrolling', () => {
   const composer = read('Screens/NotificationLibrarySearchCreateViews.swift');
-  assert.match(composer, /composer.addRequiredMedia/);
-  assert.match(composer, /if !mediaItems.isEmpty \|\| draft.structured \|\| draft.hasWriting/);
+  assert.match(composer, /mediaTool\("Gallery"/);
+  assert.match(composer, /return !mediaItems.isEmpty \|\| draft.structured/);
   assert.doesNotMatch(composer, /Record voice attachment|CaptroVoiceRecorder/);
   const detail = read('Screens/PostDetailNativeView.swift');
   assert.doesNotMatch(detail, /reactionRow|reactionLabel|Record voice reply/);

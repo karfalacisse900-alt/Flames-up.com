@@ -322,18 +322,18 @@ test('composer reuses structured forms while Tea owns the eligible activity choi
   assert.doesNotMatch(composer, /More ways to create|stampChoiceRows/);
   assert.match(readIOS('Screens/CaptroTeaView.swift'), /activityChoices = \[\.club, \.deal, \.event, \.meetup\]\.filter/);
   assert.match(composer, /creationCapabilities\?\.structuredTypes\.contains/);
-  assert.match(composer, /fullScreenCover\(isPresented: presentationBinding\(\.structured\)/);
+  assert.match(composer, /if activityType == nil \{ homePostFields \} else \{ activityFields \}/);
 });
 
-test('single-card creation preserves native mixed-media picking and original proportions', () => {
-  const card = composer.slice(composer.indexOf('private var compositionCard'), composer.indexOf('private var intentSelector'));
+test('single-preview creation preserves native mixed-media picking and original proportions', () => {
+  const card = composer.slice(composer.indexOf('private var homePostFields:'), composer.indexOf('private var nameLabel:'));
   assert.match(card, /CaptroCompositionTextView\(text: \$draft\.bodyText/);
-  assert.match(card, /compositionAttachments/);
+  assert.match(card, /TabView\(selection: \$writingMediaIndex\)/);
   assert.doesNotMatch(card, /TextField\(|TextEditor\(|CaptroEditorialOverlayCard/);
   assert.match(composer, /photosPicker\([\s\S]*?matching: \.any\(of: \[\.images, \.videos\]\)/);
   assert.match(composer, /CaptroPickedMediaPreview\(media: item/);
-  assert.match(composer, /item\.postFraming\?\.displayAspectRatio/);
-  assert.match(composer, /let remainingSlots = max\(0, 10 - mediaItems\.count\)/);
+  assert.match(composer, /next\.postFraming\?\.displayAspectRatio = ratio/);
+  assert.match(composer, /CaptroComposerMediaHandoff\.merge\(existing: mediaItems, incoming: prepared\)/);
   assert.match(composer, /var dimensions = await item\.postMediaDimension\(\)/);
   assert.match(composer, /dimensions\.framing\?\.mediaId = MIRAPost\.mediaIdentity\(upload\.url\)/);
   assert.match(composer, /mediaDimensions\.append\(dimensions\)/);
@@ -342,16 +342,11 @@ test('single-card creation preserves native mixed-media picking and original pro
 });
 
 test('composer exposes quiet tools, native actions, and no Post category', () => {
-  const canvas = composer.slice(composer.indexOf('private var mediaFirstPage:'), composer.indexOf('private var stampDetailsPage:'));
-  assert.match(canvas, /Label\("Add", systemImage: "plus.circle"\)/);
-  assert.doesNotMatch(canvas, /Record voice attachment|CaptroVoiceRecorderSheet/);
-  assert.match(canvas, /composer.addRequiredMedia/);
+  const canvas = composer.slice(composer.indexOf('private var mediaFirstPage:'), composer.indexOf('private var audiencePicker:'));
+  assert.match(canvas, /safeAreaInset\(edge: \.bottom[\s\S]+mediaTool\("Gallery"[\s\S]+mediaTool\("Camera"[\s\S]+mediaTool\("Edit"[\s\S]+mediaTool\("Location"/);
+  assert.doesNotMatch(canvas, /Record voice attachment|CaptroVoiceRecorderSheet|composerToolLabel|shadow\(|LinearGradient/);
+  assert.match(composer, /Text\(activityType == nil \? "Post" : "Publish"\)/);
   assert.match(composer, /ToolbarItem\(placement: \.confirmationAction\)/);
-  assert.match(composer, /navigationTitle\(activityType == nil \? "Create post"/);
-  assert.match(composer, /Text\("Done"\)/);
-  assert.match(canvas, /CaptroEditorialMenuRow\(title: "Cover"/);
-  assert.doesNotMatch(canvas, /ForEach\(CaptroWritingIntent\.allCases\)/);
-  assert.doesNotMatch(canvas, /Text\("Post"\)|Text\("Create Post"\)|composerToolLabel|shadow\(|LinearGradient/);
   assert.match(canvas, /scrollDismissesKeyboard\(\.(interactively|immediately)\)/);
 });
 
@@ -369,17 +364,11 @@ test('feed image upload preserves composition and stays within the hosted-image 
 });
 
 test('composer selectors use one lifecycle owner and anchored editorial menus', () => {
-  const intent = composer.slice(composer.indexOf('private var intentSelector'), composer.indexOf('private func compositionChip'));
   const audience = composer.slice(composer.indexOf('private var audiencePicker'), composer.indexOf('private var timePicker'));
-  assert.doesNotMatch(intent, /Menu\s*\{/);
-  assert.match(intent, /CaptroEditorialMenu\(title:/);
-  assert.doesNotMatch(intent, /More ways to create/);
   assert.match(audience, /CaptroEditorialMenu\(title: "Audience"/);
-  assert.match(composer, /popover\(isPresented: presentationBinding\(\.startWith\)/);
   assert.match(composer, /popover\(isPresented: presentationBinding\(\.audience\)/);
   assert.doesNotMatch(audience, /List\s*\{|listStyle|UserDefaults/);
-  assert.match(composer, /sheet\(item: selectionPresentationBinding, onDismiss:/);
-  assert.match(composer, /queuedPresentation = nil; openPresentation\(next\)/);
+  assert.match(composer, /sheet\(item: selectionPresentationBinding\)/);
 });
 
 test('time directly edits its optional value and Maps search never requests device location on entry', () => {
