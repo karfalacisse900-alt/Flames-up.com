@@ -128,7 +128,7 @@ struct CaptroPostFramingEditor: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { onCommit(selected, originals, coverMode && !items.isEmpty); onSave(items); dismiss() }.disabled(preparingEdit || !ready || clippedWritingIndex != nil)
+          Button("Done") { onCommit(selected, originals, coverMode && items.first?.mediaWriting?.schemaVersion == 2); onSave(items); dismiss() }.disabled(preparingEdit || !ready || clippedWritingIndex != nil)
             .accessibilityIdentifier("post.crop.done")
         }
       }

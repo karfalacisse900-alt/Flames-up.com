@@ -8,7 +8,7 @@ final class VoiceEntryTests: XCTestCase {
     app.launch()
     XCTAssertTrue(app.buttons["composer.gallery"].waitForExistence(timeout: 15))
     XCTAssertFalse(app.buttons["Record voice attachment"].exists)
-    XCTAssertFalse(app.textViews["composer.writing"].exists)
+    XCTAssertTrue(app.textViews["composer.writing"].exists)
     XCTAssertFalse(app.buttons["composer.create"].isEnabled)
   }
 }

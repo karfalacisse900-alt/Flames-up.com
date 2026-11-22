@@ -21,7 +21,7 @@ struct CaptroCompositionTextView: UIViewRepresentable {
     view.textContainer.lineFragmentPadding = 0
     view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     view.keyboardDismissMode = .interactive
-    view.accessibilityLabel = "Writing"
+    view.accessibilityLabel = placeholder
     view.accessibilityIdentifier = "composer.writing"
     context.coordinator.view = view
     #if DEBUG

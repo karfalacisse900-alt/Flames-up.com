@@ -1054,6 +1054,7 @@ public struct CreatePostNativeView: View {
   @State private var editedAudience = false
   @State private var initialAudience = CaptroCompositionAudience.everyone
   @State private var restoredComposition = false
+  @State private var mediaSnapshotDirty = false
   @State private var draftSaveTask: Task<Void, Never>?
   @State private var isClosing = false
   @StateObject private var broadLocationResolver = MIRABroadLocationResolver()
@@ -1428,6 +1429,7 @@ public struct CreatePostNativeView: View {
               openPresentation(.framing)
             }
             mediaTool("Location", "mappin", enabled: true) { activePostDetailSheet = .location }
+              .accessibilityValue(selectedPlace?.displayName ?? broadLocation.label ?? "")
           }
         }
         .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
@@ -1461,7 +1463,7 @@ public struct CreatePostNativeView: View {
     }
     .buttonStyle(.plain).foregroundStyle(MIRATheme.Color.forest)
     .accessibilityLabel("Audience, \(draft.audience.title)").accessibilityIdentifier("composer.audience")
-    .popover(isPresented: presentationBinding(.audience), attachmentAnchor: .point(.bottomLeading), arrowEdge: .top) { audiencePicker }
+    .popover(isPresented: presentationBinding(.audience), attachmentAnchor: .rect(.bounds), arrowEdge: activityType == nil ? .bottom : .top) { audiencePicker }
   }
 
   @ViewBuilder private var homePostFields: some View {
@@ -1513,14 +1515,13 @@ public struct CreatePostNativeView: View {
     }
     VStack(alignment: .leading, spacing: 5) {
       Text(nameLabel).font(.subheadline).foregroundStyle(.secondary)
-      TextField(nameLabel, text: $draft.title).font(.title3).accessibilityLabel(nameLabel)
-      if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Text("Required").font(.caption).foregroundStyle(.secondary) }
+      TextField(nameLabel, text: $draft.title, prompt: Text("Required")).font(.title3).accessibilityLabel(nameLabel)
       if let message = draft.titleValidationMessage { fieldError(message) }
     }
     Divider()
     VStack(alignment: .leading, spacing: 5) {
       Text("Description").font(.subheadline).foregroundStyle(.secondary)
-      TextField("Description", text: $draft.bodyText, axis: .vertical).lineLimit(1...)
+      TextField("Description", text: $draft.bodyText, prompt: Text("Write a description…"), axis: .vertical).lineLimit(1...)
         .accessibilityIdentifier("activity.description")
       if bodyText.count > draft.bodyCharacterLimit, let message = draft.writingValidationMessage { fieldError(message) }
     }
@@ -1531,8 +1532,18 @@ public struct CreatePostNativeView: View {
       if let validation = eventDraft.validationError { fieldError(validation) }
       Divider()
     } else if selectedStampKind == .deal {
-      Toggle("Expiration", isOn: $draft.commerceDraft.hasExpiration)
-      if commerceDraft.hasExpiration { DatePicker("Ends", selection: $draft.commerceDraft.expiresAt) }
+      if commerceDraft.hasExpiration {
+        DatePicker("Ends", selection: $draft.commerceDraft.expiresAt)
+      } else {
+        Button { commerceDraft.hasExpiration = true } label: {
+          HStack {
+            Text("Ends")
+            Spacer()
+            Text("Add expiration").foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").font(.caption)
+          }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+      }
       Divider()
     }
     if selectedStampKind == .club { activityAccess }
@@ -1551,6 +1562,9 @@ public struct CreatePostNativeView: View {
         capacitySection
         if selectedStampKind == .deal {
           TextField("Redemption instructions", text: $draft.commerceDraft.redemptionRules, axis: .vertical)
+          if commerceDraft.hasExpiration {
+            Button("Remove expiration", role: .destructive) { commerceDraft.hasExpiration = false }
+          }
         }
         if selectedStampKind == .club { optionalScheduleSection(label: "Add date (optional)") }
         Button("Add photos or videos") { openPresentation(.media) }.disabled(!canAddMedia)
@@ -2105,13 +2119,14 @@ public struct CreatePostNativeView: View {
   @MainActor
   private func handleComposerScenePhaseChange(_ phase: ScenePhase) {
     guard phase == .background, !isPosting else { return }
-    cacheComposerDraft(includeMedia: true)
+    cacheComposerDraft(includeMedia: true, immediately: true)
   }
 
   @MainActor
   private func preparePostComposerForDisplay() async {
     #if DEBUG
-    if ProcessInfo.processInfo.arguments.contains("--captro-quality-composer"), !hasRestoredPostDraft {
+    if ProcessInfo.processInfo.arguments.contains("--captro-quality-composer"),
+       !ProcessInfo.processInfo.arguments.contains("--captro-composer-resume"), !hasRestoredPostDraft {
       await MIRAAppCacheStore.shared.clearPostDraft()
       UserDefaults.standard.removeObject(forKey: "captro.composer.audience.composer-ui-test")
     }
@@ -2130,6 +2145,12 @@ public struct CreatePostNativeView: View {
     if mediaItems.contains(where: { $0.postFraming?.isValid != true }) {
       await prepareDraftMedia()
     }
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("--captro-composer-test-location") {
+      selectedPlace = MIRAExactPostPlace(providerPlaceId: nil, name: "Bryant Park", formattedAddress: "Manhattan, NY",
+        latitude: nil, longitude: nil, category: nil, city: "New York", region: "NY", country: "US")
+    }
+    #endif
     if activityType == nil { writingFocused = true }
     await loadBroadLocationDefaultIfNeeded()
   }
@@ -2277,13 +2298,16 @@ public struct CreatePostNativeView: View {
     }
   }
 
-  private func cacheComposerDraft(includeMedia: Bool = false) {
+  private func cacheComposerDraft(includeMedia: Bool = false, immediately: Bool = false) {
     guard hasRestoredPostDraft, !isRestoringPostDraft else { return }
     guard !isClosing else { return }
     draftSaveTask?.cancel()
-    let needsMediaSnapshot = includeMedia || (!mediaItems.isEmpty && draftMediaSnapshots.count != mediaItems.count)
+    // Reordering or editing a single item keeps the count unchanged. A subsequent
+    // caption edit must still flush the pending media manifest.
+    mediaSnapshotDirty = mediaSnapshotDirty || includeMedia || draftMediaSnapshots.count != mediaItems.count
+    let needsMediaSnapshot = mediaSnapshotDirty
     draftSaveTask = Task {
-      try? await Task.sleep(for: .milliseconds(250))
+      if !immediately { try? await Task.sleep(for: .milliseconds(250)) }
       guard !Task.isCancelled, !isClosing else { return }
       await persistComposerDraft(uploadStatus: "draft", errorMessage: errorMessage, includeMedia: needsMediaSnapshot)
     }
@@ -2304,8 +2328,11 @@ public struct CreatePostNativeView: View {
     if includeMedia {
       do {
         mediaSnapshots = try await MIRAAppCacheStore.shared.storePostDraftMedia(mediaItems)
-        draftOriginalMediaSnapshots = try await MIRAAppCacheStore.shared.storePostDraftMedia(draft.originalMediaItems)
+        let originals = try await MIRAAppCacheStore.shared.storePostDraftMedia(draft.originalMediaItems)
+        guard !Task.isCancelled, !isClosing else { return }
+        draftOriginalMediaSnapshots = originals
         draftMediaSnapshots = mediaSnapshots
+        mediaSnapshotDirty = false
       } catch {
         self.errorMessage = "Could not save this media draft. Keep Captro open and try again."
         return

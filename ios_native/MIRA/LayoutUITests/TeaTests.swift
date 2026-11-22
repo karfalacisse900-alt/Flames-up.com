@@ -65,6 +65,7 @@ final class TeaTests: XCTestCase {
     description.typeText(descriptions[name]!)
     app.buttons["composer.audience"].tap()
     app.buttons["Public"].tap()
+    if name == "Deal" { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Add expiration")).firstMatch.tap() }
     attach("tea-create-" + name.lowercased(), from: app)
     if name == "Club" {
       app.buttons["activity.access"].tap()
@@ -85,7 +86,11 @@ final class TeaTests: XCTestCase {
     app.buttons["tea.createActivity"].tap()
     XCTAssertTrue(app.buttons["Club"].waitForExistence(timeout: 8)); app.buttons["Club"].tap()
     let name = app.textFields["Club name"]
-    XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 20)); name.tap(); name.typeText("Isolated new club")
+    XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 20)); name.tap()
+    if let value = name.value as? String, value != name.placeholderValue, !value.isEmpty {
+      name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+    }
+    name.typeText("Isolated new club")
     app.buttons["activity.access"].tap()
     app.buttons["Free"].tap()
     let publish = app.buttons["composer.create"]
