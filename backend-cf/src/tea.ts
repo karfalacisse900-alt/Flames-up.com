@@ -246,6 +246,7 @@ export async function teaPage(deps: Dependencies, secret: string, viewer: string
         if ((deadline && Date.parse(deadline) <= now) || (expiresAt && Date.parse(expiresAt) <= now)) continue;
         items.push(candidate.source === 'business' ? listing : Object.assign(listing, {
           startsAt, endsAt, expiresAt,
+          creatorID: owner?.id ?? null,
           creatorName: owner?.full_name || owner?.username || null,
           creatorPhoto: owner?.avatar_url || null,
           summary: row.description || post?.content || null,
