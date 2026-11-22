@@ -69,7 +69,7 @@ final class TeaTests: XCTestCase {
     app.buttons["tea.createActivity"].tap()
     XCTAssertTrue(app.buttons["Club"].waitForExistence(timeout: 8)); app.buttons["Club"].tap()
     let name = app.textFields["Club name"]
-    XCTAssertTrue(name.waitForExistence(timeout: 10)); name.tap(); name.typeText("Isolated new club")
+    XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 20)); name.tap(); name.typeText("Isolated new club")
     // Restored drafts keep their real access settings. This journey creates a
     // free club explicitly, independent of the paid-choice fixture above.
     app.buttons["Free"].tap()
@@ -82,11 +82,12 @@ final class TeaTests: XCTestCase {
     XCTAssertFalse(app.buttons["Photo or video"].exists, "A listing cannot turn into a Home post")
     app.navigationBars["Club"].buttons["Done"].tap()
     let publish = app.buttons["composer.create"]
-    XCTAssertTrue(publish.waitForExistence(timeout: 8)); XCTAssertTrue(publish.isEnabled); publish.tap()
+    XCTAssertTrue(publish.wait(for: \.isEnabled, toEqual: true, timeout: 25)); publish.tap()
     // The title also exists in the composer. Wait for confirmed publication
     // to dismiss it before inspecting the destination, not just that title.
     let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: publish)
-    guard XCTWaiter.wait(for: [dismissed], timeout: 15) == .completed else {
+    // The API allows a 25-second request, including the screening verdict.
+    guard XCTWaiter.wait(for: [dismissed], timeout: 35) == .completed else {
       XCTFail("Confirmed publication did not leave the composer: " + app.debugDescription); return
     }
     XCTAssertTrue(app.staticTexts["Isolated new club"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)

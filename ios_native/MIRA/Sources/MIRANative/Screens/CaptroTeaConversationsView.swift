@@ -94,8 +94,8 @@ struct CaptroTeaConversationsList: View {
     // Wait for both cursors in a pagination round before committing its ranks.
     // An exhausted or failed source cannot block the other one.
     var limit = Int.max
-    if model.nextCursor != nil && model.error == nil { limit = min(limit, model.items.count) }
-    if activityCursor != nil && activityError == nil { limit = min(limit, activities.count) }
+    if !model.items.isEmpty && model.nextCursor != nil && model.error == nil { limit = min(limit, model.items.count) }
+    if !activities.isEmpty && activityCursor != nil && activityError == nil { limit = min(limit, activities.count) }
     for post in model.items.prefix(limit) {
       let created = captroTeaDate(post.createdAt) ?? .distantPast
       let score = rank.noteScore(created: created, engaged: post.engagementCount ?? 0, replies: post.replyCount ?? 0)
@@ -118,7 +118,7 @@ struct CaptroTeaConversationsList: View {
     return List {
       if visibleRows.isEmpty {
         if (model.loading || !activitiesLoaded) && activityError == nil && model.error == nil { ProgressView("Loading Notes…").listRowSeparator(.hidden).accessibilityIdentifier("tea.conversations.loading") }
-        else if model.error == nil, model.loaded && activitiesLoaded && activityError == nil { Text("No Notes yet. Tap Post to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
+        else if model.error == nil, model.loaded && activitiesLoaded && model.nextCursor == nil && activityCursor == nil && activityError == nil { Text("No Notes yet. Tap Post to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
       }
       ForEach(visibleRows) { row in
         switch row {

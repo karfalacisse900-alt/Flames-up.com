@@ -1053,6 +1053,7 @@ public struct CreatePostNativeView: View {
   @State private var compositionCardWidth: CGFloat = 320
   @State private var pendingTime = Date()
   @State private var creationCapabilities: CaptroCreationCapabilities?
+  @State private var editedAudience = false
   @State private var initialAudience = CaptroCompositionAudience.everyone
   @State private var restoredComposition = false
   @State private var draftSaveTask: Task<Void, Never>?
@@ -1779,6 +1780,7 @@ public struct CreatePostNativeView: View {
     CaptroEditorialMenu(title: "Audience") {
       ForEach(CaptroCompositionAudience.allCases) { audience in
         CaptroEditorialMenuRow(title: audience.title, selected: draft.audience == audience) {
+          editedAudience = true
           draft.audience = audience
           // Selection affects this draft only; opening/cancelling never widens visibility.
           presentation = nil
@@ -2479,11 +2481,13 @@ public struct CreatePostNativeView: View {
       errorMessage = "Review media framing before publishing. Your originals stay unchanged."
       openPresentation(.framing)
     } else if !mediaItems.isEmpty && !draft.hasWriting && !draft.isCover { writingFocused = true }
-    await loadBroadLocationDefaultIfNeeded()
     if activityType != nil, !openedActivityForm {
       openedActivityForm = true
       openPresentation(.structured)
     }
+    // Draft restoration is required to open the right editor. The profile and
+    // capabilities calls only affect audience defaults and the publish action.
+    await loadBroadLocationDefaultIfNeeded()
   }
 
   private func retryInitialCapture() {
@@ -2842,7 +2846,7 @@ public struct CreatePostNativeView: View {
     do {
       let user: MIRAUser = try await api.get("/auth/me")
       composerUser = user
-      if !restoredComposition,
+      if !restoredComposition, !editedAudience,
          let saved = UserDefaults.standard.string(forKey: "captro.composer.audience.\(user.id)"),
          let audience = CaptroCompositionAudience(rawValue: saved) {
         draft.audience = audience
