@@ -13,6 +13,7 @@ struct CaptroTeaDestination: Decodable, Hashable {
 
 struct CaptroTeaEntry: Decodable, Hashable, Identifiable {
   let id, kind, name, status, color, timestamp: String
+  var creatorID: String? = nil
   var creatorName: String? = nil
   var creatorPhoto: String? = nil
   var summary: String? = nil

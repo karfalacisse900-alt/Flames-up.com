@@ -7,15 +7,15 @@ final class CaptroTeaDiscoveryRanking {
     let id: String
     let created: Date
     let score: Double
+    var creatorID: String? = nil
+    var isActivity = false
   }
 
-  private var positions: [String: Int] = [:]
-  private var nextPosition = 0
+  private var committed: [String] = []
   private(set) var referenceDate = Date()
 
   func reset() {
-    positions.removeAll()
-    nextPosition = 0
+    committed.removeAll()
     referenceDate = Date()
   }
 
@@ -34,20 +34,75 @@ final class CaptroTeaDiscoveryRanking {
     return recency + (open ? 2.35 + upcoming : 0)
   }
 
-  func order(_ candidates: [Candidate], freeze: Bool) -> [String] {
-    let ordered = candidates.sorted {
-      let left = positions[$0.id], right = positions[$1.id]
-      if left != right { return (left ?? Int.max) < (right ?? Int.max) }
+  func order(_ candidates: [Candidate], freeze: Bool, moreNotes: Bool = false, moreActivities: Bool = false, awaitingFirstPage: Bool = false) -> [String] {
+    // Each render rechecks eligibility. Keep the relative positions of surviving
+    // rows, then choose from every unseen row in both authorized source pages.
+    var unseen: [String: Candidate] = [:]
+    for row in candidates { unseen[row.id] = row }
+    var result = committed.compactMap { unseen.removeValue(forKey: $0) }
+    var pending = unseen.values.sorted {
       if $0.score != $1.score { return $0.score > $1.score }
       if $0.created != $1.created { return $0.created > $1.created }
       return $0.id < $1.id
     }
-    if freeze {
-      for item in ordered where positions[item.id] == nil {
-        positions[item.id] = nextPosition
-        nextPosition += 1
-      }
+    var notes = pending.filter { !$0.isActivity }.count
+    var byAuthor = pending.reduce(into: [String: Int]()) { counts, row in
+      if let id = row.creatorID { counts[id, default: 0] += 1 }
     }
-    return ordered.map(\.id)
+    var notesByAuthor = pending.reduce(into: [String: Int]()) { counts, row in
+      if !row.isActivity, let id = row.creatorID { counts[id, default: 0] += 1 }
+    }
+    var notesInARow = result.reversed().prefix(while: { !$0.isActivity }).count
+    while !pending.isEmpty {
+      if awaitingFirstPage && !result.isEmpty { break }
+      let last = result.last
+      let previousAuthor = result.count >= 2 ? result[result.count - 2].creatorID : nil
+      let activities = pending.count - notes
+      if notesInARow >= 3 && activities == 0 && moreActivities { break }
+      // Reserve scarce written Notes as separators. With plenty to choose from,
+      // relevance decides the gap until an activity has waited three Note rows.
+      let preferActivity = activities > 0 && last?.isActivity != true &&
+        (notesInARow >= 3 || activities > notes || (last != nil && activities == notes))
+      // If one account owns more than half the remaining inventory, spending
+      // another creator here can force an extra adjacent repeat at the end.
+      let majority = byAuthor.first { $0.value > pending.count / 2 }?.key
+      var best = 0
+      var priority: (Int, Int, Int, Int, Int, Int)?
+      for (index, row) in pending.enumerated() {
+        let sameAuthor = row.creatorID != nil && row.creatorID == last?.creatorID
+        let consecutiveActivities = row.isActivity && last?.isActivity == true
+        let recentlySeen = row.creatorID != nil && row.creatorID == previousAuthor
+        // Look one move ahead: do not spend the only usable separator on a
+        // different row if this would make the very next slot impossible.
+        let same = row.creatorID.flatMap { byAuthor[$0] } ?? 1
+        let sameNotes = row.creatorID.flatMap { notesByAuthor[$0] } ?? 0
+        let hasSuccessor = row.isActivity ? notes > sameNotes : pending.count > same
+        let stranded = pending.count > 1 && !hasSuccessor
+        let delaysMajority = majority != nil && row.creatorID != majority
+        let cost = (sameAuthor ? 1 : 0, consecutiveActivities ? 1 : 0, stranded ? 1 : 0,
+                    delaysMajority ? 1 : 0, recentlySeen ? 1 : 0, preferActivity && !row.isActivity ? 1 : 0)
+        if priority.map({ cost < $0 }) ?? true { best = index; priority = cost }
+        if cost == (0, 0, 0, 0, 0, 0) { break }
+      }
+      let next = pending[best]
+      let repeatsAuthor = next.creatorID != nil && next.creatorID == last?.creatorID
+      let repeatsActivity = next.isActivity && last?.isActivity == true
+      let repeatsRecent = next.creatorID != nil && next.creatorID == previousAuthor
+      // Leave the tail uncommitted while the next cursor can supply a better
+      // separator. The list footer fetches that page when the reader reaches it.
+      let canSupplyAlternative = moreNotes || (moreActivities && last?.isActivity != true)
+      if (repeatsActivity && moreNotes) || (repeatsAuthor && (moreNotes || moreActivities)) ||
+          (repeatsRecent && canSupplyAlternative) { break }
+      pending.remove(at: best)
+      result.append(next)
+      if let id = next.creatorID {
+        byAuthor[id, default: 0] -= 1
+        if !next.isActivity { notesByAuthor[id, default: 0] -= 1 }
+      }
+      if next.isActivity { notesInARow = 0 } else { notes -= 1; notesInARow += 1 }
+    }
+    let ids = result.map(\.id)
+    if freeze { committed = ids }
+    return ids
   }
 }

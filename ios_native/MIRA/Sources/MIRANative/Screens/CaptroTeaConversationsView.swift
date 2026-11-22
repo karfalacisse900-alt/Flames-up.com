@@ -91,27 +91,25 @@ struct CaptroTeaConversationsList: View {
     let rank = model.discovery
     var byID: [String: Row] = [:]
     var candidates: [CaptroTeaDiscoveryRanking.Candidate] = []
-    // Wait for both cursors in a pagination round before committing its ranks.
-    // An exhausted or failed source cannot block the other one.
-    var limit = Int.max
-    if !model.items.isEmpty && model.nextCursor != nil && model.error == nil { limit = min(limit, model.items.count) }
-    if !activities.isEmpty && activityCursor != nil && activityError == nil { limit = min(limit, activities.count) }
-    for post in model.items.prefix(limit) {
+    for post in model.items {
       let created = captroTeaDate(post.createdAt) ?? .distantPast
       let score = rank.noteScore(created: created, engaged: post.engagementCount ?? 0, replies: post.replyCount ?? 0)
       byID[post.id] = .note(post)
-      candidates.append(.init(id: post.id, created: created, score: score))
+      candidates.append(.init(id: post.id, created: created, score: score, creatorID: post.author.id))
     }
-    for listing in activities.prefix(limit) {
+    for listing in activities {
       guard ["club", "offer", "event", "meetup"].contains(listing.kind),
             ["active", "sold_out"].contains(listing.status),
             (listing.discoveryDeadline ?? .distantFuture) > now else { continue }
       let created = captroTeaDate(listing.timestamp) ?? .distantPast
       let score = rank.listingScore(created: created, open: listing.status == "active", starts: listing.startsAt.flatMap(captroTeaDate))
       byID[listing.id] = .listing(listing)
-      candidates.append(.init(id: listing.id, created: created, score: score))
+      candidates.append(.init(id: listing.id, created: created, score: score, creatorID: listing.creatorID, isActivity: true))
     }
-    return rank.order(candidates, freeze: model.loaded && activitiesLoaded).compactMap { byID[$0] }
+    return rank.order(candidates, freeze: active,
+      moreNotes: model.nextCursor != nil && model.error == nil,
+      moreActivities: activityCursor != nil && activityError == nil,
+      awaitingFirstPage: (!model.loaded && model.error == nil) || (!activitiesLoaded && activityError == nil)).compactMap { byID[$0] }
   }
   var body: some View {
     let visibleRows = rows
@@ -136,7 +134,8 @@ struct CaptroTeaConversationsList: View {
                 }.foregroundStyle(MIRATheme.Color.textSecondary)
               }.frame(maxWidth: .infinity, alignment: .leading)
             }.contentShape(Rectangle())
-          }.buttonStyle(.plain).padding(.top, 12).padding(.bottom, 10)
+          }.buttonStyle(.plain).accessibilityIdentifier("tea.listing." + activity.id)
+            .padding(.top, 12).padding(.bottom, 10)
             .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
             .background(CaptroFeedViewportMarker(owner: api.teaConversations.listViewport, postID: row.id, feed: "tea-list").allowsHitTesting(false))
             .listRowInsets(EdgeInsets(top: 0, leading: MIRATheme.Layout.listInset, bottom: 0, trailing: MIRATheme.Layout.listInset))

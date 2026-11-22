@@ -2,6 +2,47 @@ import XCTest
 import UIKit
 
 final class TeaConversationTests: XCTestCase {
+  @MainActor func testPublicAllFeedScrollingCapture() throws {
+    continueAfterFailure = false
+    guard let url = Bundle(for: Self.self).url(forResource: "discovery-public", withExtension: "json") else {
+      throw XCTSkip("Run the public feed capture to supply the anonymous API responses.")
+    }
+    let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let notes = try XCTUnwrap(data["notes"] as? [[String: Any]])
+    let listings = try XCTUnwrap(data["listings"] as? [[String: Any]])
+    let identifiers = try notes.map { "tea.conversation." + (try XCTUnwrap($0["id"] as? String)) }
+      + listings.map { "tea.listing." + (try XCTUnwrap($0["id"] as? String)) }
+    XCTAssertGreaterThan(identifiers.count, 4)
+    let app = XCUIApplication()
+    app.launchArguments = ["--captro-design-quality-test", "--captro-tea-review"]
+    for (key, rows) in [("CAPTRO_PUBLIC_NOTES_SAMPLE", notes), ("CAPTRO_STAGING_LISTINGS", listings)] {
+      app.launchEnvironment[key] = try JSONSerialization.data(withJSONObject: rows).base64EncodedString()
+    }
+    app.launch()
+    let tab = app.tabBars.buttons["Notes"]
+    XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 20))
+    tab.tap()
+    let list = app.collectionViews["tea.conversations.list"]
+    XCTAssertTrue(list.waitForExistence(timeout: 15))
+    let rows = list.buttons.matching(NSPredicate(format: "identifier IN %@", identifiers))
+    XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
+    var seen = Set<String>()
+    var ordered: [String] = []
+    for page in 0..<10 {
+      let visible = rows.allElementsBoundByIndex.filter(\.isHittable).sorted { $0.frame.midY < $1.frame.midY }
+      for row in visible where seen.insert(row.identifier).inserted { ordered.append(row.identifier) }
+      if page == 0 { shot("all-diversity-top", app) }
+      if seen.count == identifiers.count { break }
+      let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.77))
+      let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
+      start.press(forDuration: 0.15, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+    }
+    XCTAssertEqual(seen, Set(identifiers))
+    shot("all-diversity-scrolled", app)
+    let order = XCTAttachment(string: ordered.joined(separator: "\n"))
+    order.name = "Visible rows in scroll order"; order.lifetime = .keepAlways; add(order)
+  }
+
   @MainActor func testRankedAllWithSecondViewerStagingResponses() throws {
     guard let url = Bundle(for: Self.self).url(forResource: "ranked-staging", withExtension: "json") else {
       throw XCTSkip("Requires the two-account staging publication artifact.")

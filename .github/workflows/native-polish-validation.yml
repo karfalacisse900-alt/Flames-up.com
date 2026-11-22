@@ -100,6 +100,16 @@ jobs:
         run: |
           xcrun swiftc -frontend -parse ios_native/MIRA/Sources/MIRANative/Screens/CaptroTeaConversationsView.swift ios_native/MIRA/Sources/MIRANative/Screens/CaptroTeaNoteActions.swift ios_native/MIRA/Sources/MIRANative/Screens/CaptroTeaClubView.swift ios_native/MIRA/LayoutUITests/TeaNoteTests.swift
       - run: brew install xcodegen
+      - name: Snapshot public Notes and listings for the scrolling capture
+        if: contains(inputs.test_filter, 'testPublicAllFeedScrollingCapture')
+        working-directory: ios_native/MIRA/LayoutUITests
+        run: |
+          api=https://flames-up-api.karfalacisse900.workers.dev/api
+          curl -fsS --retry 2 -A 'Captro/1.0' "$api/tea/conversations" -o "$RUNNER_TEMP/public-notes.json"
+          curl -fsS --retry 2 -A 'Captro/1.0' "$api/tea?include_posts=1" -o "$RUNNER_TEMP/public-listings.json"
+          jq -n --slurpfile n "$RUNNER_TEMP/public-notes.json" --slurpfile a "$RUNNER_TEMP/public-listings.json" \
+            '{notes:$n[0].items,listings:[$a[0].items[] | select(.kind as $k | ["club","offer","event","meetup"] | index($k)) | select(.status=="active" or .status=="sold_out")]}' > discovery-public.json
+          jq -e '(.notes|length)>0 and (.listings|length)>0 and all(.listings[]; .creatorID != null)' discovery-public.json >/dev/null
       - run: xcodegen generate --spec project.yml
         working-directory: ios_native/MIRA
       - name: Native screens and regression checks
@@ -159,6 +169,13 @@ jobs:
           # runners lost the Xcode build service during concurrent compilation.
           # Retry only that infrastructure error once, reusing completed compilation.
           result=0
+          if [[ "$TEST_FILTER" == *"testPublicAllFeedScrollingCapture"* ]]; then
+            (
+              until grep -q 'testPublicAllFeedScrollingCapture.*started' "$RUNNER_TEMP/polish.log" 2>/dev/null; do sleep 1; done
+              exec xcrun simctl io "$device" recordVideo --codec=h264 "$RUNNER_TEMP/notes-all-scroll.mp4"
+            ) &
+            capture_pid=$!
+          fi
           xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug -jobs 2 \
             -destination "$destination" -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance "$test_timeout" \
@@ -175,6 +192,14 @@ jobs:
               -derivedDataPath "$RUNNER_TEMP/PolishBuild" \
               -resultBundlePath "$RUNNER_TEMP/Polish.xcresult" "${tests[@]}" \
               'OTHER_SWIFT_FLAGS=$(inherited) -j1' CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/polish.log" || result=$?
+          fi
+          if [[ -n "${capture_pid:-}" ]]; then
+            if [[ -f "$RUNNER_TEMP/notes-all-scroll.mp4" ]]; then
+              kill -INT "$capture_pid" 2>/dev/null || true
+            else
+              kill -TERM "$capture_pid" 2>/dev/null || true
+            fi
+            wait "$capture_pid" || true
           fi
           exit "$result"
       - name: Smaller iPhone screens and interactions
@@ -223,6 +248,7 @@ jobs:
           path: |
             ${{ runner.temp }}/Polish.xcresult
             ${{ runner.temp }}/polish.log
+            ${{ runner.temp }}/notes-all-scroll.mp4
             ${{ runner.temp }}/build-service-crash.log
             ${{ runner.temp }}/BuildServiceCrash.xcresult
             ${{ runner.temp }}/screenshots

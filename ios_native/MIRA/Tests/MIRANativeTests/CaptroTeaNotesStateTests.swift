@@ -10,7 +10,7 @@ import XCTest
     let fresh = CaptroTeaDiscoveryRanking.Candidate(id: "new", created: now,
       score: rank.noteScore(created: now, engaged: 0, replies: 0))
     let club = CaptroTeaDiscoveryRanking.Candidate(id: "club", created: fortnight,
-      score: rank.listingScore(created: fortnight, open: true, starts: nil))
+      score: rank.listingScore(created: fortnight, open: true, starts: nil), creatorID: "organizer", isActivity: true)
     let quiet = CaptroTeaDiscoveryRanking.Candidate(id: "quiet", created: yesterday,
       score: rank.noteScore(created: yesterday, engaged: 0, replies: 0))
     XCTAssertEqual(rank.order([quiet, club, fresh], freeze: true), ["new", "club", "quiet"])
@@ -21,6 +21,50 @@ import XCTest
     XCTAssertEqual(rank.order([popular, quiet, fresh], freeze: true), ["new", "quiet", "popular"])
     rank.reset()
     XCTAssertEqual(rank.order([popular, quiet, fresh], freeze: true).first, "popular")
+  }
+
+  private func candidate(_ id: String, _ author: String, _ score: Double, activity: Bool = false) -> CaptroTeaDiscoveryRanking.Candidate {
+    .init(id: id, created: .distantPast, score: score, creatorID: author, isActivity: activity)
+  }
+
+  func testClusterOfThreeClubsAndMeetupLooksAheadAcrossPages() {
+    let rank = CaptroTeaDiscoveryRanking()
+    let activities = [candidate("club1", "christopher", 20, activity: true),
+                      candidate("club2", "other-organizer", 19, activity: true),
+                      candidate("club3", "christopher", 18, activity: true),
+                      candidate("meetup", "christopher", 17, activity: true)]
+    let first = activities + [candidate("n1", "a", 9), candidate("n2", "b", 8)]
+    XCTAssertEqual(first.sorted { $0.score > $1.score }.prefix(4).map(\.id), ["club1", "club2", "club3", "meetup"])
+    let page = rank.order(first, freeze: true, moreNotes: true)
+    XCTAssertEqual(page, ["club1", "n1", "club2", "n2", "club3"])
+    XCTAssertEqual(rank.order(first, freeze: true, moreNotes: true), page)
+    let all = first + [candidate("n3", "c", 14), candidate("n4", "d", 13), candidate("n5", "b", 12)]
+    let result = rank.order(all + [all[0]], freeze: true)
+    XCTAssertEqual(Array(result.prefix(page.count)), page)
+    XCTAssertEqual(Set(result), Set(all.map(\.id)))
+    XCTAssertEqual(result.count, all.count)
+    let items = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    for i in result.indices where i > 0 {
+      let row = items[result[i]]!, last = items[result[i-1]]!
+      XCTAssertFalse(row.isActivity && last.isActivity)
+      XCTAssertNotEqual(row.creatorID, last.creatorID)
+      if i > 1 { XCTAssertNotEqual(row.creatorID, items[result[i-2]]!.creatorID) }
+    }
+  }
+
+  func testSparseSourcesRelaxOnlyTheMissingConstraint() {
+    let rank = CaptroTeaDiscoveryRanking()
+    let clubs = [candidate("club", "x", 10, activity: true), candidate("meetup", "x", 9, activity: true),
+                 candidate("deal", "y", 8, activity: true)]
+    XCTAssertEqual(rank.order(clubs, freeze: true, moreNotes: true), ["club"])
+    XCTAssertEqual(rank.order(clubs, freeze: true), ["club", "deal", "meetup"])
+    rank.reset()
+    let oneAuthor = [clubs[0], clubs[1], candidate("note", "x", 2)]
+    XCTAssertEqual(rank.order(oneAuthor, freeze: true), ["club", "note", "meetup"])
+    rank.reset()
+    let initial = rank.order(clubs, freeze: true, awaitingFirstPage: true)
+    XCTAssertEqual(initial, ["club"])
+    XCTAssertEqual(rank.order(clubs + [candidate("late", "z", 50)], freeze: true).prefix(2), ["club", "late"])
   }
 
   private func client() -> (MIRAAPIClient, URLSession) {
