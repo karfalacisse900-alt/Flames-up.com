@@ -119,7 +119,10 @@ jobs:
           device=$(xcrun simctl create 'Captro polish ${{ matrix.phone }}' "$device_type" "$runtime")
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
+          test_timeout=180
           if [[ "$TEST_FILTER" == *"ComposerCreationTests"* ]]; then
+            # This journey includes two system pickers, two editing sessions and a cold relaunch.
+            test_timeout=300
             xcrun simctl addmedia "$device" AppTarget/Assets.xcassets/CaptroLaunchLogo.imageset/captro-lockup-black.png ValidationMedia/composer-clip.mp4
           fi
           destination="platform=iOS Simulator,id=$device"
@@ -158,7 +161,7 @@ jobs:
           result=0
           xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug -jobs 2 \
             -destination "$destination" -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 180 \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance "$test_timeout" \
             -derivedDataPath "$RUNNER_TEMP/PolishBuild" \
             -resultBundlePath "$RUNNER_TEMP/Polish.xcresult" "${tests[@]}" \
             'OTHER_SWIFT_FLAGS=$(inherited) -j1' CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/polish.log" || result=$?
@@ -168,7 +171,7 @@ jobs:
             result=0
             xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug -jobs 2 \
               -destination "$destination" -parallel-testing-enabled NO \
-              -test-timeouts-enabled YES -maximum-test-execution-time-allowance 180 \
+              -test-timeouts-enabled YES -maximum-test-execution-time-allowance "$test_timeout" \
               -derivedDataPath "$RUNNER_TEMP/PolishBuild" \
               -resultBundlePath "$RUNNER_TEMP/Polish.xcresult" "${tests[@]}" \
               'OTHER_SWIFT_FLAGS=$(inherited) -j1' CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/polish.log" || result=$?

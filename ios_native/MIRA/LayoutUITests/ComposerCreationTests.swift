@@ -71,7 +71,7 @@ final class ComposerCreationTests: XCTestCase {
     capture(app, "home-edit-video")
     app.buttons["Move earlier"].tap()
     app.buttons["Remove item"].tap()
-    app.buttons["Cancel"].tap()
+    app.navigationBars["Edit media"].buttons["Cancel"].tap()
     XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 8))
     app.buttons["composer.edit"].tap()
     app.buttons["Move earlier"].tap()
