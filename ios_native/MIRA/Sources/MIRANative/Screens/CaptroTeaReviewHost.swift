@@ -142,7 +142,7 @@ private final class TeaReviewProtocol: URLProtocol {
       if path == "/tea", let stamp = notes.first?["createdAt"] as? String, let date = captroTeaDate(stamp) {
         let listings = [1,2,3,5].map { index -> [String:Any] in
           var row = entry(index)
-          row["timestamp"] = ISO8601DateFormatter().string(from: date.addingTimeInterval(-Double(index)))
+          row["timestamp"] = ISO8601DateFormatter().string(from: date.addingTimeInterval(-Double(index == 1 ? 14 : 21 + index) * 86_400))
           row["creatorName"] = "Captro QA"
           row["summary"] = "An isolated test activity."
           return row

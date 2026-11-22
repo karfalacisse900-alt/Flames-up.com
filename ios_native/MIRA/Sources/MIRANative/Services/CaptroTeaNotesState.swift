@@ -10,6 +10,7 @@ import Foundation
   @Published private(set) var error: String?
   @Published private(set) var revision = 0
   private(set) var receivedAt: Date?
+  let discovery = CaptroTeaDiscoveryRanking()
   private unowned let api: MIRAAPIClient
   private var scope: String
   private var flight: Task<Void, Never>?
@@ -23,6 +24,7 @@ import Foundation
     receivedAt = cached?.receivedAt; loaded = cached != nil
   }
   func clear() {
+    discovery.reset()
     flight?.cancel(); flight = nil; flightID = nil; revision += 1
     items = []; nextCursor = nil; receivedAt = nil; loaded = false; loading = false; error = nil
     scope = api.presentationScope
@@ -36,6 +38,10 @@ import Foundation
   private func save() {
     guard scope == api.presentationScope, let receivedAt else { return }
     api.teaConversations.saveListing(items, cursor: nextCursor, receivedAt: receivedAt)
+  }
+  func refreshDiscoveryOrder() {
+    discovery.reset()
+    objectWillChange.send()
   }
   func retry() async { await load(reset: failedReset || nextCursor == nil, force: true) }
   func load(reset: Bool, force: Bool = false) async {

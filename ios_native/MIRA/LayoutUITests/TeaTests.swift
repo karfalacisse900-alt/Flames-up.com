@@ -119,7 +119,7 @@ final class TeaTests: XCTestCase {
     XCTAssertFalse(app.buttons["home.menu.tea"].exists)
     attach("tea-clubs-with-profile-city", from: app)
     app.tabBars.buttons["Home"].tap()
-    XCTAssertTrue(app.buttons["home.feed.selector"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["home.create.post"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["home.tea"].exists)
     XCTAssertTrue(app.tabBars.buttons["Notes"].exists)
     attach("home-with-notes-bottom-tab", from: app)

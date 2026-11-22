@@ -2,6 +2,27 @@ import XCTest
 @testable import MIRANative
 
 @MainActor final class CaptroTeaNotesStateTests: XCTestCase {
+  func testOlderOpenClubBetweenNewNotesAndStablePagination() {
+    let rank = CaptroTeaDiscoveryRanking()
+    let now = rank.referenceDate
+    let yesterday = now.addingTimeInterval(-2 * 86_400)
+    let fortnight = now.addingTimeInterval(-14 * 86_400)
+    let fresh = CaptroTeaDiscoveryRanking.Candidate(id: "new", created: now,
+      score: rank.noteScore(created: now, engaged: 0, replies: 0))
+    let club = CaptroTeaDiscoveryRanking.Candidate(id: "club", created: fortnight,
+      score: rank.listingScore(created: fortnight, open: true, starts: nil))
+    let quiet = CaptroTeaDiscoveryRanking.Candidate(id: "quiet", created: yesterday,
+      score: rank.noteScore(created: yesterday, engaged: 0, replies: 0))
+    XCTAssertEqual(rank.order([quiet, club, fresh], freeze: true), ["new", "club", "quiet"])
+    let popular = CaptroTeaDiscoveryRanking.Candidate(id: "popular", created: yesterday,
+      score: rank.noteScore(created: yesterday, engaged: 20, replies: 6))
+    XCTAssertGreaterThan(popular.score, fresh.score)
+    XCTAssertEqual(rank.order([popular, quiet, fresh, club], freeze: true), ["new", "club", "quiet", "popular"])
+    XCTAssertEqual(rank.order([popular, quiet, fresh], freeze: true), ["new", "quiet", "popular"])
+    rank.reset()
+    XCTAssertEqual(rank.order([popular, quiet, fresh], freeze: true).first, "popular")
+  }
+
   private func client() -> (MIRAAPIClient, URLSession) {
     NotesStateProtocol.reset()
     let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [NotesStateProtocol.self]

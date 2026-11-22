@@ -1134,8 +1134,6 @@ public struct MainFeedView: View {
   @StateObject private var rowStates = CaptroFeedRowStateStore()
   @State private var postActivationTask: Task<Void, Never>?
   @State private var selectedPostFallbackIndex = 0
-  @State private var selectedFeedSection: MainFeedSection = .forYou
-  @State private var isFeedSelectorPresented = false
   private var inboxModel: ChatNativeModel? = nil
   @State private var showsInbox = false
   @State private var isShowingCreatePost = false
@@ -1336,14 +1334,6 @@ public struct MainFeedView: View {
         viewport.updateOrder(model.homePostIDs)
         reconcileCurrentPostSelection()
       }
-      .onChange(of: selectedFeedSection) { _, _ in
-        viewport.select(selectedFeedSection.rawValue)
-        model.selectFeedSection(selectedFeedSection)
-        viewport.updateOrder(model.homePostIDs)
-        selectedPostID = nil
-        selectedPostFallbackIndex = 0
-        reconcileCurrentPostSelection()
-      }
       .onChange(of: selectedPostID) { _, _ in
         scheduleCurrentPostActivation()
       }
@@ -1403,6 +1393,8 @@ public struct MainFeedView: View {
   }
 
   private func feedDidAppear() {
+    model.selectFeedSection(.forYou)
+    viewport.select(MainFeedSection.forYou.rawValue)
     viewport.setActive(!isViewportSuspended)
     let selection: Binding<String?> = $selectedPostID
     let active: Binding<String?> = $activeVideoPostID
@@ -1423,29 +1415,6 @@ public struct MainFeedView: View {
   private var homeTopBar: some View {
     HStack(spacing: 0) {
       HStack(spacing: 8) {
-        Button { isFeedSelectorPresented = true } label: {
-          Image(systemName: "line.3.horizontal")
-            .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(MIRATheme.Color.textPrimary)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Feed options")
-        .accessibilityValue(selectedFeedSection.title)
-        .accessibilityIdentifier("home.feed.selector")
-        .popover(isPresented: $isFeedSelectorPresented, attachmentAnchor: .point(.bottomLeading), arrowEdge: .top) {
-          CaptroEditorialMenu(title: "Menu") {
-            ForEach(MainFeedSection.allCases, id: \.self) { section in
-              CaptroEditorialMenuRow(title: section.title, selected: selectedFeedSection == section) {
-                isFeedSelectorPresented = false
-                selectedFeedSection = section
-              }
-              .disabled(isGuest && section != .forYou)
-            }
-          }
-        }
-
         Button {
           CaptroHaptics.light()
           isShowingCreatePost = true
@@ -1460,7 +1429,6 @@ public struct MainFeedView: View {
         .accessibilityLabel("Create post")
         .accessibilityIdentifier("home.create.post")
       }
-      .frame(width: 96, alignment: .leading)
       .padding(.leading, 8)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("home.fixed.controls")
@@ -1585,11 +1553,9 @@ public struct MainFeedView: View {
     } else if displayedPosts.isEmpty {
       VStack(spacing: 12) {
       MIRAEmptyState(
-        title: selectedFeedSection == .following ? "No following posts yet" : selectedFeedSection == .around ? "No posts around you yet" : localization.string("feed.empty.title"),
-        message: selectedFeedSection == .following
-          ? "Posts from people you follow will appear here."
-          : selectedFeedSection == .around ? "Around uses your profile city and posts with a shared city." : localization.string("feed.empty.message"),
-        systemImage: selectedFeedSection == .following ? "person.2" : selectedFeedSection == .around ? "mappin" : "sparkles"
+        title: localization.string("feed.empty.title"),
+        message: localization.string("feed.empty.message"),
+        systemImage: "sparkles"
       )
         if model.canLoadMore {
           if let error = model.paginationError {
@@ -1622,7 +1588,7 @@ public struct MainFeedView: View {
       LazyVStack(spacing: 12) {
         ForEach(displayedPosts, id: \.id) { post in
           feedPage(post: post, width: width, isCurrent: post.id == selectedPostID)
-            .background(CaptroFeedViewportMarker(owner: viewport, postID: post.id, feed: selectedFeedSection.rawValue).allowsHitTesting(false))
+            .background(CaptroFeedViewportMarker(owner: viewport, postID: post.id, feed: MainFeedSection.forYou.rawValue).allowsHitTesting(false))
             .id(post.id)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("home.post.page.\(post.id)")

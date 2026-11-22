@@ -82,19 +82,35 @@ struct CaptroTeaConversationsList: View {
     var timestamp: String { switch self { case .note(let n): return n.createdAt; case .listing(let a): return a.timestamp } }
   }
   private var rows: [Row] {
-    let listings = activities.filter { ["club","offer","event","meetup"].contains($0.kind) }
-    let merged = model.items.map(Row.note) + listings.map(Row.listing)
-    // Only expose the common time range. A slower source may still have newer records on its next page.
-    let boundaries: [String?] = [model.nextCursor == nil ? nil : model.items.last?.createdAt,
-                 activityCursor == nil ? nil : activities.last?.timestamp]
-    let floor = boundaries.compactMap { $0.flatMap(captroTeaDate) }.max()
-    let dated = merged.map { ($0, captroTeaDate($0.timestamp) ?? Date.distantPast) }
-    return dated.filter { $0.1 >= (floor ?? Date.distantPast) }
-      .sorted { $0.1 == $1.1 ? $0.0.id > $1.0.id : $0.1 > $1.1 }.map { $0.0 }
+    let now = Date()
+    let rank = model.discovery
+    var byID: [String: Row] = [:]
+    var candidates: [CaptroTeaDiscoveryRanking.Candidate] = []
+    // Wait for both cursors in a pagination round before committing its ranks.
+    // An exhausted or failed source cannot block the other one.
+    var limit = Int.max
+    if model.nextCursor != nil && model.error == nil { limit = min(limit, model.items.count) }
+    if activityCursor != nil && activityError == nil { limit = min(limit, activities.count) }
+    for post in model.items.prefix(limit) {
+      let created = captroTeaDate(post.createdAt) ?? .distantPast
+      let score = rank.noteScore(created: created, engaged: post.engagementCount ?? 0, replies: post.replyCount ?? 0)
+      byID[post.id] = .note(post)
+      candidates.append(.init(id: post.id, created: created, score: score))
+    }
+    for listing in activities.prefix(limit) {
+      guard ["club", "offer", "event", "meetup"].contains(listing.kind),
+            ["active", "sold_out"].contains(listing.status),
+            (listing.discoveryDeadline ?? .distantFuture) > now else { continue }
+      let created = captroTeaDate(listing.timestamp) ?? .distantPast
+      let score = rank.listingScore(created: created, open: listing.status == "active", starts: listing.startsAt.flatMap(captroTeaDate))
+      byID[listing.id] = .listing(listing)
+      candidates.append(.init(id: listing.id, created: created, score: score))
+    }
+    return rank.order(candidates, freeze: model.loaded && activitiesLoaded).compactMap { byID[$0] }
   }
   var body: some View {
     List {
-      if model.items.isEmpty && !activities.contains(where: { ["club","offer","event","meetup"].contains($0.kind) }) {
+      if rows.isEmpty {
         if (model.loading || !activitiesLoaded) && activityError == nil && model.error == nil { ProgressView("Loading Notes…").listRowSeparator(.hidden).accessibilityIdentifier("tea.conversations.loading") }
         else if model.error == nil, model.loaded && activitiesLoaded && activityError == nil { Text("No Notes yet. Tap Post to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
       }
@@ -144,15 +160,16 @@ struct CaptroTeaConversationsList: View {
           Text(error).font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary)
           Button("Retry") { Task { await model.retry() } }.frame(minHeight: 44)
         }.listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
-      } else if model.nextCursor != nil || (activityCursor != nil && activityError == nil) {
+      }
+      if (model.nextCursor != nil && model.error == nil) || (activityCursor != nil && activityError == nil) {
         ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
           .task(id: "\(model.nextCursor ?? "")-\(activityCursor ?? "")-\(active)") {
             guard active else { return }
-            let noteBoundary = model.items.last.flatMap { captroTeaDate($0.createdAt) } ?? .distantFuture
-            let activityBoundary = activities.last.flatMap { captroTeaDate($0.timestamp) } ?? .distantFuture
-            if activityError == nil, activityCursor != nil, model.nextCursor == nil || activityBoundary >= noteBoundary {
+            let fetchNotes = model.nextCursor != nil && model.error == nil
+            let fetchActivities = activityCursor != nil && activityError == nil
+            if fetchActivities && (!fetchNotes || activities.count <= model.items.count) {
               await loadActivities(false)
-            } else if model.nextCursor != nil { await model.load(reset: false) }
+            } else if fetchNotes { await model.load(reset: false) }
           }
       }
     }
@@ -161,7 +178,7 @@ struct CaptroTeaConversationsList: View {
     .navigationDestination(item: $actionDestination) { destination in
       CaptroTeaNoteDestinationView(destination: destination, api: api, viewerID: viewerID, signIn: signIn)
     }
-    .refreshable { await model.load(reset: true, force: true); await loadActivities(true) }
+    .refreshable { await model.load(reset: true, force: true); await loadActivities(true); model.refreshDiscoveryOrder() }
     .task(id: "\(active)-\(model.revision)") {
       api.teaConversations.listViewport.setActive(active)
       if active { await model.load(reset: true) }

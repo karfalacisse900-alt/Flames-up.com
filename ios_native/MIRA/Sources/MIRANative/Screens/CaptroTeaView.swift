@@ -16,6 +16,14 @@ struct CaptroTeaEntry: Decodable, Hashable, Identifiable {
   var creatorName: String? = nil
   var creatorPhoto: String? = nil
   var summary: String? = nil
+  var startsAt: String? = nil
+  var endsAt: String? = nil
+  var expiresAt: String? = nil
+  var discoveryDeadline: Date? {
+    let expiry = expiresAt.flatMap(captroTeaDate)
+    let end = ["event", "meetup"].contains(kind) ? (endsAt ?? startsAt).flatMap(captroTeaDate) : nil
+    return [expiry, end].compactMap { $0 }.min()
+  }
   let icon: String?
   let destination: CaptroTeaDestination
   var post: MIRAPost? = nil // Authorized legacy listing without a purchasable.

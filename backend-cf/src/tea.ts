@@ -246,7 +246,14 @@ export async function teaPage(deps: Dependencies, secret: string, viewer: string
         const row = candidate.row;
         const owner = access.owners.get(candidate.source === 'activity' ? row.creator_id : row.user_id || row.app_user_id);
         const post = access.posts.get(candidate.source === 'activity' ? row.post_id : row.id);
+        const schedule = row.activity_object?.public_data ?? post?.metadata?.creator_event;
+        const startsAt = row.starts_at ?? schedule?.startsAt ?? null;
+        const endsAt = row.ends_at ?? schedule?.endsAt ?? null;
+        const expiresAt = row.expires_at ?? schedule?.expiresAt ?? null;
+        const deadline = ['event', 'meetup'].includes(visible.kind) ? endsAt ?? startsAt : null;
+        if ((deadline && Date.parse(deadline) <= now) || (expiresAt && Date.parse(expiresAt) <= now)) continue;
         items.push(candidate.source === 'business' ? listing : Object.assign(listing, {
+          startsAt, endsAt, expiresAt,
           creatorName: owner?.full_name || owner?.username || null,
           creatorPhoto: owner?.avatar_url || null,
           summary: row.description || post?.content || null,
