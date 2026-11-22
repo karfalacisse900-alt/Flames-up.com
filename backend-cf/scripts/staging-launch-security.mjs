@@ -34,13 +34,13 @@ try {
  const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
- const config={name:'captro-staging-security',main:resolve('src/index.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
+ const config={name:'captro-staging-security',main:resolve('scripts/staging-moderation-worker.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
   d1_databases:[{binding:'DB',database_name:'ephemeral-security',database_id:'00000000-0000-0000-0000-000000000001'}],
   r2_buckets:[{binding:'MEDIA_BACKUP',bucket_name:'fixture-backups'}],
   kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
- await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(process.env.STAGING_MODERATION_KEY ? {OPENAI_API_KEY:process.env.STAGING_MODERATION_KEY} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
+ await writeFile(join(dir,'.dev.vars'),Object.entries({STAGING_AI_TOKEN:process.env.CLOUDFLARE_API_TOKEN,STAGING_AI_ACCOUNT:process.env.CLOUDFLARE_ACCOUNT_ID,SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(process.env.STAGING_MODERATION_KEY ? {OPENAI_API_KEY:process.env.STAGING_MODERATION_KEY} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
  worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--local','--ip','127.0.0.1','--port','8788'],{stdio:['ignore','ignore','ignore'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
  let ready=false;for(let i=0;i<60;i++){ready=await fetch(api,{signal:AbortSignal.timeout(1000)}).then(r=>r.ok).catch(()=>false);if(ready)break;await sleep(1000);}assert.ok(ready,'Local candidate Worker starts');
  for(const label of ['a','b']) {
