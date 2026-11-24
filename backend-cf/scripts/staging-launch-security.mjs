@@ -23,16 +23,19 @@ async function check(name,fn){await fn();evidence.push(name);console.log('PASS '
 const homePhotoOnly = process.argv.includes('--home-photo');
 async function run() {
 try {
- const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
- if(state.n===0){
-  let schema=await readFile(join(process.env.RUNNER_TEMP,'captro-schema.sql'),'utf8');
-  assert.ok(schema.includes('app_messages')&&schema.includes('captro_tea_club'));
-  assert.ok(!/^COPY |^INSERT INTO /m.test(schema),'Schema only, never production rows');
-  schema=schema.replace(/^\\.*$/gm,'').replace(/CREATE SCHEMA ("?\w+"?);/g,'CREATE SCHEMA IF NOT EXISTS $1;');
-  await sql('begin;'+schema+'commit;');console.log('Initialized empty staging with production DDL only.');
+ // The Home submission probe uses the existing staging application schema via REST.
+ if (!homePhotoOnly) {
+  const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
+  if(state.n===0){
+   let schema=await readFile(join(process.env.RUNNER_TEMP,'captro-schema.sql'),'utf8');
+   assert.ok(schema.includes('app_messages')&&schema.includes('captro_tea_club'));
+   assert.ok(!/^COPY |^INSERT INTO /m.test(schema),'Schema only, never production rows');
+   schema=schema.replace(/^\\.*$/gm,'').replace(/CREATE SCHEMA ("?\w+"?);/g,'CREATE SCHEMA IF NOT EXISTS $1;');
+   await sql('begin;'+schema+'commit;');console.log('Initialized empty staging with production DDL only.');
+  }
+  await sql(await readFile(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8'));
+  await sql(await readFile(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql',import.meta.url),'utf8'));
  }
- await sql(await readFile(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8'));
- await sql(await readFile(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql',import.meta.url),'utf8'));
  const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});

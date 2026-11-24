@@ -73,6 +73,7 @@ jobs:
       - run: npm ci
         working-directory: backend-cf
       - name: Inspect the shipping password recovery destination (read only)
+        if: inputs.staging_home_photo_probe != true
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
@@ -92,6 +93,7 @@ jobs:
             customSmtp: Boolean(auth.smtp_host) }));
           JS
       - name: Copy schema only for the empty staging project
+        if: inputs.staging_home_photo_probe != true
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
