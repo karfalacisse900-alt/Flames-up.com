@@ -17197,9 +17197,11 @@ api.post('/posts', authMiddleware, async (c) => {
     let safety = await screenCaptroText(c.env, textToScreen, {
       surface: 'post_text', subjectId: id, requestId: c.get?.('requestId') || '',
     });
-    if (activity && safety === 'unavailable') {
+    const homeMedia = ['general', 'social', 'moment'].includes(postType)
+      && (sanitizeMediaReferences(b.images, b.image).length > 0 || parseMediaAssetIds(b).length > 0);
+    if ((activity || homeMedia) && safety === 'unavailable') {
       safety = await screenStoryWithWorkersAI(c.env.AI, textToScreen, c.env.AI_TEXT_MODERATION_MODEL || '@cf/meta/llama-guard-3-8b',
-        code => console.warn(JSON.stringify({event: 'activity_screening_unavailable', provider: 'workers_ai', code})));
+        code => console.warn(JSON.stringify({event: activity ? 'activity_screening_unavailable' : 'home_caption_screening_unavailable', provider: 'workers_ai', code})));
     }
     if (safety === 'review') return c.json({
       detail: 'This post text may violate Captro’s Community Guidelines. Please revise it before posting.',

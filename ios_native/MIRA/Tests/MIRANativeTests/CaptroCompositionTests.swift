@@ -2,6 +2,14 @@ import XCTest
 @testable import MIRANative
 
 final class CaptroCompositionTests: XCTestCase {
+  func testHomeCaptionScreeningOutageOffersRetryWithoutAmbiguousConfirmation() {
+    let outage = MIRAAPIError.server(status: 503, code: "TEXT_SCREENING_UNAVAILABLE", detail: "Screening is unavailable.")
+    XCTAssertEqual(CreatePostNativeView.publicationFailureMessage(outage, isHome: true),
+                   "Caption screening is temporarily unavailable. Your draft is saved. Tap Post to retry.")
+    XCTAssertTrue(CreatePostNativeView.publicationFailureMessage(MIRAAPIError.emptyResponse, isHome: true)
+      .contains("wasn’t confirmed"))
+  }
+
   func testCaptureHandoffRetainsFullDraftAndKeepsCaptureForRetry() {
     let existing = (0..<10).map { captureMedia("draft-\($0).jpg") }
     let capture = captureMedia("captured.jpg")

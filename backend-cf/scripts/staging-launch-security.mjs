@@ -20,6 +20,8 @@ const admin=()=>({...headers(service),apikey:service,Prefer:'return=representati
 const insert=(table,body)=>req(base+'/rest/v1/'+table,{method:'POST',headers:admin(),body:JSON.stringify(body)},[201]);
 const call=(path,token,method='GET',body,statuses=[200])=>req(api+path,{method,headers:headers(token??anon),...(body?{body:JSON.stringify(body)}:{})},statuses);
 async function check(name,fn){await fn();evidence.push(name);console.log('PASS '+name);}
+const homePhotoOnly = process.argv.includes('--home-photo');
+async function run() {
 try {
  const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
  if(state.n===0){
@@ -35,13 +37,13 @@ try {
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
  const config={name:'captro-staging-security',main:resolve('src/index.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
-  ...(!process.env.STAGING_MODERATION_KEY ? {ai:{binding:'AI',remote:true}} : {}),
+  ...(homePhotoOnly || !process.env.STAGING_MODERATION_KEY ? {ai:{binding:'AI',remote:true}} : {}),
   d1_databases:[{binding:'DB',database_name:'ephemeral-security',database_id:'00000000-0000-0000-0000-000000000001'}],
   r2_buckets:[{binding:'MEDIA_BACKUP',bucket_name:'fixture-backups'}],
   kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
- await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(process.env.STAGING_MODERATION_KEY ? {OPENAI_API_KEY:process.env.STAGING_MODERATION_KEY} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
+ await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(!homePhotoOnly && process.env.STAGING_MODERATION_KEY ? {OPENAI_API_KEY:process.env.STAGING_MODERATION_KEY} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
  worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--ip','127.0.0.1','--port','8788'],{stdio:['ignore','pipe','pipe'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
  // Only report allowlisted diagnostic codes, never request text, keys, or headers.
  for (const stream of [worker.stdout, worker.stderr]) stream.on('data', chunk => {
@@ -55,6 +57,34 @@ try {
   const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
   users.at(-1).token=session.access_token;
   await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
+ }
+ if (homePhotoOnly) {
+  const [author] = users;
+  const assetID = randomUUID();
+  const image = 'https://example.invalid/staging-home-photo.jpg';
+  const requestID = randomUUID();
+  const body = {post_type:'general', content:'NYC have my heart', images:[image], media_types:['image'],
+    media_asset_ids:[assetID], visibility:'public', client_request_id:requestID};
+  const stored = () => req(base+'/rest/v1/app_posts?select=id,content&metadata->>client_request_id=eq.'+requestID,
+    {headers:admin()});
+  await insert('app_media_assets',{id:assetID,user_id:author.id,media_type:'image',storage_provider:'test',
+    storage_key:assetID,public_url:image,upload_status:'uploaded',moderation_status:'pending'});
+  await check('Home caption fallback still blocks a pending photo', async()=>{
+    const denied = await call('/posts',author.token,'POST',body,[409]);
+    assert.match(denied.code,/^MEDIA_/);
+    assert.equal((await stored()).length,0);
+  });
+  // Exercise the post-submit boundary with a disposable approved-media fixture.
+  // No production media or third-party image hosting is involved.
+  await req(base+'/rest/v1/app_media_assets?id=eq.'+assetID,{method:'PATCH',headers:admin(),
+    body:JSON.stringify({moderation_status:'approved'})},[200,204]);
+  await check('Home photo and caption publish once through real fallback screening on retry',async()=>{
+    const created = await call('/posts',author.token,'POST',body,[200,201]);
+    const replay = await call('/posts',author.token,'POST',body,[200,201]);
+    assert.ok(created.id); assert.equal(replay.id,created.id); assert.equal(replay.idempotent_replay,true);
+    const rows=await stored(); assert.equal(rows.length,1); assert.equal(rows[0].content,body.content);
+  });
+  return;
  }
  const [a,b]=users,note=randomUUID(),reply=randomUUID(),message=randomUUID(),media=randomUUID();
  await insert('app_tea_conversations',{id:note,author_id:a.id,title:'Disposable security fixture',body:'Private test evidence.',links:[]});
@@ -249,3 +279,6 @@ try {
   await fetch(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()});
  }
 }
+
+}
+await run();

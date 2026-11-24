@@ -1907,6 +1907,15 @@ public struct CreatePostNativeView: View {
     return try await api.post("/ai/post-assist", body: body)
   }
 
+  nonisolated static func publicationFailureMessage(_ error: Error, isHome: Bool) -> String {
+    let apiError = error as? MIRAAPIError
+    if isHome, case let .server(503, code, _)? = apiError, code == "TEXT_SCREENING_UNAVAILABLE" {
+      return "Caption screening is temporarily unavailable. Your draft is saved. Tap Post to retry."
+    }
+    let message = apiError?.errorDescription ?? "Post could not be created."
+    return "Publication wasn’t confirmed. Your draft is saved. " + message
+  }
+
   private func submit() async {
     guard !isPosting, !isLoadingMedia, canPost else { return }
     if isEventStamp, let error = eventDraft.validationError {
@@ -2094,8 +2103,7 @@ public struct CreatePostNativeView: View {
     } catch {
       guard submissionScope == MIRALocalJSONCache.currentScopeIdentifier else { return }
       MIRAPerformanceTimeline.mark("post_upload_failed", detail: "post")
-      let message = (error as? MIRAAPIError)?.errorDescription ?? "Post could not be created."
-      let failure = "Publication wasn’t confirmed. Your draft is saved. " + message
+      let failure = Self.publicationFailureMessage(error, isHome: activityType == nil)
       errorMessage = failure
       await persistComposerDraft(uploadStatus: "failed", errorMessage: failure, includeMedia: true)
     }

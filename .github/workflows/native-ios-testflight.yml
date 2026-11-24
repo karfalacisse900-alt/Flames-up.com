@@ -7,6 +7,10 @@ on:
         description: Prepare the private non-admin App Review login; never submit publicly
         type: boolean
         default: false
+      staging_home_photo_probe:
+        description: Verify screened Home photo submission and retry on isolated staging
+        type: boolean
+        default: false
       staging_security_probe:
         description: Test two disposable accounts against schema-only staging; no production data or payments
         type: boolean
@@ -53,7 +57,7 @@ env:
 
 jobs:
   staging-security:
-    if: ${{ inputs.staging_security_probe == true && inputs.read_testflight_status == true }}
+    if: ${{ (inputs.staging_security_probe == true || inputs.staging_home_photo_probe == true) && inputs.read_testflight_status == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -99,8 +103,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           STAGING_MODERATION_KEY: ${{ secrets.CAPTRO_STAGING_MODERATION_KEY }}
-        run: node scripts/staging-launch-security.mjs
+        run: node scripts/staging-launch-security.mjs ${{ inputs.staging_home_photo_probe && '--home-photo' || '' }}
       - uses: actions/upload-artifact@v4
+        if: inputs.staging_home_photo_probe != true
         with:
           name: ranked-staging-public-fixtures
           path: ${{ runner.temp }}/ranked-staging.json
