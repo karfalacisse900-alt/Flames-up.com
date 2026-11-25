@@ -105,6 +105,11 @@ try {
       assert.equal(result.code,'CAPTRO_SUPPORT_UNAVAILABLE');
     }
   });
+  // Schema-only staging lacks the single environment row used by the existing free-access RPC.
+  // This fixture has no Stripe keys. Never switch a provisioned database between modes.
+  const modes=await req(base+'/rest/v1/app_payment_environment?select=stripe_mode',{headers:admin()});
+  if (!modes.length) await insert('app_payment_environment',{id:true,stripe_mode:'test'});
+  else assert.equal(modes[0].stripe_mode,'test');
   await check('free meetup grants its existing access; pending paid checkout stays closed and readable',async()=>{
     const post=randomUUID(),item=randomUUID(),price=randomUUID();
     await insert('app_posts',{id:post,legacy_post_id:post,user_id:author.id,app_user_id:author.id,title:'Staging meetup',
