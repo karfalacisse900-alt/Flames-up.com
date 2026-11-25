@@ -10833,7 +10833,7 @@ async function completeCommercePurchaseFromSession(c: any, eventId: string, sess
 function paymentTrace(c: any, stage: string, data: Record<string, unknown> = {}) {
   if (c.env.ENVIRONMENT !== 'test' && c.env.CAPTRO_PAYMENT_DIAGNOSTICS !== 'true') return;
   console.info(JSON.stringify({ event: 'captro_checkout', stage, requestId: c.get?.('requestId') || null,
-    mode: configuredStripeMode(c), ...data }));
+    mode: getStripeConfig(c).mode, ...data }));
 }
 
 // A short, account-keyed capability cache avoids repeating platform reads on every tap.
