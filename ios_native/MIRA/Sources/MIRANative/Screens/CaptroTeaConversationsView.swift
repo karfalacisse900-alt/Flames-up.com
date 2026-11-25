@@ -137,6 +137,7 @@ struct CaptroTeaConversationsList: View {
               VStack(alignment: .leading, spacing: MIRATheme.Space.textGap) {
                 Text(activity.name).miraText(.rowTitle)
                 if let summary = activity.summary, !summary.isEmpty { Text(summary).miraText(.preview).lineLimit(2) }
+                if let label = activity.paymentLabel { Text(label).miraText(.metadata) }
                 TeaLinkFlow(spacing: 5) {
                   if let name = activity.creatorName { Text(name).miraText(.metadata) }
                   TeaConversationTime(value: activity.timestamp)

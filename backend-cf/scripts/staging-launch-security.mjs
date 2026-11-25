@@ -46,7 +46,9 @@ try {
   kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
- await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(!homePhotoOnly && process.env.STAGING_MODERATION_KEY ? {OPENAI_API_KEY:process.env.STAGING_MODERATION_KEY} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
+ await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(homePhotoOnly ? {
+    CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_IMAGES_TOKEN:process.env.CLOUDFLARE_API_TOKEN
+  } : {}),...(!homePhotoOnly && process.env.STAGING_MODERATION_KEY ? {OPENAI_API_KEY:process.env.STAGING_MODERATION_KEY} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
  worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--ip','127.0.0.1','--port','8788'],{stdio:['ignore','pipe','pipe'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
  // Only report allowlisted diagnostic codes, never request text, keys, or headers.
  for (const stream of [worker.stdout, worker.stderr]) stream.on('data', chunk => {
@@ -77,6 +79,29 @@ try {
     assert.deepEqual(fixtures.filter(s=>ids.includes(s.id)).map(s=>s.id),[fixtures[0].id]);
     await req(api+'/statuses',{},[401]);
   });
+  await check('paid activities decline before reserving inventory and tip links cannot initiate checkout',async()=>{
+    for (const commerceClass of ['digital','outside_app']) {
+      const post=randomUUID(), item=randomUUID(), price=randomUUID();
+      await insert('app_posts',{id:post,legacy_post_id:post,app_user_id:author.id,user_id:author.id,
+        post_type:'club',title:'Payment availability fixture',content:'Staging',status:'active',visibility:'public'});
+      await insert('app_purchasables',{id:item,post_id:post,creator_id:author.id,creator_app_user_id:author.id,
+        content_type:'club',fulfillment_type:'membership',payment_model:'paid',commerce_class:commerceClass,title:'Payment availability fixture',
+        public_data:commerceClass==='outside_app'?{organizerCollectionTime:'at the door'}:{}});
+      await insert('app_prices',{id:price,purchasable_id:item,label:'Admission',unit_amount:1500,currency:'USD'});
+      for(const path of ['/commerce/purchases','/payments/create','/checkout/create-payment-intent']) {
+        const response=await call(path,privateAuthor.token,'POST',{contentId:post,selectedPriceId:price,idempotencyKey:randomUUID()},[409]);
+        assert.equal(response.code,'COMMERCE_PAYMENTS_UNAVAILABLE');
+      }
+      const holds=await req(base+'/rest/v1/app_purchases?select=id&purchasable_id=eq.'+item,{headers:admin()});
+      assert.equal(holds.length,0);
+      const [inventory]=await req(base+'/rest/v1/app_purchasables?select=quantity_committed&id=eq.'+item,{headers:admin()});
+      assert.equal(inventory.quantity_committed,0);
+    }
+    for(const path of ['/creator-support/handoffs','/creator-support/web/checkout','/creator-support/web/session']){
+      const result=await call(path,privateAuthor.token,'POST',{},[503]);
+      assert.equal(result.code,'CAPTRO_SUPPORT_UNAVAILABLE');
+    }
+  });
   const assetID = randomUUID();
   const image = 'https://example.invalid/staging-home-photo.jpg';
   const requestID = randomUUID();
@@ -101,6 +126,43 @@ try {
     assert.ok(created.id); assert.equal(replay.id,created.id); assert.equal(replay.idempotent_replay,true);
     const rows=await stored(); assert.equal(rows.length,1); assert.equal(rows[0].content,body.content);
   });
+  const assets = [];
+  try {
+    for (const [name,width,height] of [['portrait',180,320],['square',240,240],['landscape',360,240]]) {
+      const bytes=await readFile(new URL('../tests/fixtures/photo-framing/'+name+'.jpg',import.meta.url));
+      const intent=await call('/media/upload-intent',author.token,'POST',{filename:name+'.jpg',media_type:'image',
+        mime_type:'image/jpeg',file_size:bytes.length,width,height},[201]);
+      const [asset]=await req(base+'/rest/v1/app_media_assets?select=storage_key&id=eq.'+intent.media_id,{headers:admin()});
+      const fixture={id:intent.media_id,key:asset.storage_key,width,height};
+      assets.push(fixture);
+      const form=new FormData();form.set('file',new Blob([bytes],{type:'image/jpeg'}),name+'.jpg');
+      const upload=await fetch(intent.upload_url,{method:'POST',body:form,signal:AbortSignal.timeout(60000)});
+      assert.ok(upload.ok,'Fixture byte upload HTTP '+upload.status);
+      const complete=await call('/media/complete',author.token,'POST',{media_id:intent.media_id,width,height,file_size:bytes.length},[200,202]);
+      fixture.url=complete.public_url;
+      console.log('Uploaded '+name+' JPEG; moderation: '+complete.moderation_status);
+    }
+    assert.ok(assets.every(a=>a.url),'Staging image moderation and public delivery must approve every fixture before publishing');
+    for (const [index,slides] of [...assets.map(a=>[a]),[assets[0]],assets].entries()) {
+      const dimensions=slides.map(a=>({width:a.width,height:a.height,original_width:a.width,original_height:a.height,
+        original_aspect_ratio:a.width/a.height,source_orientation:a===assets[0]?6:1,type:'image',framing:{version:2,
+          sourceAspectRatio:a.width/a.height,displayAspectRatio:index===3?1:a.width/a.height,cropX:0.5,cropY:index===3?0.8:0.5}}));
+      const posted=await call('/posts',author.token,'POST',{post_type:'general',content:'Framing fixture',visibility:'public',
+        client_request_id:randomUUID(),images:slides.map(a=>a.url),media_asset_ids:slides.map(a=>a.id),
+        media_types:slides.map(()=>'image'),media_dimensions:dimensions},[200,201]);
+      const read=await call('/posts/'+posted.id,privateAuthor.token);
+      const saved=read.media_dimensions ?? read.post?.media_dimensions;
+      assert.deepEqual(saved.map(d=>[d.framing.displayAspectRatio,d.framing.cropY]),dimensions.map(d=>[d.framing.displayAspectRatio,d.framing.cropY]));
+    }
+    console.log('PASS published portrait, square, landscape, crop and mixed carousel framing');
+  } finally {
+    for (const asset of assets) {
+      assert.ok(asset.key && !asset.key.includes('/'));
+      const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/images/v1/'+encodeURIComponent(asset.key),
+        {method:'DELETE',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN}});
+      assert.ok(response.ok || response.status===404,'Fixture cleanup HTTP '+response.status);
+    }
+  }
   return;
  }
  const [a,b]=users,note=randomUUID(),reply=randomUUID(),message=randomUUID(),media=randomUUID();

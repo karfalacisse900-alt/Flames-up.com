@@ -169,7 +169,7 @@ test('Home and Details share a stable crop transform; fullscreen preserves origi
   // only deliberate full-screen viewing fits the complete original.
   assert.match(mediaPager, /CaptroPostMediaView\(url: url, geometry: post\.mediaGeometry\(at: index\)/);
   const sharedMedia = readIOS('Components/CaptroPostMediaView.swift');
-  assert.match(sharedMedia, /geometry\.sourceRect\(in: size\)/);
+  assert.match(sharedMedia, /geometry\.sourceRect\(in: viewport\)/);
   assert.match(sharedMedia, /contentMode: \.fill/);
   assert.match(sharedMedia, /\.offset\(x: source\.minX, y: source\.minY\)/);
   const details = readIOS('Screens/PostDetailNativeView.swift');
@@ -332,7 +332,7 @@ test('single-preview creation preserves native mixed-media picking and original 
   assert.doesNotMatch(card, /TextField\(|TextEditor\(|CaptroEditorialOverlayCard/);
   assert.match(composer, /photosPicker\([\s\S]*?matching: \.any\(of: \[\.images, \.videos\]\)/);
   assert.match(composer, /CaptroPickedMediaPreview\(media: item/);
-  assert.match(composer, /next\.postFraming\?\.displayAspectRatio = ratio/);
+  assert.match(composer, /if next\.kind == \.video, let ratio/);
   assert.match(composer, /CaptroComposerMediaHandoff\.merge\(existing: mediaItems, incoming: prepared\)/);
   assert.match(composer, /var dimensions = await item\.postMediaDimension\(\)/);
   assert.match(composer, /dimensions\.framing\?\.mediaId = MIRAPost\.mediaIdentity\(upload\.url\)/);

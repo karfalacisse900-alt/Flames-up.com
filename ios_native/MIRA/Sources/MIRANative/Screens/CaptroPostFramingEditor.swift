@@ -75,11 +75,14 @@ struct CaptroPostFramingEditor: View {
               }.font(.subheadline).labelStyle(.iconOnly).frame(minHeight: 44)
               if showingCrop {
               Picker("Post format", selection: Binding(get: { geometry.displayAspectRatio }, set: { ratio in
-                for index in items.indices { items[index].postFraming?.displayAspectRatio = ratio }
+                items[selected].postFraming?.displayAspectRatio = ratio
               })) {
+                if items[selected].kind == .image && !CaptroPostMediaGeometry.ratios.contains(geometry.sourceAspectRatio) {
+                  Text("Original").tag(geometry.sourceAspectRatio)
+                }
                 Text("4:5").tag(0.8); Text("1:1").tag(1.0); Text("3:4").tag(0.75); Text("16:9").tag(16.0 / 9)
               }.pickerStyle(.segmented).accessibilityIdentifier("post.crop.format")
-              Text(items.count > 1 ? "One format for this carousel. Drag each photo to frame it." : "Drag to frame. Your original stays unchanged.")
+              Text("Drag to frame. Your original stays unchanged.")
                 .font(.footnote).foregroundStyle(.secondary)
               }
               if let index = clippedWritingIndex {
@@ -152,7 +155,10 @@ struct CaptroPostFramingEditor: View {
             preparingEdit = true
             Task {
               var prepared = await edited.preparedForPost()
-              prepared.postFraming?.displayAspectRatio = source.postFraming?.displayAspectRatio ?? 0.8
+              if let prior = source.postFraming,
+                 source.kind == .video || prepared.postFraming?.sourceAspectRatio == prior.sourceAspectRatio {
+                prepared.postFraming = prior
+              }
               prepared.mediaWriting = source.mediaWriting
               if !originals.contains(source) { originals.append(source) }
               items[index] = prepared
@@ -170,8 +176,6 @@ struct CaptroPostFramingEditor: View {
         failure = "Couldn’t read this media’s dimensions. Cancel and select it again."
         return
       }
-      let ratio = prepared.first?.postFraming?.displayAspectRatio ?? 0.8
-      for index in prepared.indices { prepared[index].postFraming?.displayAspectRatio = ratio }
       items = prepared; ready = true
     }
   }

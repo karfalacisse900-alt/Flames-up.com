@@ -42,7 +42,7 @@ extension MIRAPost {
       card.description = cleanEditorialText(commerce?.description) ?? caption
     case .deal:
       card.chipText = commerce?.publicData?.benefits?.compactMap(cleanEditorialText).first
-      card.priceText = commerce?.resolvedLowestPrice?.stampPrice
+      card.priceText = commerce?.listingPrice
       card.scheduleText = source.scheduleText
       card.locationText = (commerce?.locationName == authoredTitle ? nil : CaptroHomeStampContext.specific(commerce?.locationName))
         ?? CaptroHomeStampContext.specific(commerce?.city) ?? context
@@ -68,7 +68,7 @@ extension MIRAPost {
     let handle = cleanEditorialText(userUsername).map {
       "@" + $0.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
     }
-    let price = commerce?.resolvedLowestPrice?.stampPrice ?? event?.priceLabel
+    let price = commerce?.listingPrice ?? event?.priceLabel
       ?? (commerce?.paymentModel == "free" ? "Free"
         : (commerce?.paymentModel == "paid" ? "View pricing" : nil))
     let start = commerce?.startsAt ?? event?.startsAt

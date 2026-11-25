@@ -13,6 +13,16 @@ struct CaptroTeaDestination: Codable, Hashable {
 
 struct CaptroTeaEntry: Codable, Hashable, Identifiable {
   let id, kind, name, status, color, timestamp: String
+  var collectionPrice: Int?
+  var collectionCurrency: String?
+  var collectionFrom: Bool?
+  var onlineUnavailable: Bool?
+  var paymentLabel: String? {
+    if let collectionPrice, let collectionCurrency {
+      return (collectionFrom == true ? "From " : "") + CaptroMoney.format(minorUnits: collectionPrice, currency: collectionCurrency) + " · Pay in person"
+    }
+    return onlineUnavailable == true ? "Online payments aren’t available yet." : nil
+  }
   var creatorID: String? = nil
   var creatorName: String? = nil
   var creatorPhoto: String? = nil
@@ -553,6 +563,7 @@ private struct CaptroTeaRow: View {
       TeaIcon(symbol: entry.symbol, palette: entry.palette)
       VStack(alignment: .leading, spacing: 4) {
         Text(entry.name).miraText(.rowTitle).fixedSize(horizontal: false, vertical: true)
+        if let label = entry.paymentLabel { Text(label).miraText(.metadata) }
         TeaLinkFlow(spacing: 5) {
           TeaTimestamp(entry: entry)
           Text("·").font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary).accessibilityHidden(true)
@@ -752,7 +763,7 @@ private struct TeaActivityContent: View {
       } else if let price = commerce.resolvedLowestPrice, let terms = price.stampPrice {
         let amount = ["one_time", "one-time", "once"].contains(price.billingPeriod) ? price.money : terms
         let label = commerce.prices.count > 1 ? "From \(amount)" : (entry.kind == "event" ? "\(amount) Entry" : amount)
-        TeaFact(symbol: "ticket", value: label, palette: .sand)
+        TeaFact(symbol: "ticket", value: commerce.collectionTime == nil ? label : (commerce.listingPrice ?? label), palette: .sand)
       }
       if commerce.joinedCount > 0 && ["event", "meetup", "club"].contains(entry.kind) {
         TeaFact(symbol: "person.3.fill", value: "\(commerce.joinedCount.formatted()) \(entry.kind == "club" ? "joined" : "going")", palette: .sky)
@@ -775,7 +786,10 @@ private struct TeaActivityContent: View {
       }
       }
       .overlay(alignment: .bottom) { Rectangle().fill(MIRATheme.Color.divider).frame(height: 0.5).accessibilityHidden(true) }
-      if viewerID == nil {
+      if viewerID == nil && commerce.isPaid {
+        Text(commerce.paymentNotice(organizer: model.post.userFullName ?? "The organizer"))
+          .font(.subheadline).foregroundStyle(.secondary)
+      } else if viewerID == nil {
         Button("Sign in to continue", action: signIn)
           .buttonStyle(.plain)
           .modifier(TeaPrimary())

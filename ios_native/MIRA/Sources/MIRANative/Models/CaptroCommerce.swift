@@ -48,6 +48,24 @@ public struct CaptroCommerceDetails: Codable, Hashable, Identifiable {
   }
 
   public var isPaid: Bool { paymentModel == "paid" || (resolvedLowestPrice?.unitAmount ?? 0) > 0 }
+  public var collectionTime: String? {
+    guard isPaid, commerceClass == "outside_app",
+          let time = publicData?.organizerCollectionTime?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !time.isEmpty else { return nil }
+    return time
+  }
+  public var listingPrice: String? {
+    guard let price = resolvedLowestPrice, let terms = price.stampPrice else { return nil }
+    guard collectionTime != nil, price.unitAmount > 0 else { return terms }
+    let amount = ["once", "one_time", "one-time"].contains(price.billingPeriod) ? price.money : terms
+    return (prices.filter(\.active).count > 1 ? "From " : "") + amount + " · Pay in person"
+  }
+  public func paymentNotice(organizer: String) -> String {
+    if let time = collectionTime {
+      return "\(organizer) collects payment in person: \(time). Online payments coming soon."
+    }
+    return "Online payments aren’t available yet."
+  }
   public var isActiveForViewer: Bool { ["active", "confirmed", "used"].contains(viewerStatus ?? "") }
   public var requiresPaymentContinuation: Bool { viewerStatus == "payment_pending" }
   public var needsApproval: Bool { viewerStatus == "approval_pending" }
@@ -108,7 +126,7 @@ public struct CaptroCommerceDetails: Codable, Hashable, Identifiable {
     }
     if let unavailablePurchaseTitle { return unavailablePurchaseTitle }
     if needsApproval { return "REQUEST PENDING" }
-    if requiresPaymentContinuation { return "CONTINUE CHECKOUT" }
+    if isPaid || requiresPaymentContinuation { return "View details" }
     let verb: String
     switch contentType {
     case "offer": verb = "ORDER"
@@ -156,6 +174,7 @@ public struct CaptroCommercePublicData: Codable, Hashable {
   public let benefits: [String]?
   public let rules: [String]?
   public let availability: String?
+  public var organizerCollectionTime: String? = nil
   public let durationMinutes: Int?
 }
 
@@ -251,6 +270,7 @@ public struct CaptroCommercePublicDataInput: Encodable {
   public let benefits: [String]
   public let rules: [String]
   public let availability: String?
+  public var organizerCollectionTime: String? = nil
   public let durationMinutes: Int?
 }
 
@@ -280,6 +300,7 @@ struct CaptroCommerceDraft: Codable, Hashable {
   var benefits = ""
   var rules = ""
   var availability = ""
+  var organizerCollectionTime: String?
   var durationMinutes = ""
   var allowsPickup = false
   var allowsDelivery = false
@@ -354,6 +375,7 @@ struct CaptroCommerceDraft: Codable, Hashable {
         benefits: lines(benefits),
         rules: lines(rules),
         availability: clean(availability),
+        organizerCollectionTime: isPaid && isUsedOutsideApp ? clean(organizerCollectionTime) : nil,
         durationMinutes: positiveInt(durationMinutes)
       )
     )

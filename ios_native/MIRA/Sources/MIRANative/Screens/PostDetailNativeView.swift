@@ -131,49 +131,31 @@ final class PostDetailModel: ObservableObject {
     commerceError = nil
     defer { isUpdatingCommerce = false }
     do {
-      let isPaidDigitalAccess = commerce.paymentModel == "paid" && commerce.commerceClass == "digital"
-      let useHostedCheckout: Bool
-      if isPaidDigitalAccess {
-        let storefront = await Storefront.current
-        guard storefront?.countryCode == "USA" else {
-          commerceError = "This digital access cannot be purchased in the app for your App Store region yet."
-          return
-        }
-        useHostedCheckout = true
-      } else {
-        useHostedCheckout = false
+      guard !commerce.isPaid, !commerce.requiresPaymentContinuation,
+            commerce.prices.contains(where: { $0.id == priceId && $0.active && $0.unitAmount == 0 }) else {
+        commerceError = "Online payments aren’t available yet."
+        return
       }
-      let response: CaptroCommerceActionResponse
-      if commerce.requiresPaymentContinuation, let purchaseId = commerce.viewerPurchaseId {
-        response = try await api.continueCommerceCheckout(purchaseId: purchaseId)
-      } else {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let selectionKey = (try encoder.encode(selection)).base64EncodedString()
-        let storageKey = "captro.pendingPayment.\(currentUserId ?? "session").\(post.id).\(priceId).\(quantity).\(selectionKey)"
-        paymentStorageKey = storageKey
-        paymentRequestKey = UserDefaults.standard.string(forKey: storageKey) ?? UUID().uuidString
-        UserDefaults.standard.set(paymentRequestKey, forKey: storageKey)
-        response = try await api.beginCommercePurchase(
-          postId: post.id,
-          commerce: commerce,
-          priceId: priceId,
-          quantity: quantity,
-          selection: selection,
-          idempotencyKey: paymentRequestKey!,
-          useHostedCheckout: useHostedCheckout
-        )
-      }
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.sortedKeys]
+      let selectionKey = (try encoder.encode(selection)).base64EncodedString()
+      let storageKey = "captro.pendingPayment.\(currentUserId ?? "session").\(post.id).\(priceId).\(quantity).\(selectionKey)"
+      paymentStorageKey = storageKey
+      paymentRequestKey = UserDefaults.standard.string(forKey: storageKey) ?? UUID().uuidString
+      UserDefaults.standard.set(paymentRequestKey, forKey: storageKey)
+      let response = try await api.beginCommercePurchase(
+        postId: post.id,
+        commerce: commerce,
+        priceId: priceId,
+        quantity: quantity,
+        selection: selection,
+        idempotencyKey: paymentRequestKey!,
+        useHostedCheckout: true
+      )
       commercePurchase = response.purchase
-      if let configuration = response.paymentSheet {
-        paymentConfiguration = configuration
-      } else if let checkout = response.checkoutUrl, let url = URL(string: checkout) {
-        checkoutDestination = CaptroCheckoutDestination(url: url)
-      } else {
-        if let paymentStorageKey { UserDefaults.standard.removeObject(forKey: paymentStorageKey) }
-        paymentRequestKey = nil
-        await loadCommerce()
-      }
+      if let paymentStorageKey { UserDefaults.standard.removeObject(forKey: paymentStorageKey) }
+      paymentRequestKey = nil
+      await loadCommerce()
     } catch {
       logCommerceError(error, endpoint: "POST /payments/create")
       commerceError = (error as? MIRAAPIError)?.errorDescription ?? "Could not complete this request. Please try again."

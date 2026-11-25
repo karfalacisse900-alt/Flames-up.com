@@ -31,6 +31,7 @@ enum CaptroStampAdapter {
   }
   static func terms(_ commerce: CaptroCommerceDetails?, family: String) -> String? {
     guard let commerce else { return nil }
+    if commerce.collectionTime != nil, let label = commerce.listingPrice { return label }
     if family == "deal" {
       // Backend has free-form redemption rules, not a structured minimum spend.
       // Preserve them verbatim; never extract amounts from title/marketing text.

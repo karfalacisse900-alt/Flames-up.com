@@ -94,25 +94,13 @@ struct CaptroSupportAction: View {
     // The task decides visibility from the real storefront and viewer identity.
     ZStack {
       Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
-      if visibleInStorefront {
-        Button(failed ? "Retry Support" : "Support") {
-          CaptroHaptics.light()
-          if failed { retry += 1 }
-          else if let onPresentSheet { onPresentSheet(presentation) }
-          else { presented = true }
-        }
-          .font(.subheadline.weight(.semibold))
-          .frame(minWidth: 64, minHeight: 44)
-          .padding(.horizontal, 8)
-          .foregroundStyle(MIRATheme.Color.textPrimary)
-          .background(MIRATheme.Color.surface)
-          .clipShape(RoundedRectangle(cornerRadius: 8))
-          .overlay(RoundedRectangle(cornerRadius: 8).stroke(MIRATheme.Color.hairline))
+      if visibleInStorefront && originPostID == nil && !failed {
+        Text("Tips aren’t available yet. Coming soon.")
+          .font(.subheadline)
+          .foregroundStyle(MIRATheme.Color.textSecondary)
           .accessibilityIdentifier("creator.support")
-          .accessibilityValue(canCheckout ? "Available" : "Not available")
-          .accessibilityHint(failed ? "Availability could not be checked. Tries again without starting a payment." :
-            canCheckout ? "Opens one-time support options" : "Support checkout is not available yet. No payment will be started.")
-          .disabled(checking)
+      } else if failed && originPostID == nil {
+        Button("Retry Support") { retry += 1 }.font(.subheadline)
       }
     }
   }

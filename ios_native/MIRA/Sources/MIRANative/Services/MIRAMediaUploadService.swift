@@ -60,7 +60,8 @@ public struct MIRAPickedMedia: Hashable {
     let dimension = await mediaDimension()
     item.sourceDimension = dimension
     if item.postFraming == nil {
-      item.postFraming = CaptroPostMediaGeometry(sourceAspectRatio: dimension.originalAspectRatio ?? dimension.ratio ?? 0.8)
+      let ratio = dimension.originalAspectRatio ?? dimension.ratio ?? 0.8
+      item.postFraming = kind == .image ? .photo(sourceAspectRatio: ratio) : .init(sourceAspectRatio: ratio)
     }
     return item
   }

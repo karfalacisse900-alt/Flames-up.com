@@ -32,8 +32,13 @@ struct CaptroCommerceEditorFields: View {
               Text("Digital access").tag(false)
             }
             .pickerStyle(.segmented)
-            if !draft.isUsedOutsideApp {
-              Text("US App Store buyers open a secure browser checkout. Other App Store regions may require an App Store product before buyers can pay.")
+            if draft.isUsedOutsideApp {
+              TextField("When I collect payment in person (optional)", text: Binding(
+                get: { draft.organizerCollectionTime ?? "" },
+                set: { draft.organizerCollectionTime = String($0.prefix(180)) }
+              ))
+            } else {
+              Text("Online payments aren’t available yet.")
                 .font(.system(size: 12))
                 .foregroundStyle(MIRATheme.Color.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

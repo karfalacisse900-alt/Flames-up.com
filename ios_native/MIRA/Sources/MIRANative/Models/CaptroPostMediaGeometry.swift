@@ -30,9 +30,22 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
     self.cropX = cropX.isFinite ? min(1, max(0, cropX)) : 0.5
     self.cropY = cropY.isFinite ? min(1, max(0, cropY)) : 0.5
   }
+  public static func photo(sourceAspectRatio: Double) -> Self {
+    var result = Self(sourceAspectRatio: sourceAspectRatio)
+    result.version = 2
+    result.displayAspectRatio = result.sourceAspectRatio
+    return result
+  }
+
+  public func viewport(in size: CGSize, isVideo: Bool) -> CGSize {
+    guard version == 2, !isVideo else { return size }
+    let width = min(size.width, size.height * displayAspectRatio)
+    return self.size(width: width)
+  }
+
   public var isValid: Bool {
-    version == 1 && sourceAspectRatio.isFinite && sourceAspectRatio > 0
-      && Self.ratios.contains { abs($0 - displayAspectRatio) < 0.00001 }
+    (version == 1 || version == 2) && sourceAspectRatio.isFinite && sourceAspectRatio > 0
+      && (Self.ratios.contains { abs($0 - displayAspectRatio) < 0.00001 } || (version == 2 && displayAspectRatio == sourceAspectRatio))
       && cropX.isFinite && cropY.isFinite && (0...1).contains(cropX) && (0...1).contains(cropY)
   }
   public func size(width: CGFloat) -> CGSize { CGSize(width: width, height: width / displayAspectRatio) }
@@ -75,7 +88,12 @@ extension MIRAPost {
     if let saved = dimension?.framing, saved.isValid,
        saved.mediaId == nil || (mediaURLs.indices.contains(index) && saved.mediaId == Self.mediaIdentity(mediaURLs[index])) {
       result = saved
-      result.displayAspectRatio = display
+      if saved.version == 1 { result.displayAspectRatio = display }
+    }
+    if dimension?.framing == nil, writing == nil, let dimension,
+       dimension.originalWidth != nil || dimension.width != nil || dimension.originalAspectRatio != nil,
+       (dimension.mediaType ?? dimension.type ?? "").lowercased() == "image" {
+      return .photo(sourceAspectRatio: source)
     }
     return result
   }
@@ -100,7 +118,7 @@ struct CaptroPostMediaSnapshot {
     let urls = post.mediaURLs.isEmpty ? post.feedMediaURLs : post.mediaURLs
     if urls.indices.contains(index), let saved = frames[MIRAPost.mediaIdentity(urls[index])] { return saved }
     var geometry = post.mediaGeometry(at: index)
-    if !frames.isEmpty { geometry.displayAspectRatio = displayRatio }
+    if !frames.isEmpty && geometry.version == 1 { geometry.displayAspectRatio = displayRatio }
     return geometry
   }
 }

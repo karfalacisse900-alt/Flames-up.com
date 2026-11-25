@@ -1662,8 +1662,13 @@ public struct CreatePostNativeView: View {
           Text("In person / service").tag(true)
           Text("Digital access").tag(false)
         }
-        if !commerceDraft.isUsedOutsideApp {
-          Text("US App Store buyers open a secure browser checkout. Other regions may require an App Store product.")
+        if commerceDraft.isUsedOutsideApp {
+              TextField("When I collect payment in person (optional)", text: Binding(
+                get: { commerceDraft.organizerCollectionTime ?? "" },
+                set: { commerceDraft.organizerCollectionTime = String($0.prefix(180)) }
+              ))
+            } else {
+          Text("Online payments aren’t available yet.")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
@@ -2219,8 +2224,8 @@ public struct CreatePostNativeView: View {
         errorMessage = "Couldn’t read this item. Select it again."
         continue
       }
-      if let ratio = (mediaItems.first ?? prepared.first)?.postFraming?.displayAspectRatio {
-        next.postFraming?.displayAspectRatio = ratio
+      if next.kind == .video, let ratio = (mediaItems.first ?? prepared.first)?.postFraming?.displayAspectRatio {
+        next.postFraming?.displayAspectRatio = CaptroPostMediaGeometry.selectedRatio(for: ratio)
       }
       prepared.append(next)
     }

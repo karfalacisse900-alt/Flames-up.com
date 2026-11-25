@@ -197,7 +197,11 @@ struct CaptroCommerceDetailSection: View {
   private func purchaseControls(_ commerce: CaptroCommerceDetails) -> some View {
     VStack(alignment: .leading, spacing: 14) {
       if !teaStyle { thinDivider }
-      if commerce.prices.count > 1 {
+      if commerce.isPaid {
+        if !teaStyle, let price = commerce.listingPrice { Text(price) }
+        Text(commerce.paymentNotice(organizer: model.post.userFullName ?? "The organizer"))
+          .font(.subheadline).foregroundStyle(CaptroDetailStyle.secondary)
+      } else if commerce.prices.count > 1 {
         Picker("Ticket type", selection: $selectedPriceID) {
           ForEach(commerce.prices) { price in
             Text("\(price.label) · \(price.stampPrice ?? "See pricing terms")").tag(price.id)
@@ -212,21 +216,18 @@ struct CaptroCommerceDetailSection: View {
         }
       }
 
-      if commerce.contentType == "offer", let methods = commerce.publicData?.fulfillmentMethods, methods.count > 1 {
+      if !commerce.isPaid, commerce.contentType == "offer", let methods = commerce.publicData?.fulfillmentMethods, methods.count > 1 {
         Picker("Pickup or delivery", selection: $fulfillmentMethod) {
           ForEach(methods, id: \.self) { Text($0.capitalized).tag($0) }
         }
         .pickerStyle(.segmented)
       }
 
-      if !teaStyle && ["offer", "deal", "event", "party", "ticket", "access_pass"].contains(commerce.contentType) {
+      if !commerce.isPaid && !teaStyle && ["offer", "deal", "event", "party", "ticket", "access_pass"].contains(commerce.contentType) {
         Stepper("Quantity · \(quantity)", value: $quantity, in: 1...maxQuantity)
           .font(.system(size: 14, weight: .medium))
       }
 
-      if !teaStyle && (selectedPrice?.unitAmount ?? 0) > 0 {
-        orderSummary(commerce)
-      }
 
       if commerce.isActiveForViewer,
          ["membership", "group_access"].contains(commerce.fulfillmentType),
@@ -243,7 +244,7 @@ struct CaptroCommerceDetailSection: View {
           commerceActionLabel(title: commerce.contentType == "club" ? "OPEN CLUB" : "OPEN GROUP", disabled: false)
         }
         .buttonStyle(.plain)
-      } else {
+      } else if !commerce.isPaid || commerce.isActiveForViewer {
         Button { performAction(commerce) } label: {
           commerceActionLabel(title: actionTitle(commerce), disabled: actionDisabled(commerce))
         }
@@ -357,7 +358,7 @@ struct CaptroCommerceDetailSection: View {
     if let unavailable = commerce.unavailablePurchaseTitle { return unavailable }
     if commerce.remaining == 0 || selectedPrice?.remaining == 0 { return "SOLD OUT" }
     if commerce.needsApproval { return "REQUEST PENDING" }
-    if commerce.requiresPaymentContinuation { return "CONTINUE CHECKOUT" }
+    if commerce.isPaid || commerce.requiresPaymentContinuation { return "View details" }
     if teaStyle {
       switch commerce.contentType {
       case "club", "group", "meetup": return "Join"
@@ -380,7 +381,7 @@ struct CaptroCommerceDetailSection: View {
       }
       return
     }
-    guard let price = selectedPrice else { return }
+    guard !commerce.isPaid, let price = selectedPrice, price.unitAmount == 0 else { return }
     var selection = CaptroCommerceSelection()
     if !fulfillmentMethod.isEmpty { selection.fulfillmentMethod = fulfillmentMethod }
     if commerce.fulfillmentType == "reservation" {

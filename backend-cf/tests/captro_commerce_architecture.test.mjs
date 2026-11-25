@@ -156,11 +156,14 @@ test('purchase snapshots are immutable inputs and payment confirmation alone iss
   assert.doesNotMatch(worker, /success_url[\s\S]{0,300}captro_create_entitlement_for_purchase/);
 });
 
-test('digital access uses hosted checkout while native card checkout remains gated', () => {
-  assert.match(worker, /if \(native && purchasable\.payment_model === 'paid' && purchasable\.commerce_class === 'digital'\)/);
-  assert.match(worker, /COMMERCE_STOREKIT_REQUIRED/);
-  assert.match(worker, /purchasables\[0\]\?\.commerce_class === 'digital' && purchase\.payment_interface === 'native'/);
-  assert.match(worker, /createCommerceCheckoutSession\(c, purchase\)/);
+test('paid activities stop before a hold and pending purchases cannot reopen checkout', () => {
+  const start = worker.split('const beginCommercePurchaseHandler')[1].split("api.post('/commerce/purchases'")[0];
+  assert.ok(start.includes("purchasable.payment_model !== 'free'"));
+  assert.ok(start.indexOf('return onlinePaymentUnavailable(c)') < start.indexOf('captro_begin_marketplace_purchase_v2'));
+  assert.doesNotMatch(start, /await createCommerce(?:PaymentIntent|CheckoutSession)/);
+  const resume = worker.split("api.post('/commerce/purchases/:purchaseId/checkout'")[1].split("api.post(")[0];
+  assert.match(resume, /return onlinePaymentUnavailable/);
+  assert.doesNotMatch(resume, /await createCommerce(?:PaymentIntent|CheckoutSession)/);
   assert.match(worker, /buyerStripeCustomerForUser\(c, purchase\.buyer_id, purchase\.buyer_app_user_id\)/);
   assert.match(worker, /customer: buyerCustomerId/);
   assert.match(editor, /In person \/ service/);

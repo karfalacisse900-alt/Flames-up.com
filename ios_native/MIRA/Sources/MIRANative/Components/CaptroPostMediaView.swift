@@ -16,7 +16,8 @@ struct CaptroPostMediaView: View {
   var imageDelivery: CaptroImageDelivery? = nil
 
   var body: some View {
-    let source = geometry.sourceRect(in: size)
+    let viewport = geometry.viewport(in: size, isVideo: isVideo)
+    let source = geometry.sourceRect(in: viewport)
     ZStack(alignment: .topLeading) {
       RemoteMediaView(url: isVideo ? url : (imageDelivery?.display ?? url), isVideo: isVideo,
         placeholderURL: isVideo ? placeholderURL : (imageDelivery?.preview ?? placeholderURL),
@@ -26,14 +27,16 @@ struct CaptroPostMediaView: View {
         maxPixelSize: maxPixelSize,
         placeholderColor: MIRATheme.Color.mediaPlaceholder, plainBackground: true,
         prefersPreviewForDataSaver: imageDelivery?.preview != nil,
-        imageStatusRect: CGRect(x: -source.minX, y: -source.minY, width: size.width, height: size.height))
+        imageStatusRect: CGRect(x: -source.minX, y: -source.minY, width: viewport.width, height: viewport.height))
         .frame(width: source.width, height: source.height)
         .offset(x: source.minX, y: source.minY)
       if let writing, !writing.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        CaptroMediaWritingLayer(writing: geometry.applying(to: writing), container: size, fill: true, caption: caption)
+        CaptroMediaWritingLayer(writing: geometry.applying(to: writing), container: viewport, fill: true, caption: caption)
       }
     }
-    .frame(width: size.width, height: size.height, alignment: .topLeading)
+    .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
     .clipped()
+    .frame(width: size.width, height: size.height)
+    .background(MIRATheme.Color.mediaPlaceholder)
   }
 }
