@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Production baseline verified in release 45080926516. Only Home caption screening is extended.
-export const baseline='d4c27abc2a020be303d171bbd01ce3ebcb5f7983';
-export const precedingVersion='96ab85c7-ece4-4f7d-aeb1-9a481ea74fb8';
+// Production baseline verified in release 45491922859. Guest Story reads only.
+export const baseline='6b4880a20a866e10f55f9f2f6224029b43a5ff0f';
+export const precedingVersion='90f79f74-07e3-4a54-8a77-c92f8ac6ed52';
 export const teaRepairFiles=['backend-cf/src/index.ts'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');

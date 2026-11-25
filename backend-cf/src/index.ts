@@ -18512,6 +18512,28 @@ api.post('/statuses', authMiddleware, async (c) => {
   });
 });
 
+// Anonymous browsing has a deliberately narrower audience than the signed-in rail.
+api.get('/statuses/public', async (c) => {
+  const required = requireSupabasePrimaryDatabase(c, 'stories_read');
+  if (required) return required;
+  if (c.req.header('Authorization')) return c.json({ detail: 'Use the signed-in Stories feed.' }, 403);
+  const rows = await supabaseAdminQueryRows(c, 'app_stories', {
+    select: '*',
+    filters: { visibility: 'eq.public', status: 'eq.active', expires_at: `gt.${now()}`, 'metadata->>club_id': 'is.null' },
+    order: 'created_at.desc', limit: 120,
+  });
+  const users = await supabaseUsersByAnyIds(c, rows.map(row => row.user_id));
+  const visible = rows.flatMap(row => {
+    const author = users.get(row.user_id);
+    if (!author || author.is_private !== false || !supabaseUserIsActive(author) ||
+        row.visibility !== 'public' || row.status !== 'active' || !(Date.parse(row.expires_at) > Date.now()) ||
+        (parseJsonObject(row.metadata) as any).club_id) return [];
+    return [supabaseStoryToStatusRow(row, author)];
+  });
+  c.header('Cache-Control', 'no-store');
+  return c.json(groupStatusRows(visible, ''));
+});
+
 api.get('/statuses', authMiddleware, async (c) => {
   const userId = getUserId(c);
   const supabaseRequired = requireSupabasePrimaryDatabase(c, 'stories_read');
