@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Production baseline verified in release 45491922859. Guest Story reads only.
-export const baseline='6b4880a20a866e10f55f9f2f6224029b43a5ff0f';
-export const precedingVersion='90f79f74-07e3-4a54-8a77-c92f8ac6ed52';
-export const teaRepairFiles=['backend-cf/src/index.ts'];
+// Baseline verified in release 45530095603. Limit deployment to payment availability and photo framing.
+export const baseline='2c83b4ed07b49e244c4d4262a5c19e2f42da81a6';
+export const precedingVersion='088d22fa-1454-4bed-a668-e0912da894f7';
+export const teaRepairFiles=['backend-cf/src/commerce.ts','backend-cf/src/creator-support.ts','backend-cf/src/index.ts','backend-cf/src/post-media-framing.ts','backend-cf/src/tea.ts'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');
   if(after) {

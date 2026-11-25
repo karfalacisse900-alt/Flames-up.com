@@ -9,10 +9,11 @@ export class SupportError extends Error {
   constructor(code: string, status = 409) { super(code); this.status = status; }
 }
 export function supportModeEnabled(env: any) {
+  // Public clients, including previously issued handoff links, cannot initiate tips.
+  if (env.ENVIRONMENT === 'production') return false;
   const mode = env.STRIPE_MODE;
   if (env.CAPTRO_CREATOR_SUPPORT !== mode) return false;
   if (mode === 'test') return env.ENVIRONMENT !== 'production';
-  if (mode === 'live') return env.ENVIRONMENT === 'production';
   return false;
 }
 export function supportTestEnabled(env: any) { return supportModeEnabled(env) && env.STRIPE_MODE === 'test'; }

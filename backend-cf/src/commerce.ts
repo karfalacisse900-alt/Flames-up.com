@@ -52,7 +52,7 @@ function stringList(value: unknown, maxItems: number, itemLength: number): strin
   return value.map(item => text(item, itemLength)).filter((item): item is string => !!item).slice(0, maxItems);
 }
 
-function publicDataForType(type: string, value: any): Record<string, unknown> {
+function publicDataForType(type: string, value: any, inPersonEligible: boolean): Record<string, unknown> {
   const data = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result: Record<string, unknown> = {};
   const addText = (camel: string, snake: string, max: number) => {
@@ -60,6 +60,9 @@ function publicDataForType(type: string, value: any): Record<string, unknown> {
     if (clean) result[camel] = clean;
   };
 
+  if (inPersonEligible && ['club', 'deal', 'event', 'meetup'].includes(type)) {
+    addText('organizerCollectionTime', 'organizer_collection_time', 180);
+  }
   addText('ageRequirement', 'age_requirement', 80);
   if (['offer', 'deal'].includes(type)) {
     addText('originalPrice', 'original_price', 40);
@@ -174,7 +177,7 @@ export function validateCommerceInput(value: unknown, options: {
       refund_policy: text(read(input, 'refundPolicy', 'refund_policy'), 1600) || '',
       visibility: ['public', 'followers', 'friends', 'private'].includes(options.visibility) ? options.visibility : 'public',
       audience: ['anyone', 'followers', 'friends', 'approval'].includes(String(input.audience)) ? String(input.audience) : 'anyone',
-      public_data: { ...publicDataForType(contentType, read(input, 'publicData', 'public_data')), moneyContractVersion: 1 },
+      public_data: { ...publicDataForType(contentType, read(input, 'publicData', 'public_data'), paymentModel === 'paid' && commerceClass === 'outside_app'), moneyContractVersion: 1 },
       private_config: {},
     },
     prices,

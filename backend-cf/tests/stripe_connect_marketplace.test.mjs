@@ -382,7 +382,7 @@ test('buyer checkout never runs seller verification or payout setup', () => {
   const checkout = worker.slice(worker.indexOf('const beginCommercePurchaseHandler'), worker.indexOf("api.post('/commerce/purchases'"));
   assert.doesNotMatch(checkout, /requireReadyConnectedAccount|seller_readiness/);
   assert.match(checkout, /captro_begin_marketplace_purchase_v2/);
-  assert.match(checkout, /createCommercePaymentIntent/);
+  assert.doesNotMatch(checkout, /await createCommercePaymentIntent/);
   assert.match(checkout, /commerce_purchase_begin_failed/);
 });
 

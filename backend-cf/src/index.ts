@@ -20526,6 +20526,11 @@ api.get('/commerce/posts/:postId', authMiddleware, async (c) => {
   }
 });
 
+function onlinePaymentUnavailable(c: any) {
+  c.header('Cache-Control', 'no-store');
+  return c.json({ code: 'COMMERCE_PAYMENTS_UNAVAILABLE', detail: 'Online payments aren’t available yet.' }, 409);
+}
+
 const beginCommercePurchaseHandler = async (c: any) => {
   const bodyTooLarge = rejectLargeRequest(c, 20_000);
   if (bodyTooLarge) return bodyTooLarge;
@@ -20579,19 +20584,13 @@ const beginCommercePurchaseHandler = async (c: any) => {
     const priceRows = await supabaseAdminQueryRows(c, 'app_prices', { filters: priceFilters, order: 'sort_order.asc', limit: 1 });
     const price = priceRows[0];
     if (!price) return c.json({ detail: 'That price is no longer available.', code: 'CAPTRO_PRICE_UNAVAILABLE' }, 409);
+    if (purchasable.payment_model !== 'free' || Number(price.unit_amount) !== 0 || price.unit_amount == null) {
+      return onlinePaymentUnavailable(c);
+    }
     priceId = price.id;
     const quantity = body.quantity ?? 1;
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) return c.json({ detail: 'Choose a valid quantity.', code: 'CAPTRO_QUANTITY_INVALID' }, 400);
     const native = c.req.path.endsWith('/payments/create') || c.req.path.endsWith('/checkout/create-payment-intent') || body.paymentInterface === 'native';
-    if (native && purchasable.payment_model === 'paid' && purchasable.commerce_class === 'digital') {
-      return c.json({
-        detail: 'Digital-only access must use an App Store purchase. This creator has not configured one yet.',
-        code: 'COMMERCE_STOREKIT_REQUIRED',
-      }, 409);
-    }
-    if (Number(price.unit_amount || 0) > 0 && !getStripeConfig(c).configured) {
-      return c.json({ detail: 'Card checkout is temporarily unavailable.', code: 'COMMERCE_PAYMENTS_UNAVAILABLE' }, 503);
-    }
     const selection = constrainCommerceSelection(
       sanitizeCommerceSelection(body.selection, purchasable.fulfillment_type),
       purchasable
@@ -20617,29 +20616,11 @@ const beginCommercePurchaseHandler = async (c: any) => {
       p_payment_interface: native ? 'native' : 'checkout',
     });
     if (Array.isArray(purchase)) purchase = purchase[0];
-    let checkoutUrl: string | null = null;
-    let paymentSheet: any = null;
-    if (purchase?.status === 'payment_pending') {
-      try {
-        if (purchase.payment_interface === 'native') {
-          stage = 'payment_intent';
-          paymentSheet = await createCommercePaymentIntent(c, purchase);
-        } else {
-          const session = await createCommerceCheckoutSession(c, purchase);
-          checkoutUrl = safeExternalUrl(session.url) || null;
-          purchase.provider_checkout_id = session.id;
-        }
-      } catch (error) {
-        // A timeout can mean provider creation succeeded but its response was
-        // lost. Keep the hold for provider-aware reconciliation, never release
-        // solely because this request failed.
-        throw error;
-      }
-    }
+    if (purchase?.status === 'payment_pending' || Number(purchase?.total_amount) > 0) return onlinePaymentUnavailable(c);
     const entitlements = purchase?.status === 'confirmed'
       ? await supabaseAdminSelectRows(c, 'app_entitlements', { purchase_id: postgrestEqFilter(purchase.id) }, '*', 1) : [];
     c.header('Cache-Control', 'private, no-store');
-    return c.json({ purchase: commercePurchasePayload(purchase, entitlements[0]), checkoutUrl, paymentSheet });
+    return c.json({ purchase: commercePurchasePayload(purchase, entitlements[0]), checkoutUrl: null, paymentSheet: null });
   } catch (error: any) {
     const code = commerceErrorCode(error);
     console.warn(JSON.stringify({
@@ -20710,16 +20691,7 @@ api.post('/commerce/purchases/:purchaseId/checkout', authMiddleware, async (c) =
     const purchase = rows[0];
     if (!purchase) return c.json({ detail: 'Purchase not found.', code: 'CAPTRO_PURCHASE_NOT_FOUND' }, 404);
     if (purchase.status !== 'payment_pending') return c.json({ purchase: commercePurchasePayload(purchase), checkoutUrl: null });
-    const purchasables = await supabaseAdminSelectRows(c, 'app_purchasables', { id: postgrestEqFilter(purchase.purchasable_id) }, '*', 1);
-    if (purchasables[0]?.commerce_class === 'digital' && purchase.payment_interface === 'native') return c.json({ detail: 'App Store checkout is required.', code: 'COMMERCE_STOREKIT_REQUIRED' }, 409);
-    if (purchase.payment_interface === 'native') {
-      const paymentSheet = await createCommercePaymentIntent(c, purchase);
-      c.header('Cache-Control', 'private, no-store');
-      return c.json({ purchase: commercePurchasePayload(purchase), paymentSheet });
-    }
-    const session = await createCommerceCheckoutSession(c, purchase);
-    c.header('Cache-Control', 'private, no-store');
-    return c.json({ purchase: commercePurchasePayload(purchase), checkoutUrl: safeExternalUrl(session.url) || null });
+    return onlinePaymentUnavailable(c);
   } catch (error: any) {
     const code = commerceErrorCode(error);
     return c.json({ detail: 'Could not open checkout.', code }, commerceErrorStatus(code) as any);
@@ -20736,6 +20708,12 @@ api.post('/commerce/purchases/:purchaseId/decision', authMiddleware, async (c) =
     const body: any = await c.req.json().catch(() => ({}));
     if (!creatorAuthId || !purchaseId || typeof body.approved !== 'boolean') {
       return c.json({ detail: 'Choose approve or decline.', code: 'COMMERCE_DECISION_INVALID' }, 400);
+    }
+    if (body.approved) {
+      const [pending] = await supabaseAdminSelectRows(c, 'app_purchases', {
+        id: postgrestEqFilter(purchaseId), creator_id: postgrestEqFilter(creatorAuthId),
+      }, 'id,total_amount', 1);
+      if (pending && Number(pending.total_amount) > 0) return onlinePaymentUnavailable(c);
     }
     let purchase: any = await supabaseAdminRpc(c, 'captro_decide_purchase', {
       p_purchase_id: purchaseId,
@@ -21993,52 +21971,7 @@ api.get('/stripe/account', authMiddleware, async (c) => {
   }
 });
 
-api.post('/stripe/checkout/sessions', authMiddleware, async (c) => {
-  try {
-    const bodyTooLarge = rejectLargeRequest(c, 20_000);
-    if (bodyTooLarge) return bodyTooLarge;
-    const userId = getUserId(c);
-    const limited = await enforceRateLimit(c, 'stripe_checkout_session', userId, 30, 60);
-    if (limited) return limited;
-
-    const body: any = await c.req.json().catch(() => ({}));
-    const stripe = getStripeConfig(c);
-    const priceId = cleanText(body.price_id || stripe.defaultPriceId, 120);
-    if (!priceId || !priceId.startsWith('price_')) {
-      return c.json({ detail: 'A valid Stripe price id is required.', code: 'STRIPE_PRICE_REQUIRED' }, 400);
-    }
-
-    const mode = ['payment', 'subscription'].includes(String(body.mode || 'payment')) ? String(body.mode || 'payment') : 'payment';
-    const quantity = clampNumber(body.quantity, 1, 20, 1);
-    const successUrl = allowedStripeReturnUrl(c, body.success_url || c.env.STRIPE_SUCCESS_URL, '/library?checkout=success&session_id={CHECKOUT_SESSION_ID}');
-    const cancelUrl = allowedStripeReturnUrl(c, body.cancel_url || c.env.STRIPE_CANCEL_URL, '/library?checkout=cancelled');
-    const requestId = getClientRequestId(c, body) || `checkout_${userId}_${Date.now()}`;
-    const session = await stripeApiRequest(c, '/checkout/sessions', {
-      mode,
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-      client_reference_id: userId,
-      'line_items[0][price]': priceId,
-      'line_items[0][quantity]': quantity,
-      'metadata[user_id]': userId,
-      'metadata[source]': 'captro',
-    }, requestId);
-
-    if (!session.ok) {
-      const message = session.data?.error?.message || session.data?.detail || 'Could not create checkout session.';
-      return c.json({ detail: message, code: session.data?.error?.code || 'STRIPE_CHECKOUT_FAILED' }, session.status as any);
-    }
-    return c.json({
-      id: session.data.id,
-      url: session.data.url,
-      mode: session.data.mode,
-      status: session.data.status,
-    });
-  } catch (error: any) {
-    console.error('Stripe checkout failed:', getErrorCode(error), error?.message || error);
-    return c.json({ detail: 'Could not create checkout session.', code: 'STRIPE_CHECKOUT_FAILED' }, 500);
-  }
-});
+api.post('/stripe/checkout/sessions', authMiddleware, onlinePaymentUnavailable);
 
 const businessWebhook = makeBusinessOrdering(api, authMiddleware, {
   rpc: supabaseAdminRpc, select: supabaseAdminSelectRows, query: supabaseAdminQueryRows,

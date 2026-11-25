@@ -27,7 +27,7 @@ const icons: Record<Kind, string> = {
   club: 'people', event: 'calendar', meetup: 'people', offer: 'ticket', reservation: 'calendar', business: 'storefront',
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const listing = 'id,post_id,creator_id,creator_app_user_id,content_type,title,description,status,visibility,audience,city,starts_at,ends_at,expires_at,capacity,quantity_committed,created_at';
+const listing = 'id,post_id,creator_id,creator_app_user_id,content_type,title,description,status,visibility,audience,city,starts_at,ends_at,expires_at,capacity,quantity_committed,created_at,payment_model,commerce_class,public_data,prices:app_prices(unit_amount,currency,billing_period,active)';
 const businessListing = 'id,owner_id,name,category,paused,published,latitude,longitude,location_updated_at';
 const businessDetails = businessListing + ',pickup_address,hours,avatar_url,photos';
 const activityTypes = Object.keys(types);
@@ -179,12 +179,26 @@ export async function teaNoteListings(deps: Dependencies, ids: string[], now = D
   return result;
 }
 
+function listingCollection(row: any) {
+  if (row.payment_model !== 'paid') return {};
+  const timing = row.public_data?.organizerCollectionTime;
+  const prices = (Array.isArray(row.prices) ? row.prices : []).filter((p: any) => p.active === true);
+  if (row.commerce_class === 'outside_app' && typeof timing === 'string' && timing.trim() && prices.length &&
+      prices.every((p: any) => p.currency === prices[0].currency && p.billing_period === 'one_time' &&
+        Number.isSafeInteger(p.unit_amount) && p.unit_amount > 0)) {
+    return { collectionPrice: Math.min(...prices.map((p: any) => p.unit_amount)), collectionCurrency: prices[0].currency,
+      collectionFrom: prices.length > 1 };
+  }
+  return { onlineUnavailable: true };
+}
+
 function item(candidate: Candidate, visible: NonNullable<ReturnType<typeof eligibility>>) {
   const { source, row, timestamp } = candidate;
   return {
     id: source + ':' + row.id, kind: visible.kind, name: visible.name, status: visible.status,
     color: colors[visible.kind], icon: icons[visible.kind], timestamp,
     destination: { source, id: row.id },
+    ...(source === 'activity' ? listingCollection(row) : {}),
     ...(source === 'post' ? { post: { id: row.legacy_post_id || row.id, title: row.title,
       content: row.content, post_type: legacyType(row), user_id: row.app_user_id } } : {}),
   };

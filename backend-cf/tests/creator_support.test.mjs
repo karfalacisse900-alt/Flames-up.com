@@ -9,7 +9,7 @@ const base={id,content_type:'creator_support',stripe_mode:'test',payment_interfa
   total_amount:500,currency:'USD',stripe_destination_account_id:'acct_server',hold_expires_at:'2030-01-01T00:35:00Z',status:'payment_pending'};
 test('Support creation requires a matching explicit environment flag and production mode',()=>{
   assert.equal(supportModeEnabled({CAPTRO_CREATOR_SUPPORT:'test',STRIPE_MODE:'test',ENVIRONMENT:'test'}),true);
-  assert.equal(supportModeEnabled({CAPTRO_CREATOR_SUPPORT:'live',STRIPE_MODE:'live',ENVIRONMENT:'production'}),true);
+  assert.equal(supportModeEnabled({CAPTRO_CREATOR_SUPPORT:'live',STRIPE_MODE:'live',ENVIRONMENT:'production'}),false);
   assert.equal(supportTestEnabled({CAPTRO_CREATOR_SUPPORT:'test',STRIPE_MODE:'test',ENVIRONMENT:'test'}),true);
   for(const env of [{},{CAPTRO_CREATOR_SUPPORT:'live',STRIPE_MODE:'live',ENVIRONMENT:'test'},
     {CAPTRO_CREATOR_SUPPORT:'test',STRIPE_MODE:'test',ENVIRONMENT:'production'},

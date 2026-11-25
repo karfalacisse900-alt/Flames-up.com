@@ -34,8 +34,18 @@ test('all four supported formats and Swift snake-case payloads round trip', () =
   assert.equal(validate(undefined), null);
 });
 test('malformed crop data is rejected, never silently clipped or coerced', () => {
-  for (const change of [{ version: 2 }, { cropY: 2 }, { cropX: -1 }, { sourceAspectRatio: NaN },
+  for (const change of [{ version: 3 }, { cropY: 2 }, { cropX: -1 }, { sourceAspectRatio: NaN },
     { displayAspectRatio: 9/16 }, { sourceAspectRatio: 0 }, { cropX: '0.5' }, { mediaId: 'private-url' }]) {
     assert.throws(() => validate({ ...frame, ...change }));
   }
+});
+
+test('original and edited photos retain independent geometry in a mixed carousel', () => {
+  for (const ratio of [9/16, 1, 3/2, 2/3]) {
+    const original = { ...frame, version: 2, sourceAspectRatio: ratio, displayAspectRatio: ratio };
+    assert.deepEqual(validate(original), original);
+    const crop = { ...original, displayAspectRatio: 0.75, cropX: 0.15, cropY: 0.77 };
+    assert.deepEqual(validate(crop), crop);
+  }
+  assert.throws(() => validate({ ...frame, version: 2, displayAspectRatio: 1.2 }));
 });
