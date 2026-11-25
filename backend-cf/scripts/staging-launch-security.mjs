@@ -39,6 +39,9 @@ try {
  const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
+ const imagesConfig = await readFile(new URL('../wrangler.toml',import.meta.url),'utf8');
+ const deliveryHash = imagesConfig.match(/^CLOUDFLARE_IMAGES_ACCOUNT_HASH\s*=\s*"([^"]+)"/m)?.[1];
+ if(homePhotoOnly) assert.ok(deliveryHash,'Image delivery account is configured');
  const config={name:'captro-staging-security',main:resolve('src/index.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
   ...(homePhotoOnly || !process.env.STAGING_MODERATION_KEY ? {ai:{binding:'AI',remote:true}} : {}),
   d1_databases:[{binding:'DB',database_name:'ephemeral-security',database_id:'00000000-0000-0000-0000-000000000001'}],
@@ -47,7 +50,7 @@ try {
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
  await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(homePhotoOnly ? {
-    CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_IMAGES_TOKEN:process.env.CLOUDFLARE_API_TOKEN
+    CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_IMAGES_TOKEN:process.env.CLOUDFLARE_API_TOKEN,CLOUDFLARE_IMAGES_ACCOUNT_HASH:deliveryHash
   } : {}),...(!homePhotoOnly && process.env.STAGING_MODERATION_KEY ? {OPENAI_API_KEY:process.env.STAGING_MODERATION_KEY} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
  worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--ip','127.0.0.1','--port','8788'],{stdio:['ignore','pipe','pipe'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
  // Only report allowlisted diagnostic codes, never request text, keys, or headers.
@@ -101,6 +104,26 @@ try {
       const result=await call(path,privateAuthor.token,'POST',{},[503]);
       assert.equal(result.code,'CAPTRO_SUPPORT_UNAVAILABLE');
     }
+  });
+  await check('free meetup grants its existing access; pending paid checkout stays closed and readable',async()=>{
+    const post=randomUUID(),item=randomUUID(),price=randomUUID();
+    await insert('app_posts',{id:post,legacy_post_id:post,user_id:author.id,app_user_id:author.id,title:'Staging meetup',
+      status:'active',visibility:'public',post_type:'meetup'});
+    await insert('app_purchasables',{id:item,post_id:post,creator_id:author.id,creator_app_user_id:author.id,
+      content_type:'meetup',fulfillment_type:'attendance',payment_model:'free',title:'Staging meetup'});
+    await insert('app_prices',{id:price,purchasable_id:item,unit_amount:0,currency:'USD'});
+    const result=await call('/commerce/purchases',privateAuthor.token,'POST',{contentId:post,selectedPriceId:price,idempotencyKey:randomUUID()});
+    assert.equal(result.purchase.status,'confirmed');assert.equal(result.checkoutUrl,null);assert.equal(result.paymentSheet,null);
+    const history=await call('/payments/purchases/'+result.purchase.id,privateAuthor.token);
+    assert.equal(history.purchase.status,'confirmed');
+    const pending=randomUUID();
+    await insert('app_purchases',{id:pending,buyer_id:privateAuthor.id,buyer_app_user_id:privateAuthor.id,creator_id:author.id,
+      post_id:post,purchasable_id:item,price_id:price,content_type:'meetup',fulfillment_type:'attendance',item_title:'Historical staging order',
+      price_label:'Admission',quantity:1,unit_amount:1500,total_amount:1500,currency:'USD',status:'payment_pending',idempotency_key:randomUUID()});
+    const denied=await call('/commerce/purchases/'+pending+'/checkout',privateAuthor.token,'POST',{},[409]);
+    assert.equal(denied.code,'COMMERCE_PAYMENTS_UNAVAILABLE');
+    const saved=await call('/payments/purchases/'+pending,privateAuthor.token);
+    assert.equal(saved.purchase.status,'payment_pending');
   });
   const assetID = randomUUID();
   const image = 'https://example.invalid/staging-home-photo.jpg';
@@ -351,6 +374,17 @@ try {
  if (publicationError) throw publicationError;
 } finally {
  worker?.kill('SIGTERM');
+ if(service && homePhotoOnly && users.length === 2) {
+   const buyer=users[1].id;
+   const rights=await req(base+'/rest/v1/app_entitlements?select=id&holder_id=eq.'+buyer,{headers:admin()});
+   const remove=(table,key,id)=>req(base+'/rest/v1/'+table+'?'+key+'=eq.'+id,{method:'DELETE',headers:admin()},[200,204]);
+   for(const e of rights) {
+     await remove('app_commerce_access_events','entitlement_id',e.id);
+     await remove('app_commerce_attendance','entitlement_id',e.id);
+     await remove('app_entitlements','id',e.id);
+   }
+   await remove('app_purchases','buyer_id',buyer);
+ }
  if(service)for(const u of users){
   // Only this run's disposable staging identities and content. Never production.
   for(const [table,filter] of [['app_stories','user_id'],['app_group_messages','sender_id'],['app_group_chat_members','user_id'],['app_group_chats','created_by'],['app_blocks','blocker_id'],['app_blocks','blocked_id'],['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id'],['app_post_interactions','app_user_id'],['app_posts','app_user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
