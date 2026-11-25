@@ -27,7 +27,8 @@ test('club room keeps live message transport and only shows supplied activity', 
 });
 
 test('Home status rail is API-backed, neutral, and masked by fixed controls', () => {
-  assert.match(home, /try await model\.api\.get\("\/statuses"\)/);
+  assert.ok(home.includes('try await model.api.getFresh(isGuest ? "/statuses/public" : "/statuses")'));
+  assert.ok(home.includes('if !isGuest, let cached = await MIRAAppCacheStore.shared.loadDiscoverStories()'));
   assert.ok(home.includes('.accessibilityIdentifier("home.fixed.controls")'));
   assert.match(home, /\.clipped\(\)\s*\.accessibilityIdentifier\("home\.story\.rail"\)/);
   const header = home.slice(home.indexOf('private var homeTopBar'), home.indexOf('private func homeStoryAvatar'));
