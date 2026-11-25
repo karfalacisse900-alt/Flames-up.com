@@ -62,7 +62,21 @@ try {
   await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
  }
  if (homePhotoOnly) {
-  const [author] = users;
+  const [author, privateAuthor] = users;
+  await check('guest Story rail returns only live public personal Stories from public accounts', async () => {
+    await req(base+'/rest/v1/app_users?id=eq.'+privateAuthor.id, {method:'PATCH', headers:admin(),
+      body:JSON.stringify({is_private:true})}, [200,204]);
+    const active = {user_id:author.id, visibility:'public', status:'active', content:'Staging Story',
+      media_type:'text', expires_at:new Date(Date.now()+3600000).toISOString()};
+    const variants = [{}, {visibility:'private'}, {visibility:'followers'}, {metadata:{club_id:randomUUID()}},
+      {user_id:privateAuthor.id}, {expires_at:new Date(Date.now()-1000).toISOString()}];
+    const fixtures = variants.map(v=>({...active,...v,id:randomUUID()}));
+    await insert('app_stories',fixtures);
+    const groups = await req(api+'/statuses/public');
+    const ids = groups.flatMap(g=>g.statuses.map(s=>s.id));
+    assert.deepEqual(fixtures.filter(s=>ids.includes(s.id)).map(s=>s.id),[fixtures[0].id]);
+    await req(api+'/statuses',{},[401]);
+  });
   const assetID = randomUUID();
   const image = 'https://example.invalid/staging-home-photo.jpg';
   const requestID = randomUUID();
@@ -277,7 +291,7 @@ try {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){
   // Only this run's disposable staging identities and content. Never production.
-  for(const [table,filter] of [['app_group_messages','sender_id'],['app_group_chat_members','user_id'],['app_group_chats','created_by'],['app_blocks','blocker_id'],['app_blocks','blocked_id'],['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id'],['app_post_interactions','app_user_id'],['app_posts','app_user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
+  for(const [table,filter] of [['app_stories','user_id'],['app_group_messages','sender_id'],['app_group_chat_members','user_id'],['app_group_chats','created_by'],['app_blocks','blocker_id'],['app_blocks','blocked_id'],['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id'],['app_post_interactions','app_user_id'],['app_posts','app_user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
   await fetch(base+'/rest/v1/app_users?id=eq.'+u.id,{method:'DELETE',headers:admin()});
   await fetch(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()});
  }
