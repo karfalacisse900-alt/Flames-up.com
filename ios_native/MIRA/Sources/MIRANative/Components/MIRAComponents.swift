@@ -1452,6 +1452,7 @@ private struct MIRAResolvedVideoPlayer: View {
       let alreadyOwnsAudio = MIRAPlaybackCoordinator.ownsVideo(player)
       MIRAPlaybackCoordinator.activateVideo(player, id: url)
       if !alreadyOwnsAudio { configureAudioSession() }
+      if !wantsMuted { CaptroStampMusicPlayback.stopActive() }
       player.isMuted = wantsMuted
       player.volume = wantsMuted ? 0 : 1
       player.play()

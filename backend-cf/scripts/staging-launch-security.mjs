@@ -216,6 +216,37 @@ try {
       assert.deepEqual(saved.map(d=>[d.framing.displayAspectRatio,d.framing.cropY]),dimensions.map(d=>[d.framing.displayAspectRatio,d.framing.cropY]));
     }
     console.log('PASS published portrait, square, landscape, crop and mixed carousel framing');
+    await check('published Home music survives feed and detail reads for a second account', async () => {
+      const { tracks } = await call('/music/audius/trending?limit=5', author.token);
+      const track = tracks.find(item => item.track_id && item.title && item.artist);
+      assert.ok(track, 'Audius returned a selectable track');
+      const resolved = await call('/music/audius/stream/'+encodeURIComponent(track.track_id), author.token);
+      const audio = await fetch(resolved.stream_url, {headers:{Range:'bytes=0-511'},signal:AbortSignal.timeout(15000)});
+      assert.ok(audio.ok && audio.headers.get('content-type')?.startsWith('audio/'), 'Audius stream returns audio');
+      await audio.body.cancel();
+      const selection = {audio_provider:'audius',audio_track_id:track.track_id,audio_title:track.title,
+        audio_artist:track.artist,audio_stream_url:resolved.stream_url,audio_start_time:0,audio_duration:15};
+      // The video fixture represents a previously uploaded and approved asset. This
+      // exercises publishing and hydration without provisioning a live Stream asset.
+      const video = {id:randomUUID(),url:'https://example.invalid/staging-composer-clip.mp4'};
+      await insert('app_media_assets',{id:video.id,user_id:author.id,media_type:'video',storage_provider:'test',
+        storage_key:video.id,public_url:video.url,upload_status:'uploaded',moderation_status:'approved'});
+      for (const [type,media,music] of [['image',assets[0],selection],['video',video,selection],['video',video,{}]]) {
+        const posted = await call('/posts',author.token,'POST',{post_type:'general',visibility:'public',
+          content:'Soundtrack fixture',client_request_id:randomUUID(),media_asset_ids:[media.id],
+          media_types:[type],images:[media.url],...music},[200,201]);
+        const detail = await call('/posts/'+posted.id,privateAuthor.token);
+        const feed = await call('/posts/feed?pagination=v2&limit=50',privateAuthor.token);
+        for (const saved of [detail.post ?? detail,feed.posts.find(item=>item.id===posted.id)]) {
+          assert.ok(saved,'Published post appears on both surfaces');
+          assert.equal(saved.audio_track_id || '', music.audio_track_id || '');
+          assert.equal(saved.audio_artist || '', music.audio_artist || '');
+          assert.equal(saved.audio_title || '', music.audio_title || '');
+          assert.equal(saved.media_types[0],type);
+          assert.equal(saved.images[0],media.url);
+        }
+      }
+    });
   } finally {
     for (const asset of assets) {
       assert.ok(asset.key && !asset.key.includes('/'));

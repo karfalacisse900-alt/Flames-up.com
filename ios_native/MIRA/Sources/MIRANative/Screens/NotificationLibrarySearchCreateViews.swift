@@ -1430,6 +1430,8 @@ public struct CreatePostNativeView: View {
             }
             mediaTool("Location", "mappin", enabled: true) { activePostDetailSheet = .location }
               .accessibilityValue(selectedPlace?.displayName ?? broadLocation.label ?? "")
+            mediaTool("Add Music", "music.note", enabled: true) { activePostDetailSheet = .music }
+              .accessibilityValue(selectedAudioTrack?.displayTitle ?? "")
           }
         }
         .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
@@ -1480,17 +1482,36 @@ public struct CreatePostNativeView: View {
       }.padding(.top, 5)
     }
     if !mediaItems.isEmpty { composerPreview }
+    if let track = selectedAudioTrack {
+      HStack {
+        Button { activePostDetailSheet = .music } label: {
+          Label(track.displayTitle + " · " + track.displayArtist, systemImage: "music.note")
+            .font(.subheadline).multilineTextAlignment(.leading)
+        }.accessibilityHint("Change attached music")
+        Button { selectedAudioTrack = nil } label: {
+          Image(systemName: "xmark.circle").frame(width: 44, height: 44)
+        }.accessibilityLabel("Remove attached music")
+      }
+      .buttonStyle(.plain)
+      .captroSoundtrack(track: CaptroPostSoundtrack(track), api: api,
+        active: composerCanPlay && !mediaItems.isEmpty)
+    }
     if let validation = draft.writingValidationMessage { fieldError(validation) }
     if legacyVoiceDraft != nil {
       Text("Your saved voice attachment is retained in the draft and cannot be published.").font(.footnote)
     }
   }
 
+  private var composerCanPlay: Bool {
+    scenePhase == .active && presentation == nil && !isPosting
+  }
+
   private var composerPreview: some View {
     GeometryReader { proxy in
       TabView(selection: $writingMediaIndex) {
         ForEach(Array(mediaItems.enumerated()), id: \.element.localID) { index, item in
-          CaptroPickedMediaPreview(media: item, size: proxy.size)
+          CaptroPickedMediaPreview(media: item, size: proxy.size,
+            shouldPlay: composerCanPlay && writingMediaIndex == index, muted: selectedAudioTrack != nil)
             .clipShape(RoundedRectangle(cornerRadius: 5)).tag(index)
         }
       }.tabViewStyle(.page(indexDisplayMode: .never))
@@ -2027,6 +2048,7 @@ public struct CreatePostNativeView: View {
         address: selectedPlace?.addressText,
         city: selectedPlace?.city ?? (shouldPublishBroadLocation ? broadLocation.city : nil)
       )
+      let music = activityType == nil ? selectedAudioTrack : nil
       let body = CreatePostBody(
         title: draft.structured ? title : "",
         content: postContent,
@@ -2072,14 +2094,14 @@ public struct CreatePostNativeView: View {
         appleVisionLabels: categorySignals.appleVisionLabels.isEmpty ? nil : categorySignals.appleVisionLabels,
         appleVisionCategoryGuess: categorySignals.appleVisionCategoryGuess,
         appleVisionConfidence: categorySignals.appleVisionConfidence,
-        audioProvider: nil,
-        audioTrackId: nil,
-        audioTitle: nil,
-        audioArtist: nil,
-        audioArtworkUrl: nil,
-        audioStreamUrl: nil,
-        audioStartTime: nil,
-        audioDuration: nil,
+        audioProvider: music == nil ? nil : "audius",
+        audioTrackId: music?.resolvedTrackId,
+        audioTitle: music?.displayTitle,
+        audioArtist: music?.displayArtist,
+        audioArtworkUrl: music?.artworkUrl,
+        audioStreamUrl: music?.streamUrl,
+        audioStartTime: music == nil ? nil : 0,
+        audioDuration: music.map { min(max($0.duration ?? 15, 5), 30) },
         voiceAudioId: nil,
         visibility: draft.audience.rawValue,
         clientRequestId: postRequestID,
@@ -2875,14 +2897,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(MIRATheme.Color.textMuted)
                 .textCase(.uppercase)
-              MIRAAudioPreviewButton(
-                api: api,
-                trackId: selectedTrack.resolvedTrackId,
-                title: selectedTrack.displayTitle,
-                artist: selectedTrack.displayArtist,
-                artworkUrl: selectedTrack.artworkUrl,
-                streamUrl: selectedTrack.streamUrl
-              )
+              musicTrackRow(selectedTrack)
             }
           }
 
@@ -3217,8 +3232,10 @@ private struct MIRAAudiusMusicPickerSheet: View {
 
     stopPreview()
     previewLoadingTrackId = trackId
-    defer { previewLoadingTrackId = nil }
-    guard let stream = await resolvePreviewURL(for: track), let url = URL(string: stream) else {
+    let stream = await resolvePreviewURL(for: track)
+    guard previewLoadingTrackId == trackId, !Task.isCancelled else { return }
+    previewLoadingTrackId = nil
+    guard let stream, let url = URL(string: stream), url.scheme == "https" else {
       errorMessage = "Could not preview this track."
       return
     }

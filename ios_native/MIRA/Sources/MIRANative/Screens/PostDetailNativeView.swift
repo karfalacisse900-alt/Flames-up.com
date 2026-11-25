@@ -594,6 +594,7 @@ public struct PostDetailNativeView: View {
               } else if !detailMediaURLs.isEmpty {
                 PostDetailOptimizedMediaCarousel(
                   urls: detailMediaURLs,
+                  api: model.api,
                   post: model.post,
                   mediaSnapshot: model.mediaSnapshot,
                   width: layout.size.width
@@ -876,6 +877,7 @@ public struct PostDetailNativeView: View {
 
 private struct PostDetailOptimizedMediaCarousel: View {
   let urls: [String]
+  let api: MIRAAPIClient
   let post: MIRAPost
   let mediaSnapshot: CaptroPostMediaSnapshot
   let width: CGFloat
@@ -917,6 +919,8 @@ private struct PostDetailOptimizedMediaCarousel: View {
         .tabViewStyle(.page(indexDisplayMode: .never))
       }
     }
+    .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api,
+      active: isVisible && !isMediaViewerPresented && !isVideoPaused && !isMuted)
     .frame(height: currentHeight)
     .accessibilityIdentifier("post.detail.media")
 #if DEBUG
@@ -960,8 +964,9 @@ private struct PostDetailOptimizedMediaCarousel: View {
       }
     }
     .overlay(alignment: .topLeading) {
-      if urls.indices.contains(selectedIndex), isVideo(at: selectedIndex, url: urls[selectedIndex]) {
-        CaptroVideoControls(isPaused: $isVideoPaused, isMuted: $isMuted, surface: "details")
+      if urls.indices.contains(selectedIndex), post.hasAudio || isVideo(at: selectedIndex, url: urls[selectedIndex]) {
+        CaptroVideoControls(isPaused: $isVideoPaused, isMuted: $isMuted, surface: "details",
+          showsPlay: isVideo(at: selectedIndex, url: urls[selectedIndex]), hasMusic: post.hasAudio)
           .padding(12)
       }
     }
@@ -988,7 +993,7 @@ private struct PostDetailOptimizedMediaCarousel: View {
     }
     .task(id: "\(post.id):\(selectedIndex)") { await prefetchNearbyMedia() }
     .fullScreenCover(isPresented: $isMediaViewerPresented) {
-      CaptroFullscreenMediaViewer(urls: urls, post: post, initialIndex: selectedIndex)
+      CaptroFullscreenMediaViewer(urls: urls, post: post, initialIndex: selectedIndex, api: api, muted: $isMuted)
     }
   }
 
@@ -999,7 +1004,7 @@ private struct PostDetailOptimizedMediaCarousel: View {
       size: CGSize(width: width, height: currentHeight), isVideo: isVideo(at: index, url: url),
       placeholderURL: isVideo(at: index, url: url) ? placeholderURL(at: index, mediaURL: url) : nil,
       shouldPlay: isVisible && scenePhase == .active && selectedIndex == index && !isVideoPaused,
-      muted: isMuted, imageDelivery: post.imageDelivery(at: index, dataSaver: false)
+      muted: post.hasAudio || isMuted, imageDelivery: post.imageDelivery(at: index, dataSaver: false)
     )
     .frame(maxWidth: .infinity, maxHeight: .infinity)
 #if DEBUG

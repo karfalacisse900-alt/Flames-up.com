@@ -341,8 +341,7 @@ public struct MIRAPost: Codable, Identifiable, Hashable {
 
   public var hasAudio: Bool {
     (audioProvider?.lowercased() == "audius") &&
-      !(audioTrackId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) &&
-      audioDisplayTitle != nil
+      !(audioTrackId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
   }
 
   public var containsVideoMedia: Bool {

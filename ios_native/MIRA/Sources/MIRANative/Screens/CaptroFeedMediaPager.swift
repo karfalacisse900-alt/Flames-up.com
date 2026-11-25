@@ -31,11 +31,13 @@ struct CaptroMediaPager: View {
       else { stampReading.pausedMediaIDs.remove(currentMediaID) }
     }
   }
+  private var muteKey: String { post.hasAudio ? "music:" + post.id : currentMediaID }
+  private var soundBinding: Binding<Bool> { Binding(get: { isVideoMuted }, set: { isVideoMuted = $0 }) }
   private var isVideoMuted: Bool {
-    get { stampReading.mutedMediaIDs.contains(currentMediaID) }
+    get { stampReading.mutedMediaIDs.contains(muteKey) }
     nonmutating set {
-      if newValue { stampReading.mutedMediaIDs.insert(currentMediaID) }
-      else { stampReading.mutedMediaIDs.remove(currentMediaID) }
+      if newValue { stampReading.mutedMediaIDs.insert(muteKey) }
+      else { stampReading.mutedMediaIDs.remove(muteKey) }
     }
   }
 
@@ -67,6 +69,8 @@ struct CaptroMediaPager: View {
     defer { CaptroScrollWorkMetrics.end("pagerBody", start: work) }
 #endif
     return sizedMedia
+      .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api,
+        active: isAudioActive && !isVideoMuted && !(currentMediaIsVideo && isVideoPaused))
 #if DEBUG
       .overlay(alignment: .topLeading) {
         if CaptroCarouselTraceRecorder.isEnabled {
@@ -106,7 +110,7 @@ struct CaptroMediaPager: View {
       mediaLayers.frame(width: frameSize.width, height: frameSize.height).clipped()
         .overlay(alignment: .bottomLeading) {
           if post.hasAudio {
-            CaptroStampAudio(post: post, api: api, isActive: isAudioActive)
+            CaptroStampAudio(post: post, api: api, isActive: isAudioActive, mediaMuted: soundBinding)
               .padding(8).background(MIRATheme.Color.surface).padding(.leading, 20).padding(.bottom, 64)
           }
         }
@@ -151,10 +155,10 @@ struct CaptroMediaPager: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
 
-        if currentMediaIsVideo {
+        if currentMediaIsVideo || post.hasAudio {
           CaptroVideoControls(
             isPaused: Binding(get: { isVideoPaused }, set: { isVideoPaused = $0 }),
-            isMuted: Binding(get: { isVideoMuted }, set: { isVideoMuted = $0 }), surface: "home")
+            isMuted: soundBinding, surface: "home", showsPlay: currentMediaIsVideo, hasMusic: post.hasAudio)
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -204,7 +208,7 @@ struct CaptroMediaPager: View {
     CaptroPostMediaView(url: url, geometry: post.mediaGeometry(at: index), size: geometry.size,
       isVideo: url.isVideoURL, placeholderURL: url.isVideoURL ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
       shouldPlay: isVideoActive && !isVideoPaused && (showsCoverMediaOnly ? index == 0 : (mediaURLs.count == 1 || selectedMediaIndex == index)),
-      muted: isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
+      muted: post.hasAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
       imageDelivery: post.imageDelivery(at: index, dataSaver: false)
     )
 #if DEBUG
@@ -241,7 +245,7 @@ struct CaptroMediaPager: View {
         maxCaptionLines: [.club, .event, .meetup, .deal].contains(post.captroMediaFeedCardContent.type) ? 3 : 5,
         onOpen: openPostUnlessPeeking)
       if post.hasAudio {
-        CaptroStampAudio(post: post, api: api, isActive: isAudioActive)
+        CaptroStampAudio(post: post, api: api, isActive: isAudioActive, mediaMuted: soundBinding)
           .padding(.horizontal, 14).padding(.bottom, 10)
       }
     }

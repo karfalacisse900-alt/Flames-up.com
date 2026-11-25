@@ -6,13 +6,17 @@ struct CaptroVideoControls: View {
   @Binding var isPaused: Bool
   @Binding var isMuted: Bool
   let surface: String
+  var showsPlay = true
+  var hasMusic = false
 
   var body: some View {
     HStack(spacing: 0) {
-      control(icon: isPaused ? "play.fill" : "pause.fill",
+      if showsPlay {
+        control(icon: isPaused ? "play.fill" : "pause.fill",
         label: isPaused ? "Play video" : "Pause video", id: "play") { isPaused.toggle() }
+      }
       control(icon: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-        label: isMuted ? "Unmute video" : "Mute video", id: "mute") { isMuted.toggle() }
+        label: hasMusic ? (isMuted ? "Unmute music" : "Mute music") : (isMuted ? "Unmute video" : "Mute video"), id: "mute") { isMuted.toggle() }
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("\(surface).video.controls")

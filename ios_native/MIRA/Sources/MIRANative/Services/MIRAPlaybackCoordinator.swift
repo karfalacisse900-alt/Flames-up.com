@@ -12,6 +12,9 @@ public enum MIRAPlaybackCoordinator {
     activeVideoPlayer = player
     activeVideoID = id
   }
+  @MainActor static func silenceVideoForSoundtrack() {
+    activeVideoPlayer?.isMuted = true
+  }
   @MainActor public static func releaseVideo(_ player: AVPlayer) {
     // A stale/offscreen player must stop even after another owner took over.
     player.pause()

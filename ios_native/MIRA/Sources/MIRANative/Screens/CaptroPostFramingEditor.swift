@@ -198,6 +198,8 @@ struct CaptroPostFramingEditor: View {
 struct CaptroPickedMediaPreview: View {
   let media: MIRAPickedMedia
   let size: CGSize
+  var shouldPlay = false
+  var muted = true
   @State private var file: URL?
   @State private var error = false
   @State private var previewID = UUID()
@@ -205,7 +207,7 @@ struct CaptroPickedMediaPreview: View {
     Group {
       if let file {
         CaptroPostMediaView(url: file.absoluteString, geometry: media.postFraming ?? .init(sourceAspectRatio: 0.8),
-          size: size, isVideo: media.kind == .video, shouldPlay: false, writing: media.mediaWriting)
+          size: size, isVideo: media.kind == .video, shouldPlay: shouldPlay, muted: muted, writing: media.mediaWriting)
       } else if error { Text("Couldn’t open media. Return and select it again.").font(.footnote) }
       else { ProgressView() }
     }

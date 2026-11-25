@@ -396,7 +396,7 @@ test('Stamp audio belongs to the visible post, not only to video activation', ()
   assert.match(mainFeed, /isPostActive: isCurrent && !isMediaPlaybackSuppressed/);
   assert.match(postView, /isActive: isPostActive/);
   assert.match(postView, /isAudioActive: isPostActive/);
-  assert.match(mediaPager, /CaptroStampAudio\(post: post, api: api, isActive: isAudioActive\)/);
+  assert.match(mediaPager, /CaptroStampAudio\(post: post, api: api, isActive: isAudioActive, mediaMuted: soundBinding\)/);
   const audio = readIOS('Components/CaptroStampAudio.swift');
   assert.match(audio, /onChange\(of: isActive\)/);
   assert.match(audio, /stopOwnedPlayback\(\)/);

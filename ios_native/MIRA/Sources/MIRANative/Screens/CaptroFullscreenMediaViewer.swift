@@ -9,7 +9,12 @@ struct CaptroFullscreenMediaViewer: View {
   @Environment(\.dismiss) private var dismiss
   @State private var selectedIndex: Int
 
-  init(urls: [String], post: MIRAPost, initialIndex: Int) {
+  let api: MIRAAPIClient
+  @Binding var muted: Bool
+
+  init(urls: [String], post: MIRAPost, initialIndex: Int, api: MIRAAPIClient, muted: Binding<Bool>) {
+    self.api = api
+    _muted = muted
     self.urls = urls
     self.post = post
     _selectedIndex = State(initialValue: min(max(initialIndex, 0), max(urls.count - 1, 0)))
@@ -25,6 +30,7 @@ struct CaptroFullscreenMediaViewer: View {
               url: url,
               isVideo: url.isVideoURL,
               isActive: selectedIndex == index,
+              muted: post.hasAudio,
               size: geometry.size
             )
             .tag(index)
@@ -46,6 +52,13 @@ struct CaptroFullscreenMediaViewer: View {
         .background(MIRATheme.Color.surface.opacity(0.94))
       }
     }
+    .overlay(alignment: .bottomTrailing) {
+      if post.hasAudio {
+        CaptroVideoControls(isPaused: .constant(false), isMuted: $muted, surface: "fullscreen",
+          showsPlay: false, hasMusic: true).padding()
+      }
+    }
+    .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api, active: !muted)
     .accessibilityLabel("Full media viewer")
   }
 }
@@ -54,6 +67,7 @@ private struct CaptroZoomableMedia: View {
   let url: String
   let isVideo: Bool
   let isActive: Bool
+  let muted: Bool
   let size: CGSize
   @State private var scale: CGFloat = 1
   @State private var offset: CGSize = .zero
@@ -66,6 +80,7 @@ private struct CaptroZoomableMedia: View {
       isVideo: isVideo,
       contentMode: .fit,
       shouldPlay: isVideo && isActive,
+      videoMuted: muted,
       maxPixelSize: max(size.width, size.height) * UIScreen.main.scale,
       placeholderColor: MIRATheme.Color.mediaPlaceholder,
       plainBackground: true
