@@ -67,7 +67,7 @@ try {
     await req(base+'/rest/v1/app_users?id=eq.'+privateAuthor.id, {method:'PATCH', headers:admin(),
       body:JSON.stringify({is_private:true})}, [200,204]);
     const active = {user_id:author.id, visibility:'public', status:'active', content:'Staging Story',
-      media_type:'text', expires_at:new Date(Date.now()+3600000).toISOString()};
+      media_type:'text', metadata:{}, expires_at:new Date(Date.now()+3600000).toISOString()};
     const variants = [{}, {visibility:'private'}, {visibility:'followers'}, {metadata:{club_id:randomUUID()}},
       {user_id:privateAuthor.id}, {expires_at:new Date(Date.now()-1000).toISOString()}];
     const fixtures = variants.map(v=>({...active,...v,id:randomUUID()}));
