@@ -91,6 +91,19 @@ try {
         content_type:'club',fulfillment_type:'membership',payment_model:'paid',commerce_class:commerceClass,title:'Payment availability fixture',
         public_data:commerceClass==='outside_app'?{organizerCollectionTime:'at the door'}:{}});
       await insert('app_prices',{id:price,purchasable_id:item,label:'Admission',unit_amount:1500,currency:'USD'});
+      const tea=await call('/tea',privateAuthor.token);
+      const listing=tea.items.find(entry=>entry.destination.id===item);
+      assert.ok(listing,'Viewer can discover the staged paid club');
+      const detail=await call('/tea/activity/'+item,privateAuthor.token);
+      assert.equal(detail.commerce.lowestPrice.unitAmount,1500);
+      if(commerceClass==='outside_app') {
+        assert.equal(listing.collectionPrice,1500);
+        assert.equal(listing.collectionCurrency,'USD');
+        assert.equal(detail.commerce.publicData.organizerCollectionTime,'at the door');
+      } else {
+        assert.equal(listing.onlineUnavailable,true);
+        assert.equal(listing.collectionPrice,undefined);
+      }
       for(const path of ['/commerce/purchases','/payments/create','/checkout/create-payment-intent']) {
         const response=await call(path,privateAuthor.token,'POST',{contentId:post,selectedPriceId:price,idempotencyKey:randomUUID()},[409]);
         assert.equal(response.code,'COMMERCE_PAYMENTS_UNAVAILABLE');
