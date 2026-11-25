@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Baseline verified in release 45530095603. Limit deployment to payment availability and photo framing.
-export const baseline='2c83b4ed07b49e244c4d4262a5c19e2f42da81a6';
-export const precedingVersion='088d22fa-1454-4bed-a668-e0912da894f7';
-export const teaRepairFiles=['backend-cf/src/commerce.ts','backend-cf/src/creator-support.ts','backend-cf/src/index.ts','backend-cf/src/post-media-framing.ts','backend-cf/src/tea.ts'];
+// Baseline verified in release 45714100483. Free actions must not need Stripe for diagnostics.
+export const baseline='a59b64ee0166d93f50eb44f095ee81144d57b3c9';
+export const precedingVersion='91f365e8-a99f-470d-a21e-da2123e89b1c';
+export const teaRepairFiles=['backend-cf/src/index.ts'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');
   if(after) {
