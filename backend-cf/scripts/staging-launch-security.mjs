@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
-import {randomUUID,randomBytes} from 'node:crypto';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -174,12 +174,32 @@ try {
     for (const [index,slides] of [...assets.map(a=>[a]),[assets[0]],assets].entries()) {
       const dimensions=slides.map(a=>({width:a.width,height:a.height,original_width:a.width,original_height:a.height,
         original_aspect_ratio:a.width/a.height,source_orientation:a===assets[0]?6:1,type:'image',framing:{version:2,
-          sourceAspectRatio:a.width/a.height,displayAspectRatio:index===3?1:a.width/a.height,cropX:0.5,cropY:index===3?0.8:0.5}}));
+          mediaId:createHash('sha256').update(a.url.split('?')[0]).digest('hex'),sourceAspectRatio:a.width/a.height,displayAspectRatio:index===3?1:a.width/a.height,cropX:0.5,cropY:index===3?0.8:0.5}}));
       const posted=await call('/posts',author.token,'POST',{post_type:'general',content:'Framing fixture',visibility:'public',
         client_request_id:randomUUID(),images:slides.map(a=>a.url),media_asset_ids:slides.map(a=>a.id),
         media_types:slides.map(()=>'image'),media_dimensions:dimensions},[200,201]);
       const read=await call('/posts/'+posted.id,privateAuthor.token);
-      const saved=read.media_dimensions ?? read.post?.media_dimensions;
+      const post=read.post ?? read;
+      if(index===4) {
+        const seen=new Set();
+        for(const [i,slide] of slides.entries()) {
+          for(const url of [slide.url,post.feed_media_urls?.[i],post.thumbnail_urls?.[i]].filter(Boolean)) {
+            if(seen.has(url))continue;seen.add(url);
+            const parsed=new URL(url);
+            assert.equal(parsed.hostname,'imagedelivery.net');assert.ok(parsed.pathname.includes('/'+slide.key+'/'));
+            const response=await fetch(url,{headers:{Accept:'image/jpeg'},signal:AbortSignal.timeout(30000)});
+            assert.ok(response.ok,'CDN fixture GET HTTP '+response.status);
+            const file=join(dir,'cdn-'+i+'-'+seen.size+'.jpg');
+            await writeFile(file,Buffer.from(await response.arrayBuffer()));
+            const {stdout}=await promisify(execFile)('convert',[file,'-auto-orient','-format','%w %h','info:']);
+            const [w,h]=stdout.trim().split(' ').map(Number);
+            assert.ok(Math.abs(w/h-slide.width/slide.height)<0.01,'Delivery preserves upright aspect ratio');
+          }
+        }
+        console.log('PASS original and returned CDN variants preserve upright dimensions');
+      }
+      const saved=post.media_dimensions;
+      assert.deepEqual(saved.map(d=>d.framing.mediaId),dimensions.map(d=>d.framing.mediaId));
       assert.deepEqual(saved.map(d=>[d.framing.displayAspectRatio,d.framing.cropY]),dimensions.map(d=>[d.framing.displayAspectRatio,d.framing.cropY]));
     }
     console.log('PASS published portrait, square, landscape, crop and mixed carousel framing');

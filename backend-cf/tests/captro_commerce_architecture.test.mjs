@@ -70,6 +70,20 @@ test('creator input preserves type-specific public fields but never accepts priv
   assert.doesNotMatch(JSON.stringify(config), /attacker-controlled|groupChatId/);
 });
 
+test('only seller-confirmed paid physical activities carry collection instructions', () => {
+  for (const contentType of ['club', 'deal', 'event', 'meetup']) {
+    const input = {contentType, title:'Activity', paymentModel:'paid', commerceClass:'outside_app',
+      prices:[{label:'Admission',unitAmount:1500}], publicData:{organizerCollectionTime:'  at entry  '}};
+    const config = value => validateCommerceInput(value, {...baseOptions,postType:contentType});
+    assert.equal(config(input).purchasable.public_data.organizerCollectionTime,'at entry');
+    assert.equal(config(input).prices[0].unit_amount,1500);
+    for (const change of [{paymentModel:'free'}, {commerceClass:'digital'}, {publicData:{}},
+      {publicData:{organizerCollectionTime:'  '}}]) {
+      assert.equal(config({...input,...change}).purchasable.public_data.organizerCollectionTime,undefined);
+    }
+  }
+});
+
 test('free access is truly zero and paid prices cannot be less than fifty cents', () => {
   const free = validateCommerceInput({
     enabled: true,
