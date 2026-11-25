@@ -1206,6 +1206,7 @@ struct StoryViewerNativeView: View {
   let group: MIRAStoryGroup
   let allGroups: [MIRAStoryGroup]
   let api: MIRAAPIClient
+  var isGuest = false
   let onClose: () -> Void
   let onReportStory: (MIRAReportTarget) -> Void
   let onOpenLinkedPost: (String) -> Void
@@ -1268,7 +1269,7 @@ struct StoryViewerNativeView: View {
       onDetails: { showCaptureDetails = true },
       media: storyMediaLayer,
       identity: storyHeader,
-      actions: storyQuickActions
+      actions: Group { if !isGuest { storyQuickActions } }
     )
     .miraStatusBarHidden(true)
     .onAppear {
@@ -1276,7 +1277,7 @@ struct StoryViewerNativeView: View {
       armStoryPlaybackForCurrentStory(reason: "story_view_open")
     }
     .task(id: currentStory?.id) {
-      guard let id = currentStory?.id else { return }
+      guard !isGuest, let id = currentStory?.id else { return }
       let _: EmptyResponse? = try? await api.post("/statuses/\(id)/view", body: EmptyBody())
     }
     .task(id: storyPrewarmTaskID) { await prewarmStoryMediaWindow() }
@@ -1290,7 +1291,7 @@ struct StoryViewerNativeView: View {
     .task(id: currentStory?.id) { await prepareStoryAudioIfNeeded() }
     .task {
       if localStories == nil { localStories = activeGroup.statuses ?? [] }
-      if currentUserId == nil {
+      if !isGuest, currentUserId == nil {
         let me: MIRAUser? = try? await api.get("/auth/me")
         currentUserId = me?.id
       }
@@ -1316,13 +1317,13 @@ struct StoryViewerNativeView: View {
             toggleStoryAudio()
           }
         }
-        if currentUserId != currentStory?.userId {
+        if !isGuest, currentUserId != currentStory?.userId {
           MIRAActionModalButton(title: "Reply privately", systemImage: "bubble.left", staggerIndex: 0) {
             queuedMenuDestination = .reply
             dismissMenu()
           }
         }
-        if currentUserId == currentStory?.userId {
+        if !isGuest, currentUserId == currentStory?.userId {
           MIRAActionModalButton(title: "View viewers", systemImage: "eye", staggerIndex: 0) {
             queuedMenuDestination = .viewers
             dismissMenu()
@@ -1331,7 +1332,7 @@ struct StoryViewerNativeView: View {
             dismissMenu()
             Task { await deleteCurrentStory() }
           }
-        } else {
+        } else if !isGuest {
           MIRAActionModalButton(title: "Report", systemImage: "exclamationmark.triangle", staggerIndex: 0) {
             queuedMenuDestination = .report
             dismissMenu()

@@ -115,7 +115,17 @@ struct CaptroTeaConversationsList: View {
     let visibleRows = rows
     return List {
       if visibleRows.isEmpty {
-        if (model.loading || !activitiesLoaded) && activityError == nil && model.error == nil { ProgressView("Loading Notes…").listRowSeparator(.hidden).accessibilityIdentifier("tea.conversations.loading") }
+        if (model.loading || !model.loaded || !activitiesLoaded) && activityError == nil && model.error == nil {
+          HStack(alignment: .top, spacing: MIRATheme.Layout.avatarGap) {
+            Circle().fill(MIRATheme.Color.hairline).frame(width: MIRATheme.Layout.rowAvatar, height: MIRATheme.Layout.rowAvatar)
+            VStack(alignment: .leading, spacing: 5) {
+              Text("Note title").miraText(.rowTitle)
+              Text("Note preview and author").font(.subheadline)
+            }.redacted(reason: .placeholder)
+          }.padding(.vertical, 8).listRowSeparator(.hidden)
+            .accessibilityElement(children: .ignore).accessibilityLabel("Loading Notes")
+            .accessibilityIdentifier("tea.conversations.loading")
+        }
         else if model.error == nil, model.loaded && activitiesLoaded && model.nextCursor == nil && activityCursor == nil && activityError == nil { Text("No Notes yet. Tap Post to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
       }
       ForEach(visibleRows) { row in

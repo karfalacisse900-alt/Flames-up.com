@@ -50,16 +50,27 @@ import Foundation
     guard reset || nextCursor != nil else { return }
     if reset, !force, let receivedAt, Date().timeIntervalSince(receivedAt) < Self.freshness { return }
     let token = UUID(), owner = scope, expectedRevision = revision
-    let started = Date(), count = items.count, tail = items.last?.id
+    let diskScope = MIRALocalJSONCache.currentScopeIdentifier
+    let diskKey = "timeline.notes.all.v1"
     flightID = token
     let task = Task { [weak self] in
       guard let self else { return }
       loading = true; error = nil
       defer { if flightID == token { loading = false } }
       do {
+        if reset, !loaded, items.isEmpty,
+           let cached = await MIRALocalJSONCache.load(CaptroTeaConversationStore.Listing.self,
+             key: diskKey, maxAge: 86400, expectedScopeIdentifier: diskScope) {
+          guard flightID == token, owner == api.presentationScope, revision == expectedRevision else { return }
+          items = cached.items; nextCursor = cached.cursor; loaded = true
+          if !items.isEmpty { MIRAPerformanceTimeline.markOnce("time_to_first_notes_row", detail: "disk") }
+        }
+        guard flightID == token, owner == api.presentationScope, revision == expectedRevision else { return }
+        let started = Date(), count = items.count, tail = items.last?.id
         let wide = reset && count > 60
         let path = wide ? "/tea/conversations?window=100" : "/tea/conversations" + (!reset && nextCursor != nil ? "?cursor=" + nextCursor! : "")
         var page: CaptroTeaConversationPage<CaptroTeaConversation> = try await api.getFresh(path)
+        let firstPage = page
         var refreshed = page.items, cursors = Set<String>()
         // Revalidate the loaded range before replacing anything, including a
         // page beyond that range when a removed tail no longer exists.
@@ -84,14 +95,21 @@ import Foundation
         nextCursor = page.nextCursor; receivedAt = Date(); loaded = true
         for post in unique { api.teaConversations.signal(for: post).hydrate(post, readStartedAt: started) }
         save()
+        if !items.isEmpty { MIRAPerformanceTimeline.markOnce("time_to_first_notes_row", detail: "network") }
+        if reset {
+          let snapshot = CaptroTeaConversationStore.Listing(items: firstPage.items, cursor: firstPage.nextCursor, receivedAt: Date())
+          await MIRALocalJSONCache.save(snapshot, key: diskKey, expectedScopeIdentifier: diskScope)
+        }
       } catch {
         guard flightID == token, owner == api.presentationScope, revision == expectedRevision,
               !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
         failedReset = reset
         if case MIRAAPIError.server(400, "TEA_DISCUSSION_INVALID", _) = error { nextCursor = nil; receivedAt = nil }
-        if case MIRAAPIError.server(let status, _, _) = error, [401,403,410].contains(status) {
+        if CaptroRefreshFailure.deniesFeedAccess(error) {
           items = []; nextCursor = nil; receivedAt = Date(); loaded = false
           save()
+          await MIRALocalJSONCache.remove(key: diskKey, expectedScopeIdentifier: diskScope)
+          guard flightID == token, owner == api.presentationScope else { return }
         }
         self.error = CaptroRefreshFailure.message(error, content: "Notes", cached: !items.isEmpty)
       }

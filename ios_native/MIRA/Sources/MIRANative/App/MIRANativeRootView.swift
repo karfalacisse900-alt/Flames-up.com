@@ -107,6 +107,7 @@ final class MIRAStartupCoordinator: ObservableObject {
     // Home may hydrate its scoped snapshot while the brief splash is visible.
     // Profile, chat and payment requests belong to their own screens.
     await feedModel.prepareForStartup()
+    Task { await api.teaConversations.notesList().load(reset: true) }
 
     phase = .readyAuthenticated
     isRoutingReady = true
@@ -290,7 +291,9 @@ public struct MIRANativeRootView: View {
       MIRAVideoPrewarmManager.shared.resetForAccountChange()
       MIRAMediaCacheMaintenance.clearMemoryForAccountChange()
       if startup.isRoutingReady {
-        startup.feedModel.resetForAccountChange()
+        if startup.feedModel.preparedScope != api.presentationScope {
+          startup.feedModel.resetForAccountChange()
+        }
         startup.profileModel.resetForAccountChange()
         startup.chatModel.configure(currentUserId: userID ?? "")
         startup.paymentsModel.configure(currentUserId: userID ?? "")
@@ -298,6 +301,7 @@ public struct MIRANativeRootView: View {
           startup.profileModel.primeUser(authSession.user)
           startup.feedModel.configureGuestMode(false)
           Task { await startup.feedModel.prepareForStartup() }
+          Task { await api.teaConversations.notesList().load(reset: true) }
         }
       }
       if userID == nil {
@@ -422,7 +426,7 @@ public struct MIRANativeRootView: View {
           isGuest: authSession.isGuest,
           viewerID: authSession.user?.id,
           inboxModel: startup.chatModel
-        )
+        ).id("home-account-\(authSession.user?.id ?? "guest")")
       }
         .tag(MIRATab.main)
         .tabItem { Label("Home", systemImage: "house.fill") }

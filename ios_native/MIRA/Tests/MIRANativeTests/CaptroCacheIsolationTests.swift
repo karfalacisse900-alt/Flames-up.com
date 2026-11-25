@@ -3,6 +3,27 @@ import UIKit
 @testable import MIRANative
 
 final class CaptroCacheIsolationTests: XCTestCase {
+  func testRestoredFeedSnapshotsAreQuerySpecificAndRetiredOnAccountChange() async {
+    let owner = UUID().uuidString
+    defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
+    MIRALocalJSONCache.setAccountScope(userId: owner)
+    let city = "timeline.activities.v1:brooklyn"
+    let notes = "timeline.notes.all.v1"
+    await MIRALocalJSONCache.save(["club"], key: city)
+    await MIRALocalJSONCache.save(["note"], key: notes)
+    MIRALocalJSONCache.setAccountScope(userId: owner)
+    let retained = await MIRALocalJSONCache.load([String].self, key: notes)
+    let otherCity = await MIRALocalJSONCache.load([String].self, key: "timeline.activities.v1:queens")
+    XCTAssertEqual(retained, ["note"])
+    XCTAssertNil(otherCity)
+    MIRALocalJSONCache.setAccountScope(userId: nil)
+    let guest = await MIRALocalJSONCache.load([String].self, key: notes)
+    XCTAssertNil(guest)
+    MIRALocalJSONCache.setAccountScope(userId: owner)
+    let oldCity = await MIRALocalJSONCache.load([String].self, key: city)
+    XCTAssertNil(oldCity)
+  }
+
   func testHomeAndTeaDraftsRemainSeparateAcrossSaveDiscardAndAccountSwitch() async throws {
     let store = MIRAAppCacheStore()
     let owner = UUID().uuidString

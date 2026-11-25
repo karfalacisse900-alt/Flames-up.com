@@ -1,6 +1,14 @@
 import Foundation
 
 enum CaptroRefreshFailure {
+  static func deniesFeedAccess(_ error: Error) -> Bool {
+    switch error {
+    case MIRAAPIError.server(let status, _, _), MIRAAPIError.badStatus(let status):
+      return [401, 403, 410].contains(status)
+    default: return false
+    }
+  }
+
   static func isCancellation(_ error: Error) -> Bool {
     error is CancellationError || (error as NSError).domain == NSURLErrorDomain && (error as NSError).code == NSURLErrorCancelled
   }

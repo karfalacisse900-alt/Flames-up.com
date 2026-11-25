@@ -78,6 +78,7 @@ struct CaptroMediaPager: View {
       .contentShape(Rectangle())
       .accessibilityElement(children: .contain)
       .onAppear(perform: prefetchCarouselNeighbors)
+      .onChange(of: isAudioActive) { _, _ in prefetchCarouselNeighbors() }
       .onChange(of: mediaURLs) { _, urls in
         if selectedMediaIndex >= urls.count {
           selectedMediaIndex = max(0, urls.count - 1)
@@ -339,19 +340,21 @@ struct CaptroMediaPager: View {
 
   private func prefetchCarouselNeighbors() {
     carouselPrefetchTask?.cancel()
-    guard !showsCoverMediaOnly, mediaURLs.count > 1 else { return }
+    guard MIRAMediaNetworkPolicy.shared.current.permitsPrefetch, isAudioActive, !showsCoverMediaOnly, mediaURLs.count > 1 else { return }
     let selected = min(max(selectedMediaIndex, 0), mediaURLs.count - 1)
     var previews: [String] = []
     var priorityImages: [String] = []
 
     for index in mediaURLs.indices {
-      guard index >= max(0, selected - 1), index <= min(mediaURLs.count - 1, selected + 2) else { continue }
+      guard index >= max(0, selected - 1), index <= min(mediaURLs.count - 1, selected + 1) else { continue }
       let url = mediaURLs[index]
       if url.isVideoURL, let placeholder = mediaPlaceholderURL(for: index, mediaURL: url) {
         previews.append(placeholder)
       }
       if !url.isVideoURL {
-        priorityImages.append(post.imageDelivery(at: index, dataSaver: false)?.display ?? url)
+        let delivery = post.imageDelivery(at: index, dataSaver: false)
+        if let preview = delivery?.preview, preview != delivery?.display { previews.append(preview) }
+        priorityImages.append(delivery?.display ?? url)
         // Only the visible loader falls back; don't prefetch both versions.
       }
     }

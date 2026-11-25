@@ -539,6 +539,7 @@ public struct MIRACachedImage<Content: View, Placeholder: View>: View {
   let animatesNetworkLoad: Bool
   let keepsPreviousImageWhileLoading: Bool
   let allowsRetry: Bool
+  let showsLoadingStatus: Bool
   let statusRect: CGRect?
   let onImageLoaded: (UIImage) -> Void
   let content: (Image) -> Content
@@ -561,6 +562,7 @@ public struct MIRACachedImage<Content: View, Placeholder: View>: View {
     animatesNetworkLoad: Bool = true,
     keepsPreviousImageWhileLoading: Bool = false,
     allowsRetry: Bool = false,
+    showsLoadingStatus: Bool = true,
     statusRect: CGRect? = nil,
     onImageLoaded: @escaping (UIImage) -> Void = { _ in },
     @ViewBuilder content: @escaping (Image) -> Content,
@@ -572,6 +574,7 @@ public struct MIRACachedImage<Content: View, Placeholder: View>: View {
     self.animatesNetworkLoad = animatesNetworkLoad
     self.keepsPreviousImageWhileLoading = keepsPreviousImageWhileLoading
     self.allowsRetry = allowsRetry
+    self.showsLoadingStatus = showsLoadingStatus
     self.statusRect = statusRect
     self.onImageLoaded = onImageLoaded
     self.content = content
@@ -620,7 +623,7 @@ public struct MIRACachedImage<Content: View, Placeholder: View>: View {
           }.buttonStyle(.plain).accessibilityIdentifier("media.image.retry")
         }
       }.padding(10).background(.regularMaterial)
-    } else if uiImage == nil && memoryImageForCurrentURL == nil {
+    } else if showsLoadingStatus && uiImage == nil && memoryImageForCurrentURL == nil {
       ProgressView("Loading image").font(.caption).padding(10).background(.regularMaterial)
         .allowsHitTesting(false).accessibilityIdentifier("media.image.loading")
     }
@@ -934,7 +937,7 @@ public struct RemoteMediaView: View {
           MIRACachedImage(url: networkBudget.reducesData && prefersPreviewForDataSaver ? (resolvedPlaceholderURL ?? url) : url,
             fallbackURLs: [url] + resolvedFallbackURLs + [resolvedPlaceholderURL].compactMap { $0 },
             maxPixelSize: min(maxPixelSize, networkBudget.imagePixelLimit),
-            allowsRetry: true, statusRect: imageStatusRect, onImageLoaded: reportRatio) { image in
+            allowsRetry: true, showsLoadingStatus: !plainBackground, statusRect: imageStatusRect, onImageLoaded: reportRatio) { image in
             image.resizable().aspectRatio(contentMode: contentMode)
           } placeholder: {
             Color.clear
@@ -1009,6 +1012,7 @@ private struct MIRAResolvedVideoPlayer: View {
   @State private var isPlayerReady = false
   @State private var hasPresentedFrame = false
   @State private var globallyPaused = false
+  @State private var manualRetry = 0
   @State private var videoRetryAttempt = 0
   @State private var streamReadyRetryAttempt = 0
   @State private var isOnScreen = false
@@ -1048,11 +1052,16 @@ private struct MIRAResolvedVideoPlayer: View {
       }
 
       if failed {
-        VStack(spacing: 8) {
-          Image(systemName: "play.slash")
-          Text("Video could not play")
-            .font(.system(size: 13, weight: .semibold))
+        Button {
+          videoRetryAttempt = 0
+          streamReadyRetryAttempt = 0
+          manualRetry += 1
+        } label: {
+          Label("Retry video", systemImage: "arrow.clockwise")
+            .font(.caption.weight(.semibold)).frame(minHeight: 44)
         }
+        .buttonStyle(.plain)
+        .accessibilityHint("The video could not play.")
         .foregroundStyle(MIRATheme.Color.textSecondary)
         .padding(12)
         .background(.ultraThinMaterial)
@@ -1115,7 +1124,7 @@ private struct MIRAResolvedVideoPlayer: View {
   }
 
   private var playbackTaskID: String {
-    "\(url)|\(shouldPlay ? "play" : "poster")"
+    "\(url)|\(shouldPlay ? "play" : "poster")|\(manualRetry)"
   }
 
   private var placeholder: some View {

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-struct CaptroTeaDestination: Decodable, Hashable {
+struct CaptroTeaDestination: Codable, Hashable {
   let source: String
   let id: String
 
@@ -11,7 +11,7 @@ struct CaptroTeaDestination: Decodable, Hashable {
   }
 }
 
-struct CaptroTeaEntry: Decodable, Hashable, Identifiable {
+struct CaptroTeaEntry: Codable, Hashable, Identifiable {
   let id, kind, name, status, color, timestamp: String
   var creatorID: String? = nil
   var creatorName: String? = nil
@@ -60,7 +60,7 @@ struct CaptroTeaEntry: Decodable, Hashable, Identifiable {
   }
 }
 
-struct CaptroTeaPage: Decodable {
+struct CaptroTeaPage: Codable {
   let items: [CaptroTeaEntry]
   let nextCursor: String?
 }
@@ -484,8 +484,16 @@ enum CaptroTeaPalette: String {
     let token = UUID(); requestID = token
     let expectedQuery = queryKey
     let owner = api.presentationScope
+    let diskScope = MIRALocalJSONCache.currentScopeIdentifier
+    let diskKey = "timeline.activities.v1:" + city
     error = nil
     defer { if requestID == token { loading = false; requestID = nil } }
+    if reset, !didLoad, entries.isEmpty,
+       let cached = await MIRALocalJSONCache.load(CaptroTeaPage.self, key: diskKey, maxAge: 86400, expectedScopeIdentifier: diskScope) {
+      guard owner == api.presentationScope, requestID == token, queryKey == expectedQuery else { return }
+      entries = cached.items; cursor = cached.nextCursor; didLoad = true
+    }
+    guard owner == api.presentationScope, requestID == token, queryKey == expectedQuery else { return }
     var params: [URLQueryItem] = [URLQueryItem(name: "include_posts", value: "1")]
     if !reset, let cursor { params.append(URLQueryItem(name: "cursor", value: cursor)) }
     if !city.isEmpty { params.append(URLQueryItem(name: "city", value: city)) }
@@ -494,6 +502,7 @@ enum CaptroTeaPalette: String {
     if !params.isEmpty { path.queryItems = params }
     do {
       var result: CaptroTeaPage = try await api.getFresh(path.string ?? "/tea")
+      let firstPage = result
       var refreshed = result.items
       var visited = Set<String>()
       // Refresh the loaded range atomically. Replacing a paged list with only
@@ -517,6 +526,7 @@ enum CaptroTeaPalette: String {
       didLoad = true
       receivedAt = Date()
       if city.isEmpty { api.teaDetails.saveListing(entries, cursor: cursor) }
+      if reset { await MIRALocalJSONCache.save(firstPage, key: diskKey, expectedScopeIdentifier: diskScope) }
     } catch is CancellationError {
     } catch MIRAAPIError.server(_, let code, _) where code == "TEA_INVALID_PAGE" && !reset {
       guard requestID == token, queryKey == expectedQuery else { return }
@@ -524,6 +534,11 @@ enum CaptroTeaPalette: String {
       error = "Refresh Tea to start again."
     } catch {
       guard owner == api.presentationScope, requestID == token, queryKey == expectedQuery, !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
+      if CaptroRefreshFailure.deniesFeedAccess(error) {
+        entries = []; cursor = nil; didLoad = false
+        await MIRALocalJSONCache.remove(key: diskKey, expectedScopeIdentifier: diskScope)
+        guard owner == api.presentationScope, requestID == token else { return }
+      }
       self.error = CaptroRefreshFailure.message(error, content: "activities", cached: !entries.isEmpty)
     }
   }

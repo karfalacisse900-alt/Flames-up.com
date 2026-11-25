@@ -261,8 +261,8 @@ actor MIRAAppCacheStore {
     return scope == MIRALocalJSONCache.currentScopeIdentifier ? active : nil
   }
 
-  func saveDiscoverStories(_ stories: [MIRAStoryGroup]) async {
-    await MIRALocalJSONCache.save(stories, key: CacheKey.discoverStories)
+  func saveDiscoverStories(_ stories: [MIRAStoryGroup], expectedScope: String = MIRALocalJSONCache.currentScopeIdentifier) async {
+    await MIRALocalJSONCache.save(stories, key: CacheKey.discoverStories, expectedScopeIdentifier: expectedScope)
   }
 
   func loadCurrentProfile() async -> MIRAUser? {

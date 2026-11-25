@@ -445,7 +445,7 @@ public final class MIRAAPIClient {
     let discardsConversations = discardsTea && method != "GET" && !path.hasPrefix("/auth") && !personalUtilityDelete
     let discardsPresentations = method != "GET" && (path.contains("/block") || path.contains("/privacy"))
     if discardsPresentations { await presentations.invalidate() }
-    if discardsConversations { await teaConversations.invalidate(); await teaClubs.invalidate() }
+    if discardsConversations { MIRALocalJSONCache.discardTeaFeedSnapshots(); await teaConversations.invalidate(); await teaClubs.invalidate() }
     if changesTea { await teaDetails.invalidate(discard: discardsTea) }
     if changesTea || (method != "GET" && path == "/auth/me") { await presentations.invalidateProfileFreshness() }
     let generation = await (sessionProvider as? MIRAAuthSession)?.sessionGeneration
@@ -485,7 +485,7 @@ public final class MIRAAPIClient {
       if changesTea { await teaDetails.invalidate(discard: discardsTea) }
       if changesTea || (method != "GET" && path == "/auth/me") { await presentations.invalidateProfileFreshness() }
       if discardsPresentations { await presentations.invalidate() }
-      if discardsConversations { await teaConversations.invalidate(); await teaClubs.invalidate() }
+      if discardsConversations { MIRALocalJSONCache.discardTeaFeedSnapshots(); await teaConversations.invalidate(); await teaClubs.invalidate() }
       throw error
     }
     try await validateSessionGeneration(generation)
@@ -494,7 +494,7 @@ public final class MIRAAPIClient {
       if changesTea { await teaDetails.invalidate(discard: discardsTea) }
       if changesTea || (method != "GET" && path == "/auth/me") { await presentations.invalidateProfileFreshness() }
       if discardsPresentations { await presentations.invalidate() }
-      if discardsConversations { await teaConversations.invalidate(); await teaClubs.invalidate() }
+      if discardsConversations { MIRALocalJSONCache.discardTeaFeedSnapshots(); await teaConversations.invalidate(); await teaClubs.invalidate() }
       return try decoder.decode(T.self, from: data)
     } catch {
       // Log the failing field/type, never the response body (which may contain secrets).

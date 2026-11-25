@@ -15,7 +15,7 @@ extension Notification.Name {
   private var applications: [String: CaptroTeaApplicationModel] = [:]
   private var notes: CaptroTeaNotesListModel?
   private var signals: [String: CaptroTeaNoteSignal] = [:]
-  struct Listing {
+  struct Listing: Codable {
     let items: [CaptroTeaConversation]
     let cursor: String?
     let receivedAt: Date

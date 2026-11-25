@@ -133,6 +133,7 @@ final class MainFeedModel: ObservableObject {
     refreshRequested = false
     lastRevalidationAttemptAt = nil
     hasPreparedStartup = false
+    preparedScope = nil
     isLoadingCurrentUser = false
     canLoadMore = true
     isLoading = true
@@ -155,9 +156,12 @@ final class MainFeedModel: ObservableObject {
     resetForAccountChange()
   }
 
+  private(set) var preparedScope: String?
+
   func prepareForStartup() async {
     guard !hasPreparedStartup else { return }
     hasPreparedStartup = true
+    preparedScope = api.presentationScope
     MIRAPerformanceTimeline.mark("home_startup_prepare")
     if !isGuestFeedMode && currentUserId == nil && currentUsername == nil {
       Task { await loadCurrentUserIfNeeded() }
@@ -220,6 +224,11 @@ final class MainFeedModel: ObservableObject {
       guard accountGeneration == generation, requestGeneration == request else { return }
       guard !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
       hasLoadedFreshFeed = false
+      if CaptroRefreshFailure.deniesFeedAccess(error) {
+        posts = []; pendingPosts = []
+        await persistCurrentFeed()
+        guard accountGeneration == generation, requestGeneration == request else { return }
+      }
       if posts.isEmpty { errorMessage = CaptroRefreshFailure.message(error, content: "posts", cached: false) }
       else { refreshError = CaptroRefreshFailure.message(error, content: "posts", cached: true) }
       MIRAPerformanceTimeline.mark("home_feed_page_failed", detail: "first_page")
@@ -241,7 +250,11 @@ final class MainFeedModel: ObservableObject {
     if loaded.isEmpty {
       // A successful empty response is not a network error. Retire stale
       // cached first-page posts instead of leaving deleted content on screen.
-      if userInitiated { posts = [] }
+      posts = []
+      pendingPosts = []
+      canLoadMore = page.hasMore
+      pageCursors[section] = page.nextCursor
+      pageOffsets[section] = 0
       errorMessage = nil
       await persistCurrentFeed()
       return
@@ -290,21 +303,17 @@ final class MainFeedModel: ObservableObject {
     } else {
       var authenticatedCache = await MIRAAppCacheStore.shared.loadFeed()
       if authenticatedCache == nil {
-        authenticatedCache = await MIRALocalJSONCache.load(
+        if let legacy = await MIRALocalJSONCache.load(
           [MIRAPost].self,
           key: legacyFeedCacheKey,
           maxAge: 60 * 60 * 24 * 30
-        )
+        ) { authenticatedCache = await MIRAPostEngagementSync.apply(to: legacy) }
       }
       cached = authenticatedCache
     }
     guard accountGeneration == generation, isGuestFeedMode == guest, let cached else { return }
-    let hydrated: [MIRAPost]
-    if guest { hydrated = cached }
-    else { hydrated = await MIRAPostEngagementSync.apply(to: cached) }
-    guard accountGeneration == generation else { return }
     guard posts.isEmpty, feedSection == .forYou else { return }
-    posts = CaptroFeedReconciliation.unique(hydrated)
+    posts = CaptroFeedReconciliation.unique(cached)
     MIRAPerformanceTimeline.markOnce("time_to_first_real_home_item", detail: "cache")
     errorMessage = nil
     isLoading = false
@@ -1247,6 +1256,7 @@ public struct MainFeedView: View {
           group: group,
           allGroups: homeStories,
           api: model.api,
+          isGuest: isGuest,
           onClose: dismissStory,
           onReportStory: { target in
             queuedStoryReport = target
@@ -1513,18 +1523,21 @@ public struct MainFeedView: View {
     isRefreshingHomeStories = true
     lastHomeStoriesRefreshAttemptAt = Date()
     defer { isRefreshingHomeStories = false }
-    if !isGuest, let profile = await MIRAAppCacheStore.shared.loadCurrentProfile() {
+    let owner = model.api.presentationScope
+    let diskScope = MIRALocalJSONCache.currentScopeIdentifier
+    if !isGuest, let profile = await MIRAAppCacheStore.shared.loadCurrentProfile(), owner == model.api.presentationScope {
       homeAvatarURL = profile.profileImage
     }
-    if let cached = await MIRAAppCacheStore.shared.loadDiscoverStories(), homeStories.isEmpty {
+    if !isGuest, let cached = await MIRAAppCacheStore.shared.loadDiscoverStories(), owner == model.api.presentationScope, homeStories.isEmpty {
       updateHomeStories(cached)
       MIRAPerformanceTimeline.mark("home_stories_visible", detail: "cache")
     }
     do {
-      let fresh: [MIRAStoryGroup] = try await model.api.get("/statuses")
+      let fresh: [MIRAStoryGroup] = try await model.api.getFresh(isGuest ? "/statuses/public" : "/statuses")
+      guard owner == model.api.presentationScope, !Task.isCancelled else { return }
       updateHomeStories(fresh)
       MIRAPerformanceTimeline.mark("home_stories_visible", detail: "server")
-      await MIRAAppCacheStore.shared.saveDiscoverStories(homeStories)
+      if !isGuest { await MIRAAppCacheStore.shared.saveDiscoverStories(homeStories, expectedScope: diskScope) }
     } catch {
       // Preserve only still-valid cached content, never revive expired Stories.
       updateHomeStories(homeStories)

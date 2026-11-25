@@ -368,6 +368,9 @@ public final class MIRAMainThreadStallMonitor {
 }
 
 public enum MIRALocalJSONCache {
+  private static let feedIOLock = NSLock()
+  private static let homeSnapshotKeys = ["native.main.feed.v7.cache_first", "native.main.feed.v7", "native.main.public.feed.v1", "native.discover.stories.v6.cache_first"]
+  private static var feedGeneration = UUID()
   private static let accountScopeKey = "native.cache.account_scope.v1"
 
   // Set synchronously before publishing a new auth state. The scope is part of
@@ -375,7 +378,18 @@ public enum MIRALocalJSONCache {
   // newly signed-in account while asynchronous cleanup is still running.
   public static func setAccountScope(userId: String?) {
     let clean = userId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    UserDefaults.standard.set(clean.isEmpty ? "guest" : "user:\(clean)", forKey: accountScopeKey)
+    let next = clean.isEmpty ? "guest" : "user:\(clean)"
+    feedIOLock.lock()
+    defer { feedIOLock.unlock() }
+    let previous = accountScope
+    guard previous != next else { return }
+    feedGeneration = UUID()
+    UserDefaults.standard.set(next, forKey: accountScopeKey)
+    // Retire only feed snapshots. The previous account's drafts have their own lifecycle.
+    if let folder = timelineDirectory(scope: previous) { try? FileManager.default.removeItem(at: folder) }
+    for key in homeSnapshotKeys {
+      if let file = cacheFileURL(for: key, scope: previous) { try? FileManager.default.removeItem(at: file) }
+    }
   }
 
   private static var accountScope: String {
@@ -423,10 +437,19 @@ public enum MIRALocalJSONCache {
   }
 
   private static func save<T: Encodable>(_ value: T, key: String, scope: String) async {
+    let isFeed = key.hasPrefix("timeline.") || homeSnapshotKeys.contains(key)
+    let generation = feedIOLock.withLock { feedGeneration }
     await Task.detached(priority: .utility) {
-      guard let fileURL = cacheFileURL(for: key, scope: scope) else { return }
       guard let data = try? JSONEncoder().encode(value) else { return }
-      try? data.write(to: fileURL, options: [.atomic])
+      if isFeed {
+        feedIOLock.withLock {
+          guard generation == feedGeneration, scope == accountScope,
+                let file = cacheFileURL(for: key, scope: scope) else { return }
+          try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+      } else if let file = cacheFileURL(for: key, scope: scope) {
+        try? data.write(to: file, options: [.atomic])
+      }
     }.value
   }
 
@@ -469,8 +492,25 @@ public enum MIRALocalJSONCache {
     }.value
   }
 
+  static func discardTeaFeedSnapshots() {
+    feedIOLock.withLock {
+      feedGeneration = UUID()
+      if let folder = timelineDirectory(scope: accountScope) { try? FileManager.default.removeItem(at: folder) }
+    }
+  }
+
+  private static func timelineDirectory(scope: String) -> URL? {
+    let digest = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+    return cacheDirectory()?.appendingPathComponent("timeline-" + digest, isDirectory: true)
+  }
+
   private static func cacheFileURL(for key: String, scope: String) -> URL? {
-    guard let directory = cacheDirectory() else { return nil }
+    guard var directory = cacheDirectory() else { return nil }
+    if key.hasPrefix("timeline.") {
+      guard scope == accountScope, let folder = timelineDirectory(scope: scope) else { return nil }
+      directory = folder
+      try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
     let digest = SHA256.hash(data: Data("\(scope):\(key)".utf8)).map { String(format: "%02x", $0) }.joined()
     return directory.appendingPathComponent("\(digest).json")
   }
