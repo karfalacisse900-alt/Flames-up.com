@@ -292,17 +292,18 @@ actor MIRAAppCacheStore {
     await MIRALocalJSONCache.save(user, key: CacheKey.viewedProfile(userId))
   }
 
-  func loadComments(postId: String) async -> [MIRAComment]? {
-    await MIRALocalJSONCache.load([MIRAComment].self, key: CacheKey.comments(postId), maxAge: shortCacheAge)
+  func loadComments(postId: String, scope: String) async -> [MIRAComment]? {
+    await MIRALocalJSONCache.load([MIRAComment].self, key: CacheKey.comments(postId), maxAge: shortCacheAge,
+                                  expectedScopeIdentifier: scope)
   }
 
-  func saveComments(_ comments: [MIRAComment], postId: String) async {
-    await MIRALocalJSONCache.save(Array(sortComments(comments).prefix(maxCachedComments)), key: CacheKey.comments(postId))
+  func saveComments(_ comments: [MIRAComment], postId: String, scope: String) async {
+    await MIRALocalJSONCache.save(Array(sortComments(comments).prefix(maxCachedComments)),
+                                  key: CacheKey.comments(postId), expectedScopeIdentifier: scope)
   }
 
-  func mergeComments(existing: [MIRAComment], fresh: [MIRAComment]) -> [MIRAComment] {
-    let merged = Dictionary(grouping: existing + fresh, by: \.id).compactMap { $0.value.last }
-    return sortComments(merged)
+  func discardComments(postId: String, scope: String) async {
+    await MIRALocalJSONCache.remove(key: CacheKey.comments(postId), expectedScopeIdentifier: scope)
   }
 
   func loadNotifications() async -> [MIRANotification]? {

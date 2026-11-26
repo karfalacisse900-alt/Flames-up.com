@@ -43,7 +43,7 @@ final class FavoritesTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Photo 2 of 2"].exists)
     XCTAssertEqual(media.frame.minY, frame.minY, accuracy: 1)
     star.tap(); expectLabel("Remove from Favorites", on: star); dismissNotice(app)
-    app.swipeUp(); app.buttons["Favorites"].tap()
+    app.swipeUp(); app.buttons["Saved"].tap()
     XCTAssertTrue(app.buttons["favorites.post.review-post"].waitForExistence(timeout: 5))
     capture(app, "saved-library-synchronized")
   }
@@ -54,7 +54,7 @@ final class FavoritesTests: XCTestCase {
     XCTAssertTrue(star.isEnabled)
     star.tap(); expectLabel("Save to Favorites", on: star)
     XCTAssertFalse(app.buttons["post.detail.options"].exists, "Rapid star taps must not open Details")
-    app.swipeUp(); app.buttons["Favorites"].tap()
+    app.swipeUp(); app.buttons["Saved"].tap()
     XCTAssertTrue(app.buttons["All saved"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["favorites.post.review-post"].exists)
   }
@@ -146,10 +146,47 @@ final class FavoritesTests: XCTestCase {
     XCTAssertEqual(app.buttons["New York"].value as? String,"Selected")
     app.buttons["Cancel"].tap()
     app.swipeUp()
-    XCTAssertTrue(app.buttons["Favorites"].waitForExistence(timeout:5)); app.buttons["Favorites"].tap()
+    XCTAssertTrue(app.buttons["Saved"].waitForExistence(timeout:5)); app.buttons["Saved"].tap()
     XCTAssertTrue(app.buttons["All saved"].waitForExistence(timeout:5))
     capture(app,"favorites-all-saved")
   }
+  func testSavedCollectionCreationAndDeletionKeepsThePost() {
+    let app = launch()
+    let star = app.buttons["favorite.star.review-post"]
+    star.tap()
+    expectLabel("Remove from Favorites", on: star)
+    dismissNotice(app)
+    app.swipeUp()
+    app.buttons["Saved"].tap()
+    XCTAssertTrue(app.navigationBars["Saved"].waitForExistence(timeout: 5))
+    app.buttons["New collection"].tap()
+    let dialog = app.alerts["New collection"]
+    dialog.textFields["Name"].tap()
+    dialog.textFields["Name"].typeText("Studio")
+    dialog.buttons["Save"].tap()
+    XCTAssertTrue(app.buttons["Manage Studio"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.firstMatch.tap()
+    app.swipeDown()
+    star.press(forDuration: 0.7)
+    app.buttons["Studio"].tap()
+    app.buttons["Done"].tap()
+    XCTAssertTrue(star.waitForExistence(timeout: 5))
+    dismissNotice(app)
+    app.swipeUp()
+    app.buttons["Saved"].tap()
+    app.buttons["Collections"].tap()
+    app.buttons["Studio"].tap()
+    XCTAssertTrue(app.buttons["favorites.post.review-post"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.firstMatch.tap()
+    app.buttons["Manage Studio"].tap()
+    app.buttons["Delete collection"].tap()
+    app.buttons["Delete collection"].tap()
+    let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["Manage Studio"])
+    wait(for: [gone], timeout: 5)
+    app.buttons["All saved"].tap()
+    XCTAssertTrue(app.buttons["favorites.post.review-post"].waitForExistence(timeout: 5))
+  }
+
   private func capture(_ app:XCUIApplication,_ name:String) {
     let screenshot=XCTAttachment(screenshot:app.screenshot()); screenshot.name=name+"-native-fixture"; screenshot.lifetime = .keepAlways; add(screenshot)
   }

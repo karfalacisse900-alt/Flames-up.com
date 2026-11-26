@@ -59,9 +59,12 @@ final class NativePolishTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(add.frame.width, 44)
     XCTAssertGreaterThanOrEqual(add.frame.height, 44)
     add.tap()
-    XCTAssertTrue(app.buttons["Close attachments"].exists)
-    capture("chat-attachments-dark-large-text", app)
-    app.buttons["Close attachments"].tap()
+    let cancelPicker = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "Close"])).firstMatch
+    XCTAssertTrue(cancelPicker.waitForExistence(timeout: 5))
+    cancelPicker.tap()
+    XCTAssertTrue(add.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Send message"].exists)
+    XCTAssertFalse(app.buttons["Add photo or video"].exists)
     let field = app.textFields["Message"]
     if field.exists { field.tap(); field.typeText("Draft retained") }
     else {

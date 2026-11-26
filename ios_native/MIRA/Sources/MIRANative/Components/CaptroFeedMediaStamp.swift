@@ -64,7 +64,6 @@ struct CaptroFeedMediaStamp: View {
           .font(.system(size: titleSize, weight: .bold))
           .lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
@@ -94,26 +93,27 @@ struct CaptroFeedMediaStamp: View {
           .padding(.top, metadata.isEmpty ? (clean(content.title) == nil ? 0 : 9) : 9)
           .accessibilityIdentifier("home.post.stamp.caption")
       }
-      let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-        : AnyLayout(HStackLayout(spacing: 6))
-      layout {
-        if let username = clean(content.username) {
-          Button(action: onOpen) {
-            HStack(spacing: 7) {
-              RemoteAvatar(url: content.avatarURL, size: 24)
-              Text(username).font(.system(size: creatorSize, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            }.contentShape(Rectangle())
-          }.buttonStyle(.plain).layoutPriority(1).accessibilityHint("Opens post details")
+      if clean(content.username) != nil || (soundTitle != nil && onSound != nil) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+          : AnyLayout(HStackLayout(spacing: 6))
+        layout {
+          if let username = clean(content.username) {
+            Button(action: onOpen) {
+              HStack(spacing: 7) {
+                RemoteAvatar(url: content.avatarURL, size: 24)
+                Text(username).font(.system(size: creatorSize, weight: .semibold))
+                  .fixedSize(horizontal: false, vertical: true)
+              }.contentShape(Rectangle())
+            }.buttonStyle(.plain).layoutPriority(1).accessibilityHint("Opens post details")
+          }
+          if let soundTitle, let onSound {
+            CaptroSoundLabel(title: soundTitle, open: onSound)
+          }
         }
-        if let soundTitle, let onSound {
-          CaptroSoundLabel(title: soundTitle, open: onSound)
-        }
+        .padding(.top, caption != nil || !metadata.isEmpty || clean(content.title) != nil ? 6 : 0)
       }
-      .padding(.top, caption != nil || !metadata.isEmpty || clean(content.title) != nil ? 11 : 0)
     }
-    .padding(11)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(10)
   }
 
   private var metadata: String { content.homeStampDetails }
@@ -170,7 +170,9 @@ struct CaptroMediaStampLayout: Layout {
     defer { CaptroScrollWorkMetrics.end("stampLayout", start: work) }
 #endif
     let visible = visibleMediaRect ?? CGRect(origin: .zero, size: mediaSize)
-    let size = subviews[1].sizeThatFits(ProposedViewSize(width: stampWidth, height: nil))
+    let naturalWidth = subviews[1].sizeThatFits(.unspecified).width
+    let width = min(stampWidth, ceil(naturalWidth))
+    let size = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
     let overlayTop = max(minimumStampTop, visible.minY + CaptroFeedStampGeometry.originY(mediaHeight: visible.height,
       stampHeight: size.height, clearance: clearance))
     // A short landscape frame or accessibility text must not be buried under
@@ -190,6 +192,6 @@ struct CaptroMediaStampLayout: Layout {
     let visible = visibleMediaRect ?? CGRect(origin: .zero, size: mediaSize)
     subviews[1].place(at: CGPoint(x: bounds.minX + visible.minX + CaptroFeedStampGeometry.leadingInset(width: visible.width),
       y: bounds.minY + stamp.y), anchor: .topLeading,
-      proposal: ProposedViewSize(width: stampWidth, height: stamp.size.height))
+      proposal: ProposedViewSize(stamp.size))
   }
 }

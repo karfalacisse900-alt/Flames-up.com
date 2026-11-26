@@ -8,6 +8,9 @@ import UIKit
   let api: MIRAAPIClient
   let viewerID: String?
   let signIn: () -> Void
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var membershipConfirmed = false
+  @State private var membershipError = false
   @StateObject private var model: CaptroTeaClubModel
   init(entry: CaptroTeaEntry, api: MIRAAPIClient, viewerID: String?, signIn: @escaping () -> Void) {
     self.entry = entry; self.api = api; self.viewerID = viewerID; self.signIn = signIn
@@ -15,19 +18,32 @@ import UIKit
   }
   var body: some View {
     Group {
-      if viewerID == nil || model.denied {
-        CaptroTeaDetailView(entry: entry, api: api, viewerID: viewerID, signIn: signIn)
-      } else if model.club != nil {
+      if membershipConfirmed, model.valid, !model.denied, model.club != nil {
         CaptroTeaClubView(model: model, api: api)
       } else {
-        VStack(alignment: .leading, spacing: 16) {
-          Text(entry.name).font(.title3.bold())
-          if let error = model.error { Text(error); Button("Retry") { Task { await model.load(force: true) } } }
-          else { ProgressView("Opening club") }
-        }.padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          .background(MIRATheme.Color.appBackground)
+        CaptroTeaDetailView(entry: entry, api: api, viewerID: viewerID, signIn: signIn)
+          .safeAreaInset(edge: .bottom) {
+            if membershipError {
+              Button("Retry club access") { Task { await verifyMembership() } }
+                .frame(minHeight: 44).frame(maxWidth: .infinity)
+                .background(MIRATheme.Color.appBackground)
+            }
+          }
       }
-    }.task { if viewerID != nil { await model.load() } }
+    }
+    .task(id: scenePhase == .background) {
+      guard scenePhase != .background else { membershipConfirmed = false; return }
+      await verifyMembership()
+    }
+  }
+
+  private func verifyMembership() async {
+    guard viewerID != nil else { return }
+    membershipError = false
+    await model.load(force: true)
+    guard !Task.isCancelled, scenePhase != .background else { return }
+    membershipConfirmed = model.valid && !model.denied && model.error == nil && model.club != nil
+    membershipError = model.valid && !model.denied && model.error != nil
   }
 }
 

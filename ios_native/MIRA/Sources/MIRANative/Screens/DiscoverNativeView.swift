@@ -1576,17 +1576,34 @@ struct StoryViewerNativeView: View {
 
   private var storyHeader: some View {
     VStack(spacing: 6) {
-      HStack(spacing: 3) {
-        ForEach(Array(order.owners.enumerated()), id: \.element) { index, owner in
-          let fill = CaptroStoryOrder.fill(owner: index, active: order.owners.firstIndex(of: activeGroup.id) ?? 0,
-            story: selectedIndex, count: stories.count, progress: progressID == currentStory?.id ? progress : 0)
-          GeometryReader { proxy in
-            Capsule().fill(Color(white: 0.8)).overlay(alignment: .leading) {
-              Capsule().fill(Color(white: 0.12)).frame(width: proxy.size.width * fill)
+      GeometryReader { bar in
+        let ownerGap = min(6, bar.size.width / CGFloat(max(1, order.owners.count)) / 4)
+        HStack(spacing: ownerGap) {
+          ForEach(Array(order.owners.enumerated()), id: \.element) { index, owner in
+            let count = max(1, order.stories[owner]?.count ?? 1)
+            let fill = CaptroStoryOrder.fill(owner: index, active: order.owners.firstIndex(of: activeGroup.id) ?? 0,
+              story: selectedIndex, count: count, progress: progressID == currentStory?.id ? progress : 0)
+            GeometryReader { segment in
+              Capsule().fill(Color(white: 0.8)).overlay(alignment: .leading) {
+                Capsule().fill(Color(white: 0.12)).frame(width: segment.size.width * fill)
+              }
+              .overlay {
+                if count > 1 {
+                  Canvas { context, size in
+                    let stride = size.width / CGFloat(count)
+                    let gap = min(3, stride / 4)
+                    for boundary in 1..<count {
+                      let cut = CGRect(x: CGFloat(boundary) * stride - gap / 2, y: 0, width: gap, height: size.height)
+                      context.fill(Path(cut), with: .color(.white))
+                    }
+                  }
+                }
+              }
             }
-          }.frame(height: 2)
+          }
         }
       }
+      .frame(height: 2)
       .accessibilityElement(children: .ignore)
       .accessibilityIdentifier("story.accountProgress")
       .accessibilityLabel("\(activeGroup.displayName), Story \(selectedIndex + 1) of \(stories.count)")

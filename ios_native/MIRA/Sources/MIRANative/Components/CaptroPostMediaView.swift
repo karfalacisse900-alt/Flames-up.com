@@ -16,7 +16,7 @@ struct CaptroPostMediaView: View {
   var imageDelivery: CaptroImageDelivery? = nil
   var preparedPreview: UIImage? = nil
   var onDecodedPreview: ((UIImage) -> Void)? = nil
-  var onPreviewReady: (() -> Void)?
+  var onMediaFailure: (() -> Void)?
   var onVideoEnded: (() -> Void)?
 
   var body: some View {
@@ -33,7 +33,7 @@ struct CaptroPostMediaView: View {
         prefersPreviewForDataSaver: imageDelivery?.preview != nil,
         preparedPreview: preparedPreview, onDecodedPreview: onDecodedPreview,
         imageStatusRect: CGRect(x: -source.minX, y: -source.minY, width: viewport.width, height: viewport.height),
-        onVideoEnded: onVideoEnded, onMeasuredRatio: { _ in onPreviewReady?() })
+        onMediaFailure: onMediaFailure, onVideoEnded: onVideoEnded)
         .frame(width: source.width, height: source.height)
         .offset(x: source.minX, y: source.minY)
       if let writing, !writing.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

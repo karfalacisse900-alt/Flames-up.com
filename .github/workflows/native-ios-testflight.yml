@@ -371,6 +371,13 @@ jobs:
             scripts/app-store/check-story-order.swift -o "$RUNNER_TEMP/story-order"
           "$RUNNER_TEMP/story-order"
 
+      - name: Verify Home carousel timing and readiness policy
+        if: ${{ !inputs.configure_only }}
+        run: |
+          xcrun swiftc -parse-as-library ios_native/MIRA/Sources/MIRANative/Components/CaptroCarouselSchedule.swift \
+            scripts/app-store/check-home-carousel.swift -o "$RUNNER_TEMP/home-carousel"
+          "$RUNNER_TEMP/home-carousel"
+
       - name: Verify Home soundtrack boundaries with AVFoundation
         if: ${{ !inputs.configure_only }}
         run: |

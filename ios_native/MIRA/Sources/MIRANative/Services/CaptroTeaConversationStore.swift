@@ -164,6 +164,10 @@ extension Notification.Name {
   private var loadedAt: Date?
   @Published private(set) var contentReady = false
   private var replyLoadedAt: Date?
+  var hasLoadedGeneralReplies: Bool { replyLoadedAt != nil }
+  private var failedReplyReset = true
+  private var failedThreadReset: [String: Bool] = [:]
+  func retryReplies() async { await loadReplies(reset: failedReplyReset || nextCursor == nil, force: true) }
   private var authorLoadedAt: Date?
   private var loadingAuthor = false
   private var threadLoadedAt: [String: Date] = [:]
@@ -184,7 +188,7 @@ extension Notification.Name {
   func clear() {
     invalidated = true; contentReady = false; revision += 1; accessRevision += 1
     viewport.setActive(false)
-    flight?.cancel(); flight = nil; flightID = nil; post = nil; replies = []; draft = ""; loadedAt = nil; replyLoadedAt = nil
+    flight?.cancel(); flight = nil; flightID = nil; post = nil; replies = []; draft = ""; loadedAt = nil; replyLoadedAt = nil; failedThreadReset = [:]
     pendingReply = nil; replyPending = false; requestID = UUID().uuidString; nextCursor = nil
     replyTarget = nil; pendingTarget = nil; collapseThreads(); authorProfile = nil
     threads = [:]; threadCursors = [:]; threadErrors = [:]; loadingThreads = []
@@ -197,7 +201,7 @@ extension Notification.Name {
     if let flight { await flight.value; return }
     if !force, let loadedAt, Date().timeIntervalSince(loadedAt) < 120 {
       // Post freshness is not evidence that replies or author metadata loaded.
-      await loadSupplementary(force: false)
+      await loadReplies(reset: true)
       return
     }
     let expectedRevision = revision
@@ -208,7 +212,7 @@ extension Notification.Name {
       defer { loading = false }
       let interval = MIRAApplePerformanceLogger.beginInterval("tea_detail_read")
       defer { interval.end(status: valid ? "finished" : "discarded") }
-      async let supplementary: Void = loadSupplementary(force: force)
+      async let supplementary: Void = loadReplies(reset: true, force: force)
       do {
         let result: CaptroTeaConversation = try await api.getFresh("/tea/conversations/" + id)
         guard valid, revision == expectedRevision, !Task.isCancelled else { return }
@@ -217,7 +221,7 @@ extension Notification.Name {
         post = result; loadedAt = Date(); contentReady = true
         api.teaConversations.signal(for: result).hydrate(result, readStartedAt: readStarted)
         for group in result.inlineThreads where expandedTargets.contains(group.id) {
-          if previousTargets != (result.replyTargets ?? []) { await loadThread(group, reset: true) }
+          if force || previousTargets != (result.replyTargets ?? []) { await loadThread(group, reset: true) }
         }
       } catch {
         guard valid, revision == expectedRevision, !Task.isCancelled else { return }
@@ -229,17 +233,6 @@ extension Notification.Name {
     let token = UUID()
     flightID = token; flight = task; await task.value
     if flightID == token { flight = nil; flightID = nil }
-  }
-  private func loadSupplementary(force: Bool) async {
-    if valid, post != nil {
-      async let replies: Void = loadReplies(reset: true, force: force)
-      // Author identity is in the post payload. Profile details load only when
-      // needed by the existing profile route, not on every brief app resume.
-      await replies
-      for group in post?.inlineThreads ?? [] where force && expandedTargets.contains(group.id) {
-        await loadThread(group, reset: true)
-      }
-    }
   }
   func loadReplies(reset: Bool, force: Bool = false) async {
     guard valid, post != nil, !loadingReplies, reset || nextCursor != nil else { return }
@@ -270,6 +263,7 @@ extension Notification.Name {
       nextCursor = page.nextCursor; replyLoadedAt = Date()
     } catch {
       guard valid, accessRevision == expectedAccess, !Task.isCancelled else { return }
+      failedReplyReset = reset
       if Self.denied(error) { clear(); self.error = "This post is no longer available." }
       else if case MIRAAPIError.server(400, "TEA_DISCUSSION_INVALID", _) = error {
         nextCursor = nil; replyLoadedAt = nil; replyError = "Refresh replies to continue."
@@ -350,6 +344,10 @@ extension Notification.Name {
       await loadThread(group, reset: true)
     }
   }
+  func retryThread(_ group: CaptroTeaInlineThread) async {
+    await loadThread(group, reset: failedThreadReset[group.id] ?? true)
+  }
+
   func loadThread(_ group: CaptroTeaInlineThread, reset: Bool = false) async {
     let key = group.id
     guard valid, expandedTargets.contains(key), !loadingThreads.contains(key) else { return }
@@ -360,17 +358,27 @@ extension Notification.Name {
     do {
       var path = "/tea/conversations/\(id)/replies?target=" + key
       if !reset, let cursor = threadCursors[key] { path += "&cursor=" + cursor }
-      let page: CaptroTeaConversationPage<CaptroTeaReply> = try await api.getFresh(path)
+      var page: CaptroTeaConversationPage<CaptroTeaReply> = try await api.getFresh(path)
+      var refreshed = page.items
+      let existingCount = threads[key]?.count ?? 0
+      var visited = Set<String>()
+      while reset, refreshed.count < existingCount, let cursor = page.nextCursor {
+        guard valid, expected == accessRevision, epoch == threadEpoch, !Task.isCancelled else { return }
+        guard visited.insert(cursor).inserted else { throw MIRAAPIError.decodingFailed }
+        page = try await api.getFresh(path + "&cursor=" + cursor)
+        refreshed += page.items
+      }
       guard valid, expected == accessRevision, epoch == threadEpoch, !Task.isCancelled else { return }
       var seen = Set(reset ? [] : (threads[key] ?? []).map(\.id))
-      threads[key] = (reset ? [] : threads[key] ?? []) + page.items.filter {
+      threads[key] = (reset ? [] : threads[key] ?? []) + refreshed.filter {
         guard let target = $0.target else { return false }
         return group.contains(target) && seen.insert($0.id).inserted
       }
       threadCursors[key] = page.nextCursor; threadLoadedAt[key] = Date()
     } catch {
       guard valid, expected == accessRevision, epoch == threadEpoch, !Task.isCancelled else { return }
-      if Self.denied(error) { clear() }
+      failedThreadReset[key] = reset
+      if Self.denied(error) { clear(); self.error = "This post is no longer available." }
       else { threadErrors[key] = "Couldn’t load these replies. Try again." }
     }
   }

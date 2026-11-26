@@ -20,6 +20,7 @@ final class CaptroTeaDetailStore {
   private var snapshots: [String: Snapshot] = [:]
   private var flights: [String: Flight] = [:]
   private var latest: [String: UUID] = [:]
+  private var unavailable: [String: Date] = [:]
   private var viewports: [String: CaptroFeedViewport] = [:]
   let listViewport = CaptroFeedViewport()
   struct Listing { let entries: [CaptroTeaEntry]; let cursor: String?; let receivedAt: Date }
@@ -30,6 +31,12 @@ final class CaptroTeaDetailStore {
   init(scope: @escaping () -> String, now: @escaping () -> Date = Date.init,
        fetch: @escaping (String) async throws -> CaptroTeaDetails) {
     self.scope = scope; self.now = now; self.fetch = fetch
+  }
+
+  func wasUnavailable(_ entry: CaptroTeaEntry) -> Bool {
+    synchronizeScope()
+    guard let key = entry.destination.detailPath else { return true }
+    return unavailable[key] != nil
   }
 
   func snapshot(for entry: CaptroTeaEntry) -> CaptroTeaDetails? {
@@ -79,6 +86,7 @@ final class CaptroTeaDetailStore {
         snapshots[key] = nil
         throw MIRAAPIError.decodingFailed
       }
+      unavailable[key] = nil
       snapshots[key] = Snapshot(detail: detail, receivedAt: now())
       // Completion remains available to all subscribers until their resumes finish.
       // A new request uses the fresh snapshot; subsequent force reads get new work.
@@ -96,7 +104,13 @@ final class CaptroTeaDetailStore {
         case MIRAAPIError.badStatus(let code): status = code
         default: status = nil
         }
-        if let status, [401, 403, 404, 410].contains(status) { snapshots[key] = nil }
+        if let status, [401, 403, 404, 410].contains(status) {
+          snapshots[key] = nil
+          unavailable[key] = now()
+          if unavailable.count > 64, let oldest = unavailable.min(by: { $0.value < $1.value })?.key {
+            unavailable[oldest] = nil
+          }
+        }
         if flights[key]?.id == flight.id { flights[key] = nil }
         latest[key] = nil
       }
@@ -132,7 +146,7 @@ final class CaptroTeaDetailStore {
     let current = scope()
     guard current != activeScope else { return }
     for value in flights.values { value.task.cancel() }
-    flights.removeAll(); latest.removeAll(); snapshots.removeAll(); viewports.removeAll(); listing = nil
+    flights.removeAll(); latest.removeAll(); snapshots.removeAll(); unavailable.removeAll(); viewports.removeAll(); listing = nil
     listViewport.select("tea-list:" + current); listViewport.updateOrder([]); listViewport.setActive(false)
     activeScope = current
   }

@@ -111,6 +111,14 @@ struct CaptroTeaConversationsList: View {
       moreActivities: activityCursor != nil && activityError == nil,
       awaitingFirstPage: (!model.loaded && model.error == nil) || (!activitiesLoaded && activityError == nil)).compactMap { byID[$0] }
   }
+  private func prefetchEntries(in rows: [Row]) -> [CaptroTeaEntry] {
+    guard active, scenePhase == .active, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch else { return [] }
+    return Array(rows.prefix(10).compactMap { row -> CaptroTeaEntry? in
+      guard case .listing(let activity) = row, activity.destination.source == "activity" else { return nil }
+      return activity
+    }.prefix(2))
+  }
+
   var body: some View {
     let visibleRows = rows
     return List {
@@ -191,6 +199,15 @@ struct CaptroTeaConversationsList: View {
     }
     .listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden).background(MIRATheme.Color.appBackground)
     .accessibilityIdentifier("tea.conversations.list")
+    .task(id: prefetchEntries(in: visibleRows).map(\.id)) {
+      let candidates = prefetchEntries(in: visibleRows)
+      guard !candidates.isEmpty else { return }
+      do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+      for entry in candidates {
+        guard !Task.isCancelled, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch else { return }
+        _ = try? await api.teaDetails.load(entry)
+      }
+    }
     .task(id: nextDeadline) {
       guard let deadline = nextDeadline else { return }
       do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) }
@@ -413,7 +430,7 @@ struct TeaConversationTime: View {
         TeaReplyGroups(replies: model.replies.filter { $0.target == nil }, viewerID: viewerID, report: reportReply)
           .background(CaptroFeedViewportMarker(owner: model.viewport, postID: "general", feed: "tea:" + model.id).allowsHitTesting(false))
           .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
-        if model.loadingReplies && model.replies.isEmpty { ProgressView("Loading replies").listRowSeparator(.hidden) }
+        if model.loadingReplies && !model.hasLoadedGeneralReplies && model.replies.isEmpty && (post.replyCount ?? 0) > 0 && model.expandedTargets.isEmpty { ProgressView().accessibilityLabel("Loading general replies").listRowSeparator(.hidden) }
         if model.nextCursor != nil {
           Button("More replies") { Task { await model.loadReplies(reset: false) } }.frame(minHeight: 44).disabled(model.loadingReplies)
         }
@@ -421,7 +438,7 @@ struct TeaConversationTime: View {
           VStack(alignment: .leading) {
             Text(error).font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
             Button("Retry") { Task {
-              if model.replySubmissionFailed { await model.sendReply() } else { await model.loadReplies(reset: model.nextCursor == nil, force: true) }
+              if model.replySubmissionFailed { await model.sendReply() } else { await model.retryReplies() }
             } }.frame(minHeight: 44).disabled(model.busy)
           }.listRowSeparator(.hidden)
         }
@@ -578,10 +595,10 @@ struct TeaConversationTime: View {
           TeaReplyGroups(replies: [reply], viewerID: viewerID, report: reportReply)
         }
       }
-      if model.loadingThreads.contains(group.id), (model.threads[group.id] ?? []).isEmpty { ProgressView("Loading replies") }
+      if model.loadingThreads.contains(group.id), model.threads[group.id] == nil { ProgressView("Loading replies") }
       if let error = model.threadErrors[group.id] {
         Text(error).miraText(.metadata)
-        Button("Retry replies") { Task { await model.loadThread(group, reset: true) } }.frame(minHeight: 44)
+        Button("Retry replies") { Task { await model.retryThread(group) } }.frame(minHeight: 44)
       }
       if model.threadCursors[group.id] != nil {
         Button("Load more") { Task { await model.loadThread(group) } }.frame(minHeight: 44)

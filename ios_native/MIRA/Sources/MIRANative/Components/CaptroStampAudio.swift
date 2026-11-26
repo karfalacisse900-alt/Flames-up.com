@@ -51,7 +51,7 @@ struct CaptroStampAudio: View {
   }
 }
 
-struct CaptroPostSoundtrack: Equatable {
+struct CaptroPostSoundtrack: Hashable {
   let id: String
   let postID: String?
   let stream: String?
@@ -102,7 +102,7 @@ private struct CaptroSoundtrackModifier: ViewModifier {
       }
       .task(id: PlaybackRequest(track: requested, retry: retry)) {
         music.stop()
-        if let requested, !Task.isCancelled { await music.start(requested, api: api) }
+        if let requested, !Task.isCancelled { await music.start(requested, api: api, visibleSince: isPostDetail ? nil : CaptroNextSound.visibleSince(requested.postID)) }
       }
       .onDisappear { music.stop() }
       .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackShouldPause)) { note in
@@ -125,7 +125,7 @@ private struct CaptroSoundtrackModifier: ViewModifier {
 
 /// A single silent player can be handed directly to the incoming feed row.
 @MainActor
-private final class CaptroPreparedAudio {
+fileprivate final class CaptroPreparedAudio {
   let player: AVPlayer
   let loop = CaptroMusicLoop()
 
@@ -135,23 +135,30 @@ private final class CaptroPreparedAudio {
   }
 
   static func make(_ track: CaptroPostSoundtrack, api: MIRAAPIClient, buffer: Bool) async throws -> CaptroPreparedAudio {
+    let resolutionStart = ProcessInfo.processInfo.systemUptime
     var stream = track.stream
     if stream?.isEmpty != false, let id = track.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
-      let resolved: MIRAAudiusTrack = try await api.get("/music/audius/stream/\(id)")
+      let resolved: MIRAAudiusTrack = try await api.getFresh("/music/audius/stream/\(id)")
       stream = resolved.streamUrl
     }
     try Task.checkCancellation()
     guard let stream, let url = URL(string: stream), url.scheme == "https" else { throw MIRAAPIError.emptyResponse }
+    logStage("url", since: resolutionStart)
     let audio = CaptroPreparedAudio(url: url)
     do {
       try await audio.loop.prepare(audio.player, start: track.start, duration: track.duration ?? 30,
-        bufferSilently: buffer)
+        bufferSilently: buffer, measured: logStage)
       try Task.checkCancellation()
       return audio
     } catch {
       audio.stop()
       throw error
     }
+  }
+
+  static func logStage(_ name: String, since start: TimeInterval) {
+    let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+    MIRAApplePerformanceLogger.event("music_start_stage", detail: "\(name) \(ms)ms")
   }
 
   func stop() {
@@ -163,33 +170,62 @@ private final class CaptroPreparedAudio {
 
 @MainActor
 enum CaptroNextSound {
-  private static var selection: CaptroPostSoundtrack?
+  fileprivate struct Slot {
+    let started = ProcessInfo.processInfo.systemUptime
+    let task: Task<CaptroPreparedAudio, Error>
+    var ready = false
+    let generation = UUID()
+  }
+  private static var slots: [CaptroPostSoundtrack: Slot] = [:]
   private static var scope: String?
-  private static var preparation: Task<CaptroPreparedAudio, Error>?
+  private static var focusedID: String?
+  private static var focusTime: TimeInterval?
 
+  static func noteFocus(_ id: String?) {
+    guard focusedID != id else { return }
+    focusedID = id
+    focusTime = id == nil ? nil : ProcessInfo.processInfo.systemUptime
+  }
+
+  fileprivate static func visibleSince(_ id: String?) -> TimeInterval? {
+    guard id != nil, id == focusedID else { return nil }
+    return focusTime
+  }
+
+  private static func discard(_ key: CaptroPostSoundtrack) {
+    guard let slot = slots.removeValue(forKey: key) else { return }
+    slot.task.cancel()
+    Task { (try? await slot.task.value)?.stop() }
+  }
   static func clear() {
-    let old = preparation
-    preparation = nil
-    selection = nil
+    for key in Array(slots.keys) { discard(key) }
     scope = nil
-    old?.cancel()
-    if let old { Task { (try? await old.value)?.stop() } }
+    noteFocus(nil)
   }
 
-  static func prepare(_ post: MIRAPost?, api: MIRAAPIClient) {
-    let next = post.flatMap { CaptroPostSoundtrack($0) }
-    guard selection != next || scope != api.presentationScope else { return }
-    clear()
-    guard let next else { return }
-    selection = next
-    scope = api.presentationScope
-    preparation = Task { try await CaptroPreparedAudio.make(next, api: api, buffer: true) }
+  static func prepare(_ posts: [MIRAPost], keeping focused: MIRAPost?, api: MIRAAPIClient) {
+    if scope != api.presentationScope { clear(); scope = api.presentationScope }
+    let wanted = posts.compactMap { CaptroPostSoundtrack($0) }
+    let retained = Set(wanted + [focused.flatMap { CaptroPostSoundtrack($0) }].compactMap { $0 })
+    for key in Array(slots.keys) where !retained.contains(key) { discard(key) }
+    for track in wanted where slots[track] == nil {
+      let slot = Slot(task: Task { try await CaptroPreparedAudio.make(track, api: api, buffer: true) })
+      slots[track] = slot
+      Task {
+        let result = await slot.task.result
+        guard slots[track]?.generation == slot.generation else { return }
+        switch result {
+        case .success: slots[track]?.ready = true
+        case .failure: slots.removeValue(forKey: track)
+        }
+      }
+    }
   }
 
-  fileprivate static func take(_ track: CaptroPostSoundtrack, api: MIRAAPIClient) -> Task<CaptroPreparedAudio, Error>? {
-    guard track == selection, scope == api.presentationScope else { return nil }
-    defer { preparation = nil; selection = nil; scope = nil }
-    return preparation
+  fileprivate static func take(_ track: CaptroPostSoundtrack, api: MIRAAPIClient) -> Slot? {
+    guard scope == api.presentationScope, let slot = slots[track] else { return nil }
+    guard ProcessInfo.processInfo.systemUptime - slot.started < 120 else { discard(track); return nil }
+    return slots.removeValue(forKey: track)
   }
 }
 
@@ -219,7 +255,7 @@ enum CaptroNextSound {
     await start(track, api: api)
   }
 
-  func start(_ track: CaptroPostSoundtrack, api: MIRAAPIClient) async {
+  func start(_ track: CaptroPostSoundtrack, api: MIRAAPIClient, visibleSince: TimeInterval? = nil) async {
     Self.stopActive()
     Self.activeOwner = self
     loading = true; error = nil
@@ -227,21 +263,28 @@ enum CaptroNextSound {
     do {
       let focus = ProcessInfo.processInfo.systemUptime
       let warm = CaptroNextSound.take(track, api: api)
-      pending = warm
+      pending = warm?.task
       var prepared: CaptroPreparedAudio?
-      if let warm { prepared = try? await warm.value }
+      if let warm { prepared = try? await warm.task.value }
       guard current == generation, !Task.isCancelled else { prepared?.stop(); return }
       pending = nil
+      if prepared?.player.currentItem?.status == .failed {
+        prepared?.stop()
+        prepared = nil
+      }
       let reused = prepared != nil
       if prepared == nil { prepared = try await CaptroPreparedAudio.make(track, api: api, buffer: false) }
       guard let prepared else { throw MIRAAPIError.emptyResponse }
       guard current == generation, !Task.isCancelled else { prepared.stop(); return }
       audio = prepared
       MIRAPlaybackCoordinator.silenceVideoForSoundtrack()
+      let sessionStart = ProcessInfo.processInfo.systemUptime
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
       try AVAudioSession.sharedInstance().setActive(true)
+      CaptroPreparedAudio.logStage("session", since: sessionStart)
       let next = prepared.player
       player = next
+      let source = reused ? (warm?.ready == true ? "prepared" : "in_flight") : "cold"
       firstPlayback = true
       statusObservation = next.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
         guard item.status == .failed else { return }
@@ -257,14 +300,19 @@ enum CaptroNextSound {
           if state == .playing, self?.firstPlayback == true {
             self?.firstPlayback = false
             let ms = Int((ProcessInfo.processInfo.systemUptime - focus) * 1000)
-            MIRAApplePerformanceLogger.event("music_focus_to_playing", detail: "\(reused ? "prepared" : "cold") \(ms)ms")
+            MIRAApplePerformanceLogger.event("music_request_to_playing", detail: "\(source) \(ms)ms")
+            if let visibleSince {
+              let elapsed = Int((ProcessInfo.processInfo.systemUptime - visibleSince) * 1000)
+              MIRAApplePerformanceLogger.event("music_focus_to_playing", detail: "\(source) \(elapsed)ms")
+            }
           }
           self?.playing = state == .playing
           self?.loading = state == .waitingToPlayAtSpecifiedRate
         }
       }
       next.isMuted = false
-      next.play(); loading = false
+      if reused { next.playImmediately(atRate: 1) } else { next.play() }
+      loading = false
     } catch {
       guard current == generation else { return }
       stop(); self.error = "Music couldn’t play. Try again."

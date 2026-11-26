@@ -6,7 +6,7 @@ struct CaptroMediaPager: View {
   let post: MIRAPost
   let api: MIRAAPIClient
   let isVideoActive: Bool
-  var isAudioActive = true
+  var isPostActive = true
   @Binding var selectedMediaIndex: Int
   let onOpenPost: () -> Void
   let onSave: () -> Void
@@ -26,7 +26,8 @@ struct CaptroMediaPager: View {
   @State private var isHoldingStamp = false
   @State private var suppressTapAfterStampPeek = false
   @State private var stampTapResetTask: Task<Void, Never>?
-  @State private var carouselPrefetchTask: Task<Void, Never>?
+  @State private var failedCandidates: Set<Int> = []
+  @State private var connected = MIRAMediaNetworkPolicy.shared.current.connected
   private var currentMediaID: String {
     post.mediaIdentity(at: selectedMediaIndex) ?? ""
   }
@@ -76,7 +77,7 @@ struct CaptroMediaPager: View {
 #endif
     return advancingMedia
       .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api,
-        active: isAudioActive && !showsSound && !isVideoMuted && !(currentMediaIsVideo && isVideoPaused))
+        active: isPostActive && !showsSound && !isVideoMuted && !(currentMediaIsVideo && isVideoPaused))
 #if DEBUG
       .overlay(alignment: .topLeading) {
         if CaptroCarouselTraceRecorder.isEnabled {
@@ -88,44 +89,71 @@ struct CaptroMediaPager: View {
       .sheet(isPresented: $showsSound) { CaptroSoundSheet(post: post, api: api) }
       .contentShape(Rectangle())
       .accessibilityElement(children: .contain)
-      .onAppear(perform: prefetchCarouselNeighbors)
-      .onChange(of: isAudioActive) { _, _ in prefetchCarouselNeighbors() }
-      .onChange(of: scenePhase) { _, _ in prefetchCarouselNeighbors() }
       .onChange(of: mediaURLs) { _, urls in
-        prefetchCarouselNeighbors()
-        if selectedMediaIndex >= urls.count {
-          selectedMediaIndex = max(0, urls.count - 1)
-        }
+        if selectedMediaIndex >= urls.count { selectedMediaIndex = max(0, urls.count - 1) }
+        failedCandidates.removeAll()
+        let ids = urls.map { MIRAPost.mediaIdentity($0) }
+        decodedSlides.formIntersection(ids)
+        previews = previews.filter { ids.contains($0.key) }
       }
       .onChange(of: selectedMediaIndex) { _, _ in
-        prefetchCarouselNeighbors()
+        dueSlide = nil
+        failedCandidates.removeAll()
+        let keep = [selectedMediaIndex - 1, selectedMediaIndex, selectedMediaIndex + 1]
+          .compactMap { post.mediaIdentity(at: $0) }
+        previews = previews.filter { keep.contains($0.key) }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: MIRAMediaNetworkPolicy.didChange)) { _ in
+        let nowConnected = MIRAMediaNetworkPolicy.shared.current.connected
+        if nowConnected && !connected { failedCandidates.removeAll() }
+        connected = nowConnected
       }
       .onChange(of: isHoldingStamp) { _, isHidden in
         updateStampPeekTapSuppression(isHidden: isHidden)
       }
       .onDisappear {
-        carouselPrefetchTask?.cancel()
+        previews.removeAll()
         stampTapResetTask?.cancel()
         isHoldingStamp = false
         suppressTapAfterStampPeek = false
       }
   }
 
-  private var autoEnabled: Bool {
-    isAudioActive && !showsSound && !showsCoverMediaOnly && !reduceMotion && scenePhase == .active
-      && selectedMediaIndex + 1 < mediaURLs.count
+  private var schedule: CaptroCarouselSchedule {
+    CaptroCarouselSchedule(index: selectedMediaIndex, count: mediaURLs.count,
+      active: isPostActive && !showsSound && !showsCoverMediaOnly && !reduceMotion && scenePhase == .active,
+      interacting: interacting || isHoldingStamp, video: currentMediaIsVideo, paused: isVideoPaused)
   }
 
   private var photoTimerKey: String? {
-    guard autoEnabled, !currentMediaIsVideo, !interacting, !isHoldingStamp,
-          decodedSlides.contains(currentMediaID) else { return nil }
-    return currentMediaID
+    schedule.startsPhotoClock(rendered: decodedSlides.contains(currentMediaID)) ? currentMediaID : nil
+  }
+
+  private var nextIndex: Int? { schedule.nextCandidate(skipping: failedCandidates) }
+
+  private var destination: Int? {
+    guard let next = nextIndex, let id = post.mediaIdentity(at: next) else { return nil }
+    return schedule.destination(due: dueSlide == currentMediaID, candidate: next, hasPreview: previews[id] != nil)
+  }
+
+  private struct PreviewRequest: Equatable {
+    let current: String
+    let index: Int
+    let source: String
+    let due: Bool
+    let scope: String
+  }
+
+  private var previewRequest: PreviewRequest? {
+    guard let next = nextIndex, let id = post.mediaIdentity(at: next), previews[id] == nil else { return nil }
+    return PreviewRequest(current: currentMediaID, index: next, source: mediaURLs[next],
+      due: dueSlide == currentMediaID, scope: MIRALocalJSONCache.currentScopeIdentifier)
   }
 
   private var advancingMedia: some View {
     sizedMedia
       .background {
-        if autoEnabled {
+        if schedule.enabled {
           CaptroCarouselInteractionMonitor { busy in
             interacting = busy
             if busy && !currentMediaIsVideo { dueSlide = nil }
@@ -138,25 +166,23 @@ struct CaptroMediaPager: View {
         guard !Task.isCancelled, photoTimerKey == id else { return }
         dueSlide = id
       }
-      .onChange(of: canAdvance) { _, ready in
-        guard ready, canAdvance else { return }
+      .task(id: previewRequest) {
+        guard let request = previewRequest else { return }
+        await prepareNext(request)
+      }
+      .onChange(of: destination) { _, next in
+        guard let next, destination == next else { return }
         dueSlide = nil
-        withAnimation(.easeInOut(duration: 0.32)) { selectedMediaIndex += 1 }
+        withAnimation(.easeInOut(duration: 0.32)) { selectedMediaIndex = next }
       }
-      .onChange(of: currentMediaID) { _, _ in dueSlide = nil }
-      .onChange(of: autoEnabled) { _, enabled in
-        if !enabled { dueSlide = nil; interacting = false }
+      .onChange(of: schedule.enabled) { _, enabled in
+        if !enabled {
+          dueSlide = nil
+          interacting = false
+          failedCandidates.removeAll()
+          if !isPostActive { previews.removeAll() }
+        }
       }
-      .onChange(of: mediaURLs) { _, urls in
-        decodedSlides.formIntersection(urls.map { MIRAPost.mediaIdentity($0) })
-      }
-  }
-
-  private var canAdvance: Bool {
-    guard autoEnabled, !interacting, !isHoldingStamp, dueSlide == currentMediaID,
-          !(currentMediaIsVideo && isVideoPaused),
-          let next = post.mediaIdentity(at: selectedMediaIndex + 1) else { return false }
-    return previews[next] != nil
   }
 
   @ViewBuilder
@@ -261,22 +287,26 @@ struct CaptroMediaPager: View {
   private func mediaView(url: String, index: Int) -> some View {
     GeometryReader { geometry in
     CaptroPostMediaView(url: url, geometry: post.mediaGeometry(at: index), size: geometry.size,
-      isVideo: url.isVideoURL, placeholderURL: url.isVideoURL ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
-      shouldPlay: isVideoActive && !showsSound && !isVideoPaused && (showsCoverMediaOnly ? index == 0 : (mediaURLs.count == 1 || selectedMediaIndex == index)),
+      isVideo: post.homeSlideIsVideo(at: index), placeholderURL: post.homeSlideIsVideo(at: index) ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
+      shouldPlay: isVideoActive && !isVideoPaused && !showsSound && (showsCoverMediaOnly ? index == 0 : (mediaURLs.count == 1 || selectedMediaIndex == index)),
       muted: post.suppressesOriginalAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
       imageDelivery: post.imageDelivery(at: index, dataSaver: false),
       preparedPreview: previews[MIRAPost.mediaIdentity(url)],
       onDecodedPreview: { image in
         let id = MIRAPost.mediaIdentity(url)
-        if isAudioActive && index == selectedMediaIndex + 1 && previews[id] == nil {
-          previews[id] = image
+        if mediaURLs.count > 1 {
+          decodedSlides.insert(id)
+          if isPostActive && (nextIndex == index || index == selectedMediaIndex), previews[id] == nil {
+            previews[id] = image
+          }
         }
       },
-      onPreviewReady: {
-        if mediaURLs.count > 1 { decodedSlides.insert(MIRAPost.mediaIdentity(url)) }
+      onMediaFailure: {
+        if schedule.enabled && index == selectedMediaIndex &&
+            (currentMediaIsVideo || !decodedSlides.contains(currentMediaID)) { dueSlide = currentMediaID }
       },
       onVideoEnded: {
-        if autoEnabled && selectedMediaIndex == index { dueSlide = MIRAPost.mediaIdentity(url) }
+        if schedule.enabled && selectedMediaIndex == index { dueSlide = MIRAPost.mediaIdentity(url) }
       }
     )
 #if DEBUG
@@ -347,7 +377,7 @@ struct CaptroMediaPager: View {
 
   private var currentMediaIsVideo: Bool {
     let index = showsCoverMediaOnly ? 0 : selectedMediaIndex
-    return mediaURLs.indices.contains(index) && mediaURLs[index].isVideoURL
+    return post.homeSlideIsVideo(at: index)
   }
 
   private func fittedMediaRect(in frame: CGSize) -> CGRect {
@@ -394,53 +424,52 @@ struct CaptroMediaPager: View {
     let thumbnails = post.thumbnailMediaURLs
     let poster = posters.indices.contains(index) ? posters[index] : nil
     let thumbnail = thumbnails.indices.contains(index) ? thumbnails[index] : nil
-    let candidate = mediaURL.isVideoURL ? (poster ?? thumbnail) : (thumbnail ?? poster)
+    let candidate = post.homeSlideIsVideo(at: index) ? (poster ?? thumbnail) : (thumbnail ?? poster)
     let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let trimmed, !trimmed.isEmpty, trimmed != mediaURL else { return nil }
     return trimmed
   }
 
-  private func mediaFallbackURL(for index: Int, mediaURL: String) -> String? {
-    let originals = post.fallbackMediaURLs
-    guard originals.indices.contains(index) else { return nil }
-    let trimmed = originals[index].trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, trimmed != mediaURL, !trimmed.isVideoURL else { return nil }
-    return trimmed
-  }
-
-  private func prefetchCarouselNeighbors() {
-    carouselPrefetchTask?.cancel()
-    guard isAudioActive, scenePhase == .active, !showsCoverMediaOnly, mediaURLs.count > 1 else {
-      previews.removeAll()
-      return
-    }
-    let next = selectedMediaIndex + 1
-    let nextID = post.mediaIdentity(at: next)
-    let previousID = post.mediaIdentity(at: selectedMediaIndex - 1)
-    previews = previews.filter { $0.key == previousID || $0.key == currentMediaID || $0.key == nextID }
-    guard mediaURLs.indices.contains(next), let nextID, previews[nextID] == nil else { return }
-    let source = mediaURLs[next]
-    let scope = MIRALocalJSONCache.currentScopeIdentifier
-    let delivery = post.imageDelivery(at: next, dataSaver: false)
+  @MainActor private func prepareNext(_ request: PreviewRequest) async {
+    let source = request.source
+    let index = request.index
+    let id = MIRAPost.mediaIdentity(source)
     let budget = MIRAMediaNetworkPolicy.shared.current
+    guard request.due || budget.permitsPrefetch else { return }
+    // Speculation may be cancelled/denied. Once the slide is due it is a visible
+    // request and uses the same bounded pipeline and variants as its renderer.
+    let priority: MIRAImageLoadAdmission.Priority = request.due ? .visible : .prefetch
     let fullPixels = min(MIRAMediaSizing.feedTargetHeight, budget.imagePixelLimit)
-    let poster = mediaPlaceholderURL(for: next, mediaURL: source)
-    carouselPrefetchTask = Task {
-      func image(_ path: String?, pixels: CGFloat) async -> UIImage? {
-        guard !Task.isCancelled, let path, let url = URL(string: path) else { return nil }
-        return await MIRAImageLoadPipeline.shared.image(for: url, maxPixelSize: pixels,
-          expectedScope: scope, priority: .prefetch)?.image
+    func image(_ path: String?, pixels: CGFloat) async throws -> UIImage? {
+      guard !Task.isCancelled, let path, let url = URL(string: path) else { return nil }
+      switch await MIRAImageLoadPipeline.shared.outcome(for: url, maxPixelSize: pixels,
+        expectedScope: request.scope, priority: priority) {
+      case .loaded(let result): return result.image
+      case .failed(let failure) where !failure.permitsFallback: throw failure
+      default: return nil
       }
-      var preview: UIImage?
-      if source.isVideoURL {
-        preview = await image(poster, pixels: MIRAMediaSizing.feedTargetHeight)
+    }
+    // A stalled network decode must not permanently block later playable slides.
+    // Cancellation / a new selection invalidates both the request and its deadline.
+    let deadline = Task { @MainActor in
+      guard request.due else { return }
+      do { try await Task.sleep(for: .seconds(30)) } catch { return }
+      guard request == previewRequest, previews[id] == nil else { return }
+      failedCandidates.insert(index)
+    }
+    defer { deadline.cancel() }
+
+    var preview: UIImage?
+    do {
+      if post.homeSlideIsVideo(at: index) {
+        preview = try await image(mediaPlaceholderURL(for: index, mediaURL: source), pixels: fullPixels)
         if preview == nil, !Task.isCancelled {
           var videoURL = URL(string: source)
           if source.lowercased().hasPrefix("cfstream:") {
             let uid = String(source.dropFirst("cfstream:".count))
             var info = MIRAVideoPrewarmManager.shared.streamInfo(for: source)
             if info == nil { info = try? await MIRAStreamPlaybackResolver.playbackInfo(for: uid).info }
-            preview = await image(info?.thumbnail, pixels: MIRAMediaSizing.feedTargetHeight)
+            preview = try await image(info?.thumbnail, pixels: fullPixels)
             videoURL = info?.hls.flatMap { URL(string: $0) }
           }
           if preview == nil, !Task.isCancelled, let videoURL {
@@ -448,17 +477,36 @@ struct CaptroMediaPager: View {
           }
         }
       } else {
+        let delivery = post.imageDelivery(at: index, dataSaver: false)
         let display = delivery?.display ?? source
-        if let small = delivery?.preview, small != display {
-          preview = await image(small, pixels: budget.reducesData ? fullPixels : min(520, fullPixels))
+        var visited = Set<String>()
+        for path in [delivery?.preview, display, source, delivery?.fallback].compactMap({ $0 }) {
+          guard visited.insert(path).inserted else { continue }
+          let pixels = path == delivery?.preview && !budget.reducesData ? min(520, fullPixels) : fullPixels
+          preview = try await image(path, pixels: pixels)
+          if preview != nil || Task.isCancelled { break }
         }
-        if preview == nil { preview = await image(display, pixels: fullPixels) }
       }
-      guard let preview, !Task.isCancelled, MIRALocalJSONCache.currentScopeIdentifier == scope,
-            selectedMediaIndex + 1 == next, post.mediaIdentity(at: next) == nextID else { return }
-      if previews[nextID] == nil { previews[nextID] = preview }
-      decodedSlides.insert(nextID)
+    } catch { /* Access denied: do not try alternate sources. */ }
+    guard !Task.isCancelled, request == previewRequest, request.scope == MIRALocalJSONCache.currentScopeIdentifier else { return }
+    if let preview {
+      previews[id] = preview
+      decodedSlides.insert(id)
+    } else if request.due {
+      // Manual swiping still exposes each original slide and its Retry. Foreground
+      // demand can try the next item; returning/reconnecting resets this decision.
+      failedCandidates.insert(index)
     }
+  }
+}
+
+extension MIRAPost {
+  func homeSlideIsVideo(at index: Int) -> Bool {
+    let urls = mediaURLs.isEmpty ? feedMediaURLs : mediaURLs
+    guard urls.indices.contains(index) else { return false }
+    let types = mediaTypes?.values ?? []
+    let declared = types.count == urls.count ? types[index] : nil
+    return CaptroCarouselSchedule.isVideo(declared: declared, urlIsVideo: urls[index].isVideoURL)
   }
 }
 
@@ -717,6 +765,7 @@ private struct CaptroCarouselInteractionMonitor: UIViewRepresentable {
           touches.delaysTouchesEnded = false
           touches.update = { [weak self] down, target in self?.touchChanged(down, target: target) }
           scroll.addGestureRecognizer(touches)
+          scroll.panGestureRecognizer.addTarget(self, action: #selector(feedPanChanged(_:)))
           if scroll.isTracking || scroll.isDecelerating || scroll.isDragging {
             Task { @MainActor [weak self] in self?.changed?(true); self?.waitForIdle() }
           }
@@ -727,9 +776,20 @@ private struct CaptroCarouselInteractionMonitor: UIViewRepresentable {
     }
     func detach() {
       settling?.cancel()
+      feed?.panGestureRecognizer.removeTarget(self, action: #selector(feedPanChanged(_:)))
       feed?.removeGestureRecognizer(touches)
       feed = nil
       page = nil
+    }
+    @objc private func feedPanChanged(_ recognizer: UIPanGestureRecognizer) {
+      switch recognizer.state {
+      case .began:
+        settling?.cancel()
+        changed?(true)
+      case .ended, .cancelled, .failed:
+        waitForIdle()
+      default: break
+      }
     }
     private func touchChanged(_ down: Bool, target: UIView?) {
       settling?.cancel()
@@ -743,6 +803,7 @@ private struct CaptroCarouselInteractionMonitor: UIViewRepresentable {
       } else { waitForIdle() }
     }
     private func waitForIdle() {
+      settling?.cancel()
       settling = Task { @MainActor [weak self] in
         repeat {
           do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
@@ -773,6 +834,13 @@ private struct CaptroCarouselInteractionMonitor: UIViewRepresentable {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
       touchesEnded(touches, with: event)
     }
-    override func reset() { super.reset(); fingers.removeAll() }
+    override func reset() {
+      // UIKit may reset a passive recognizer when a scroll/presentation takes
+      // ownership without first delivering touchesEnded. Never latch "busy".
+      let hadTouches = !fingers.isEmpty
+      fingers.removeAll()
+      super.reset()
+      if hadTouches { update?(false, nil) }
+    }
   }
 }

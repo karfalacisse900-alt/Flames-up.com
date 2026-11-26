@@ -133,6 +133,14 @@ enum CaptroTeaPalette: String {
   @State private var choosingCity = false
   @State private var requestID: UUID?
   @State private var citySnapshots: [String: ActivitySnapshot] = [:]
+  @Environment(\.scenePhase) private var listScenePhase
+  @State private var restoredScope: String?
+  private struct ReadingPosition: Codable {
+    var filter, city: String
+    var mixedOrder: [String]
+    var anchor: CaptroFeedViewport.Anchor?
+  }
+
   private struct ActivitySnapshot {
     let entries: [CaptroTeaEntry]
     let cursor: String?
@@ -185,7 +193,13 @@ enum CaptroTeaPalette: String {
         Button("Retry") { Task { await chooseActivity() } }
         Button("Cancel", role: .cancel) {}
       } message: { Text(creationError ?? "") }
-      .task(id: section + queryKey + String(isActive)) {
+      .task(id: api.presentationScope) { await restoreReadingPosition() }
+      .onChange(of: listScenePhase) { _, phase in
+        if phase != .active { saveReadingPosition() }
+      }
+      .onChange(of: isActive) { _, active in if !active { saveReadingPosition() } }
+      .task(id: section + queryKey + String(isActive) + (restoredScope ?? "")) {
+        guard restoredScope == api.presentationScope else { return }
         if isActive, receivedAt.map({ Date().timeIntervalSince($0) >= 30 }) != false {
           await load(reset: true)
         }
@@ -200,7 +214,7 @@ enum CaptroTeaPalette: String {
       } message: { Text("Choose a city for clubs, events and activities. This does not request your precise location or filter conversation posts.") }
       .tint(CaptroTeaStyle.accent)
       .onChange(of: viewerID) { _, _ in
-        requestID = nil; loading = false; citySnapshots = [:]; city = ""; filter = "All"; section = "Conversations"
+        restoredScope = nil; requestID = nil; loading = false; citySnapshots = [:]; city = ""; filter = "All"; section = "Conversations"
         path = NavigationPath(); entries = []; cursor = nil; didLoad = false; receivedAt = nil; created = nil; composing = false
         creatingActivity = nil; pendingNote = false; pendingActivity = nil; createdActivity = nil; activityChoices = []; choosingActivity = false; creationError = nil
         api.teaConversations.invalidate()
@@ -455,6 +469,39 @@ enum CaptroTeaPalette: String {
       .foregroundStyle(MIRATheme.Color.textPrimary)
   }
 
+  private func saveReadingPosition() {
+    guard restoredScope == api.presentationScope else { return }
+    let scope = MIRALocalJSONCache.currentScopeIdentifier
+    let all = section == "Conversations"
+    let anchor = all ? api.teaConversations.listViewport.savedAnchor(for: "tea-list")
+                     : api.teaDetails.listViewport.savedAnchor(for: activityViewportKey)
+    let position = ReadingPosition(filter: filter, city: city,
+      mixedOrder: api.teaConversations.notesList().discovery.committed, anchor: anchor)
+    Task { await MIRALocalJSONCache.save(position, key: "timeline.notes.reading.v1", expectedScopeIdentifier: scope) }
+  }
+
+  private func restoreReadingPosition() async {
+    let owner = api.presentationScope, scope = MIRALocalJSONCache.currentScopeIdentifier
+    guard restoredScope != owner else { return }
+    let saved = await MIRALocalJSONCache.load(ReadingPosition.self, key: "timeline.notes.reading.v1",
+      maxAge: 86400, expectedScopeIdentifier: scope)
+    guard !Task.isCancelled, owner == api.presentationScope else { return }
+    restoredScope = owner
+    guard path.isEmpty, filter == "All", let saved,
+          ["All", "Clubs", "Events", "Activities", "Nearby"].contains(saved.filter),
+          saved.filter != "Nearby" || !saved.city.isEmpty else { return }
+    switchCity(saved.filter == "Nearby" ? saved.city : "")
+    filter = saved.filter
+    section = filter == "All" ? "Conversations" : "Clubs & Events"
+    let model = api.teaConversations.notesList()
+    model.discovery.restore(saved.mixedOrder)
+    model.objectWillChange.send()
+    if let anchor = saved.anchor {
+      if filter == "All" { api.teaConversations.listViewport.restoreSavedAnchor(anchor, for: "tea-list") }
+      else { api.teaDetails.listViewport.restoreSavedAnchor(anchor, for: activityViewportKey) }
+    }
+  }
+
   private func selectFilter(_ item: String) {
     if item == "Nearby" { cityDraft = city; choosingCity = true; return }
     switchCity("")
@@ -512,7 +559,6 @@ enum CaptroTeaPalette: String {
     if !params.isEmpty { path.queryItems = params }
     do {
       var result: CaptroTeaPage = try await api.getFresh(path.string ?? "/tea")
-      let firstPage = result
       var refreshed = result.items
       var visited = Set<String>()
       // Refresh the loaded range atomically. Replacing a paged list with only
@@ -536,7 +582,7 @@ enum CaptroTeaPalette: String {
       didLoad = true
       receivedAt = Date()
       if city.isEmpty { api.teaDetails.saveListing(entries, cursor: cursor) }
-      if reset { await MIRALocalJSONCache.save(firstPage, key: diskKey, expectedScopeIdentifier: diskScope) }
+      await MIRALocalJSONCache.save(CaptroTeaPage(items: entries, nextCursor: cursor), key: diskKey, expectedScopeIdentifier: diskScope)
     } catch is CancellationError {
     } catch MIRAAPIError.server(_, let code, _) where code == "TEA_INVALID_PAGE" && !reset {
       guard requestID == token, queryKey == expectedQuery else { return }
@@ -598,8 +644,9 @@ struct TeaIcon: View {
 
 private struct TeaTimestamp: View {
   let entry: CaptroTeaEntry
+  var showsStatus = true
   var body: some View {
-    if let status = entry.statusLabel {
+    if showsStatus, let status = entry.statusLabel {
       Text(status).font(.caption)
     } else if let date = captroBusinessDate(entry.timestamp) {
       Text(date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
@@ -616,9 +663,10 @@ struct CaptroTeaDetailView: View {
   let signIn: () -> Void
   @State private var detail: CaptroTeaDetails?
   @State private var commerceModel: PostDetailModel?
+  @State private var verified = false
+  @State private var detailRequest: UUID?
   @State private var error: String?
   @State private var unavailable = false
-  @State private var loading = false
   private let viewport: CaptroFeedViewport
   @Environment(\.scenePhase) private var scenePhase
 
@@ -627,7 +675,23 @@ struct CaptroTeaDetailView: View {
     viewport = api.teaDetails.viewport(for: entry)
     let cached = api.teaDetails.snapshot(for: entry)
     _detail = State(initialValue: cached)
+    _unavailable = State(initialValue: api.teaDetails.wasUnavailable(entry))
     _commerceModel = State(initialValue: cached.flatMap { Self.model(for: $0, api: api, viewerID: viewerID) })
+  }
+
+  private var displayedEntry: CaptroTeaEntry {
+    guard let detail else { return entry }
+    var item = detail.item
+    item.creatorName = item.creatorName ?? entry.creatorName
+    item.creatorPhoto = item.creatorPhoto ?? entry.creatorPhoto
+    item.startsAt = detail.commerce?.startsAt ?? item.startsAt ?? entry.startsAt
+    item.expiresAt = detail.commerce?.expiresAt ?? item.expiresAt ?? entry.expiresAt
+    if let description = detail.commerce?.description, !description.isEmpty {
+      item.summary = description
+    } else {
+      item.summary = item.summary ?? entry.summary
+    }
+    return item
   }
 
   private static func model(for detail: CaptroTeaDetails, api: MIRAAPIClient, viewerID: String?) -> PostDetailModel? {
@@ -645,7 +709,7 @@ struct CaptroTeaDetailView: View {
         if unavailable {
           Text("This activity is no longer available.").foregroundStyle(MIRATheme.Color.textSecondary).padding(.top, 12)
         } else if let business = detail?.business {
-          TeaEntityCard(entry: detail?.item ?? entry, location: nil, typeLabel: business.categoryName)
+          TeaEntityCard(entry: displayedEntry, location: nil, typeLabel: business.categoryName, showsStatus: verified)
           VStack(spacing: 0) {
           if !business.pickupAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           Button {
@@ -662,10 +726,10 @@ struct CaptroTeaDetailView: View {
             CaptroBusinessStorefront(api: api, business: business, isGuest: viewerID == nil)
           } label: {
             Text("View Business").modifier(TeaPrimary()).accessibilityIdentifier("tea.business-action")
-          }.buttonStyle(.plain)
+          }.buttonStyle(.plain).disabled(!verified)
         } else if let commerceModel {
-          TeaActivityContent(entry: detail?.item ?? entry, model: commerceModel, viewerID: viewerID, signIn: signIn)
-          if let events = detail?.linkedEvents, !events.isEmpty {
+          TeaActivityContent(entry: displayedEntry, model: commerceModel, verified: verified, viewerID: viewerID, signIn: signIn)
+          if verified, let events = detail?.linkedEvents, !events.isEmpty {
             Text("Club events").font(.headline).accessibilityAddTraits(.isHeader)
             ForEach(events) { event in
               NavigationLink(value: event) { CaptroTeaRow(entry: event) }
@@ -674,12 +738,19 @@ struct CaptroTeaDetailView: View {
             }
           }
         } else {
-          TeaEntityCard(entry: entry, location: nil)
-          if loading { ProgressView("Loading details").padding(.top, 8) }
+          let info = displayedEntry
+          TeaEntityCard(entry: info, location: detail?.commerce?.city, showsStatus: false)
+          if let date = (info.startsAt ?? info.expiresAt).flatMap(captroTeaDate) {
+            TeaFact(symbol: "calendar", value: date.formatted(date: .abbreviated, time: .shortened), palette: .lilac)
+          }
+          if let label = info.paymentLabel { TeaFact(symbol: "ticket", value: label, palette: .sand) }
+          if let location = detail?.commerce?.address ?? detail?.commerce?.locationName {
+            TeaFact(symbol: "location", value: location, palette: .sky)
+          }
         }
-        if let error, !unavailable {
+        if let error {
           Text(error).font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary)
-          Button("Retry") { Task { await load(force: true) } }.frame(minHeight: 44)
+          Button("Retry") { Task { await load() } }.frame(minHeight: 44)
             .accessibilityIdentifier("tea.detail.retry")
         }
       }
@@ -701,26 +772,26 @@ struct CaptroTeaDetailView: View {
     .navigationBarTitleDisplayMode(.inline)
     .miraNavigationSurface()
     .miraHideTabBarOnAppear()
-    .task(id: entry.destination) { await load() }
-    .onAppear { viewport.setActive(true) }
-    .onDisappear { viewport.setActive(false) }
-    .onChange(of: scenePhase) { _, phase in
-      if phase == .active { Task { await load() } }
+    .task(id: scenePhase == .background) {
+      guard scenePhase != .background else { verified = false; return }
+      await load()
     }
-    .refreshable { await load(force: true) }
+    .onAppear { viewport.setActive(true) }
+    .onDisappear { viewport.setActive(false); detailRequest = nil; verified = false }
+    .refreshable { await load() }
     #if DEBUG
     .overlay(alignment: .bottomLeading) { TeaReviewRequestCounter() }
     #endif
   }
 
-  @MainActor private func load(force: Bool = false) async {
-    guard !loading else { return }
-    loading = true
+  @MainActor private func load() async {
+    let token = UUID(), owner = api.presentationScope
+    detailRequest = token
+    verified = false
     error = nil
-    defer { loading = false }
     do {
-      let response = try await api.teaDetails.load(entry, force: force)
-      try Task.checkCancellation()
+      let response = try await api.teaDetails.load(entry, force: true)
+      guard !Task.isCancelled, detailRequest == token, owner == api.presentationScope else { return }
       guard response.item.destination == entry.destination else {
         unavailable = true
         return
@@ -733,14 +804,18 @@ struct CaptroTeaDetailView: View {
       }
       unavailable = false
       detail = response
+      verified = true
     } catch is CancellationError {
-      if !Task.isCancelled && detail == nil { error = "Details changed. Try again." }
+      if !Task.isCancelled && detailRequest == token && detail == nil { error = "Details changed. Try again." }
     } catch MIRAAPIError.server(let status, _, _) where [401, 403, 404, 410].contains(status) {
+      guard detailRequest == token, owner == api.presentationScope else { return }
       detail = nil; commerceModel = nil; unavailable = true
     } catch MIRAAPIError.badStatus(let status) where [401, 403, 404, 410].contains(status) {
+      guard detailRequest == token, owner == api.presentationScope else { return }
       detail = nil; commerceModel = nil; unavailable = true
     } catch {
-      self.error = detail == nil ? "Could not load these details." : "Could not refresh. Showing the last loaded details."
+      guard !Task.isCancelled, detailRequest == token, owner == api.presentationScope else { return }
+      self.error = "Couldn’t verify the latest details."
     }
   }
 }
@@ -748,12 +823,13 @@ struct CaptroTeaDetailView: View {
 private struct TeaActivityContent: View {
   let entry: CaptroTeaEntry
   @ObservedObject var model: PostDetailModel
+  let verified: Bool
   let viewerID: String?
   let signIn: () -> Void
 
   var body: some View {
     if let commerce = model.commerce {
-      TeaEntityCard(entry: entry, location: commerce.city)
+      TeaEntityCard(entry: entry, location: commerce.city, showsStatus: verified)
       VStack(spacing: 0) {
       if let schedule = commerce.scheduleLabel {
         TeaFact(symbol: "calendar", value: schedule, palette: .lilac)
@@ -765,10 +841,10 @@ private struct TeaActivityContent: View {
         let label = commerce.prices.count > 1 ? "From \(amount)" : (entry.kind == "event" ? "\(amount) Entry" : amount)
         TeaFact(symbol: "ticket", value: commerce.collectionTime == nil ? label : (commerce.listingPrice ?? label), palette: .sand)
       }
-      if commerce.joinedCount > 0 && ["event", "meetup", "club"].contains(entry.kind) {
+      if verified && commerce.joinedCount > 0 && ["event", "meetup", "club"].contains(entry.kind) {
         TeaFact(symbol: "person.3.fill", value: "\(commerce.joinedCount.formatted()) \(entry.kind == "club" ? "joined" : "going")", palette: .sky)
       }
-      if let remaining = commerce.remaining {
+      if verified, let remaining = commerce.remaining {
         TeaFact(symbol: "number", value: remaining == 0 ? "Sold out" : "\(remaining) spots left", palette: .sage)
       }
       if let location = commerce.address ?? commerce.locationName, !location.isEmpty {
@@ -786,25 +862,27 @@ private struct TeaActivityContent: View {
       }
       }
       .overlay(alignment: .bottom) { Rectangle().fill(MIRATheme.Color.divider).frame(height: 0.5).accessibilityHidden(true) }
-      if viewerID == nil && commerce.isPaid {
-        Text(commerce.paymentNotice(organizer: model.post.userFullName ?? "The organizer"))
-          .font(.subheadline).foregroundStyle(.secondary)
-      } else if viewerID == nil {
-        Button("Sign in to continue", action: signIn)
-          .buttonStyle(.plain)
-          .modifier(TeaPrimary())
-      } else {
-        CaptroCommerceDetailSection(model: model, teaStyle: true)
-          .sheet(item: $model.paymentConfiguration, onDismiss: refreshCheckout) { configuration in
-            if let purchase = model.commercePurchase {
-              CaptroPaymentSheetView(api: model.api, configuration: configuration, purchase: purchase)
+      if verified {
+        if viewerID == nil && commerce.isPaid {
+          Text(commerce.paymentNotice(organizer: model.post.userFullName ?? "The organizer"))
+            .font(.subheadline).foregroundStyle(.secondary)
+        } else if viewerID == nil {
+          Button("Sign in to continue", action: signIn)
+            .buttonStyle(.plain)
+            .modifier(TeaPrimary())
+        } else {
+          CaptroCommerceDetailSection(model: model, teaStyle: true)
+            .sheet(item: $model.paymentConfiguration, onDismiss: refreshCheckout) { configuration in
+              if let purchase = model.commercePurchase {
+                CaptroPaymentSheetView(api: model.api, configuration: configuration, purchase: purchase)
+              }
             }
-          }
-          .sheet(item: $model.checkoutDestination, onDismiss: refreshCheckout) { destination in
-            CaptroCheckoutBrowser(url: destination.url).ignoresSafeArea()
-          }
+            .sheet(item: $model.checkoutDestination, onDismiss: refreshCheckout) { destination in
+              CaptroCheckoutBrowser(url: destination.url).ignoresSafeArea()
+            }
+        }
       }
-      if !commerce.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if entry.summary?.isEmpty != false, !commerce.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         Divider().padding(.top, 6)
         Text("Details").miraText(.rowTitle).accessibilityAddTraits(.isHeader)
         Text(commerce.description).miraText(.body)
@@ -819,18 +897,28 @@ private struct TeaEntityCard: View {
   let entry: CaptroTeaEntry
   let location: String?
   var typeLabel: String? = nil
+  var showsStatus = true
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(alignment: .center, spacing: 8) {
-        title.fixedSize(horizontal: true, vertical: false)
-        Spacer(minLength: 2)
-        TeaTimestamp(entry: entry)
+    VStack(alignment: .leading, spacing: 8) {
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .center, spacing: 8) {
+          title.fixedSize(horizontal: true, vertical: false)
+          Spacer(minLength: 2)
+          TeaTimestamp(entry: entry, showsStatus: showsStatus)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+          title
+          TeaTimestamp(entry: entry, showsStatus: showsStatus)
+        }.frame(maxWidth: .infinity, alignment: .leading)
       }
-      VStack(alignment: .leading, spacing: 8) {
-        title
-        TeaTimestamp(entry: entry)
-      }.frame(maxWidth: .infinity, alignment: .leading)
+      if let creator = entry.creatorName {
+        HStack(spacing: 8) {
+          CaptroTeaIdentity(name: creator, photo: entry.creatorPhoto, size: 28)
+          Text(creator).miraText(.metadata)
+        }
+      }
+      if let summary = entry.summary, !summary.isEmpty { Text(summary).miraText(.body) }
     }
     .foregroundStyle(MIRATheme.Color.textPrimary)
     .padding(.vertical, 10)

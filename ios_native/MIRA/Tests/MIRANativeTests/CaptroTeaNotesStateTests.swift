@@ -27,6 +27,16 @@ import XCTest
     .init(id: id, created: .distantPast, score: score, creatorID: author, isActivity: activity)
   }
 
+  func testReopenRestoresMixedOrderAsEachScopedCacheArrives() {
+    let rank = CaptroTeaDiscoveryRanking()
+    let a = candidate("note-a", "a", 1), b = candidate("note-b", "b", 2)
+    let club = candidate("club", "c", 8, activity: true)
+    rank.restore(["note-a", "club", "removed", "note-b"])
+    XCTAssertEqual(rank.order([b, a], freeze: true, awaitingFirstPage: true), ["note-a", "note-b"])
+    XCTAssertEqual(rank.order([club, b, a], freeze: true), ["note-a", "club", "note-b"])
+    XCTAssertEqual(rank.order([b, a], freeze: true), ["note-a", "note-b"])
+  }
+
   func testClusterOfThreeClubsAndMeetupLooksAheadAcrossPages() {
     let rank = CaptroTeaDiscoveryRanking()
     let activities = [candidate("club1", "christopher", 20, activity: true),

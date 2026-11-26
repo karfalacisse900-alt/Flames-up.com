@@ -44,6 +44,17 @@ test('Home post anatomy ends at the photograph and Captro stamp', () => {
   assert.doesNotMatch(mediaPager, /CaptroGuideOverlay|CaptroCapturedStamp/);
 });
 
+test('Home measures short stamps at their intrinsic width and wraps longer stamps within the existing width cap', () => {
+  const card = mediaStamp.slice(mediaStamp.indexOf('private var card: some View'), mediaStamp.indexOf('private var metadata:'));
+  const layout = mediaStamp.slice(mediaStamp.indexOf('struct CaptroMediaStampLayout: Layout'));
+  assert.doesNotMatch(card, /Spacer\(|\.frame\((width: stampWidth|maxWidth: \.infinity)/);
+  assert.match(layout, /let naturalWidth = subviews\[1\]\.sizeThatFits\(\.unspecified\)\.width/);
+  assert.match(layout, /let width = min\(stampWidth, ceil\(naturalWidth\)\)/);
+  assert.match(layout, /let size = subviews\[1\]\.sizeThatFits\(ProposedViewSize\(width: width, height: nil\)\)/);
+  assert.match(layout, /subviews\[1\]\.place\([\s\S]*?proposal: ProposedViewSize\(stamp\.size\)\)/);
+  assert.match(layout, /subviews\[0\]\.place\([\s\S]*?proposal: ProposedViewSize\(mediaSize\)\)/);
+});
+
 test('Home filters media presentation while retaining stored structured posts and raw pagination', () => {
   assert.doesNotMatch(mainFeed, /photoFeedPosts/);
   homeMediaPresentation(mainFeed);
@@ -107,7 +118,15 @@ test('Moment details keep full writing below clean media without duplicating Cov
   assert.match(momentDetail, /expanded: true, showsProfileRow: false/);
   assert.match(momentDetail, /if post\.captroStampKind != \.social/);
   assert.match(detail, /fullDescription[\s\S]*?Group \{/);
-  assert.match(detail, /struct CaptroDetailMediaWriting/);
+  const detailsPager = readIOS('Screens/PostDetailNativeView.swift');
+  const postDetails = readIOS('Models/CaptroPostDetails.swift');
+  assert.match(mediaPager, /writing: post\.mediaWriting\(at: index\)/);
+  assert.match(detailsPager, /CaptroPostMediaView\(/);
+  assert.doesNotMatch(detailsPager, /\bwriting: post\.mediaWriting|CaptroMediaWritingLayer\(/);
+  assert.match(postDetails, /guard isCoverPost, !text\.isEmpty else \{ return false \}/);
+  assert.match(postDetails, /return repeatsCoverWriting\(value\) \? "" : value/);
+  assert.match(momentDetail, /!post\.repeatsCoverWriting\(title\)/);
+  assert.match(detail, /if !post\.detailCaption\.isEmpty \{\s*Text\(post\.detailCaption\)/);
   assert.doesNotMatch(commerce, /CaptroEditorialOverlayCard\(/);
   const textOnly = postView.slice(postView.indexOf('if !post.feedMediaURLs.isEmpty'), postView.indexOf('private func structuredStamp'));
   assert.match(textOnly, /structuredStamp\(maxBodyLines: 3\)/);
@@ -118,11 +137,14 @@ test('Moment details keep full writing below clean media without duplicating Cov
   assert.doesNotMatch(adapter, /captroTextOnlyCardContent/);
 });
 
-test('Moment writing and real audio controls stay inside the Stamp surface', () => {
+test('Home music stamp opens Sound from the creator row and keeps playback separate', () => {
   assert.match(editorialCard, /content\.type == \.moment/);
   assert.match(editorialCard, /!condensed \|\| content\.type == \.moment \|\| expanded/);
   assert.match(postView, /CaptroStampAudio\(post: post, api: api, isActive:/);
-  assert.match(mediaPager, /CaptroStampAudio\(post: post, api: api, isActive:/);
+  assert.match(mediaStamp, /if let soundTitle, let onSound \{\s*CaptroSoundLabel\(title: soundTitle, open: onSound\)/);
+  assert.match(mediaPager, /soundTitle: post\.hasAudio \? post\.audioDisplayTitle \?\? "Music" : nil,\s*onSound: openSound/);
+  assert.match(mediaPager, /\.sheet\(isPresented: \$showsSound\) \{ CaptroSoundSheet\(post: post, api: api\)/);
+  assert.doesNotMatch(mediaPager, /CaptroStampAudio\(/);
   const audio = readIOS('Components/CaptroStampAudio.swift');
   assert.doesNotMatch(audio, /CaptroCompactVoicePlayer|CaptroVoicePlaybackCenter/);
   assert.match(audio, /music\/audius\/stream/);
@@ -395,10 +417,11 @@ test('native Story presentation has no extra canvas fade or delayed dismissal', 
 test('Stamp audio belongs to the visible post, not only to video activation', () => {
   assert.match(mainFeed, /isPostActive: isCurrent && !isMediaPlaybackSuppressed/);
   assert.match(postView, /isActive: isPostActive/);
-  assert.match(postView, /isAudioActive: isPostActive/);
-  assert.match(mediaPager, /CaptroStampAudio\(post: post, api: api, isActive: isAudioActive, mediaMuted: soundBinding\)/);
+  assert.match(postView, /isPostActive: isPostActive/);
+  assert.match(mediaPager, /advancingMedia\s*\.captroSoundtrack\(track: CaptroPostSoundtrack\(post\), api: api,\s*active: isPostActive && !showsSound && !isVideoMuted/);
   const audio = readIOS('Components/CaptroStampAudio.swift');
-  assert.match(audio, /onChange\(of: isActive\)/);
-  assert.match(audio, /stopOwnedPlayback\(\)/);
+  assert.match(audio, /let requested = active && scenePhase == \.active \? track : nil/);
+  assert.match(audio, /\.task\(id: PlaybackRequest\(track: requested, retry: retry\)\)/);
+  assert.match(audio, /\.onDisappear \{ music\.stop\(\) \}/);
   assert.doesNotMatch(audio, /CaptroVoicePlaybackCenter/);
 });

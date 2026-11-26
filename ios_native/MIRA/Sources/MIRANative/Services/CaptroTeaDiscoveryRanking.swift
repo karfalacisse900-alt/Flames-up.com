@@ -63,11 +63,15 @@ final class CaptroTeaDiscoveryRanking {
   // Both endpoints return twenty candidates per page. After checking two
   // buffered pages for another author, allow sparse feeds to advance.
   private let authorLookahead = 40
-  private var committed: [String] = []
+  private(set) var committed: [String] = []
+  // The two source caches hydrate independently. Retain the saved ordering
+  // until both have contributed, without rendering IDs absent from their rows.
+  private var reopening: [String] = []
+  func restore(_ ids: [String]) { reopening = ids }
   private(set) var referenceDate = Date()
 
   func reset() {
-    committed.removeAll()
+    reopening.removeAll(); committed.removeAll()
     referenceDate = Date()
   }
 
@@ -91,7 +95,8 @@ final class CaptroTeaDiscoveryRanking {
     // rows, then choose from every unseen row in both authorized source pages.
     var unseen: [String: Candidate] = [:]
     for row in candidates { unseen[row.id] = row }
-    var result = committed.compactMap { unseen.removeValue(forKey: $0) }
+    let previous = reopening.isEmpty ? committed : reopening
+    var result = previous.compactMap { unseen.removeValue(forKey: $0) }
     var pending = unseen.values.sorted {
       if $0.score != $1.score { return $0.score > $1.score }
       if $0.created != $1.created { return $0.created > $1.created }
@@ -163,7 +168,7 @@ final class CaptroTeaDiscoveryRanking {
       if next.isActivity { notesInARow = 0 } else { notes -= 1; notesInARow += 1 }
     }
     let ids = result.map(\.id)
-    if freeze { committed = ids }
+    if freeze { committed = ids; if !awaitingFirstPage { reopening.removeAll() } }
     return ids
   }
 }

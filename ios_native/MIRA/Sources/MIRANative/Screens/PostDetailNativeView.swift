@@ -7,6 +7,7 @@ import os
 final class PostDetailModel: ObservableObject {
   @Published var post: MIRAPost
   @Published var comments: [MIRAComment] = []
+  @Published private(set) var didResolveComments = false
   @Published var isLoadingComments = false
   @Published var currentUserId: String?
   @Published var didAttemptCurrentUserLoad = false
@@ -32,6 +33,13 @@ final class PostDetailModel: ObservableObject {
 #endif
   private let commerceLog = Logger(subsystem: "com.captro.app", category: "commerce")
   private var likeMutationVersions: [String: Int] = [:]
+  private let commentScope: String
+  private let commentCacheScope: String
+  private var lastCommentRefresh: Date?
+  private var commentsDenied = false
+  private var isLoadingViewer = false
+  private var sameCommentViewer: Bool { api.presentationScope == commentScope }
+  private var canMutateComments: Bool { sameCommentViewer && !commentsDenied }
   private var likingCommentIds = Set<String>()
   private var paymentRequestKey: String?
   private var paymentStorageKey: String?
@@ -40,6 +48,8 @@ final class PostDetailModel: ObservableObject {
     self.post = post
     self.mediaSnapshot = CaptroPostMediaSnapshot(post: post)
     self.api = api
+    self.commentScope = api.presentationScope
+    self.commentCacheScope = MIRALocalJSONCache.currentScopeIdentifier
     self.commerce = post.detail?.commerce
 #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--captro-delayed-detail-framing-test") {
@@ -249,31 +259,66 @@ final class PostDetailModel: ObservableObject {
   }
 
   func loadComments() async {
+    guard sameCommentViewer else { comments = []; return }
+    guard !isLoadingComments else { return }
+    if let lastCommentRefresh, Date().timeIntervalSince(lastCommentRefresh) < 30 { return }
+    isLoadingComments = true
     commentsError = nil
-    if comments.isEmpty, let cached = await MIRAAppCacheStore.shared.loadComments(postId: post.id) {
-      comments = cached
-      prefetchCommentAvatars(cached)
-      isLoadingComments = false
-    }
-    isLoadingComments = comments.isEmpty
     defer { isLoadingComments = false }
-    do {
-      await loadCurrentUserIfNeeded()
-      let loaded: [MIRAComment] = try await api.get("/posts/\(post.id)/comments")
-      comments = await MIRAAppCacheStore.shared.mergeComments(existing: comments, fresh: loaded)
+    if !didResolveComments, comments.isEmpty,
+       let cached = await MIRAAppCacheStore.shared.loadComments(postId: post.id, scope: commentCacheScope) {
+      guard sameCommentViewer, !Task.isCancelled else { return }
+      if comments.isEmpty { comments = cached }
+      didResolveComments = true
       prefetchCommentAvatars(comments)
-      await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id)
-      let nextCount = comments.count
-      if post.commentsCount != nextCount {
-        post = post.updating(commentsCount: nextCount)
+    }
+
+    let startingRows = comments
+    do {
+      let fresh: [MIRAComment] = try await api.get("/posts/\(post.id)/comments")
+      guard sameCommentViewer, !Task.isCancelled else { return }
+      // Preserve edits and sends made during this GET. A cached row absent
+      // from the response otherwise has no authority to stay visible.
+      let before = Dictionary(startingRows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+      let removed = Set(before.keys).subtracting(comments.map(\.id))
+      let changed = comments.filter { before[$0.id] != $0 }
+      let retained = Set(changed.map(\.id)).union(removed)
+      comments = (fresh.filter { !retained.contains($0.id) } + changed).sorted {
+        if $0.pinned != $1.pinned { return $0.pinned }
+        return ($0.createdAt ?? "") < ($1.createdAt ?? "")
+      }
+      didResolveComments = true
+      commentsDenied = false
+      lastCommentRefresh = Date()
+      prefetchCommentAvatars(comments)
+      // The endpoint returns at most 80 rows. Preserve the post's full total.
+      if (post.commentsCount ?? 0) < comments.count {
+        post = post.updating(commentsCount: comments.count)
         publishEngagement()
       }
+      await saveVisibleComments()
     } catch {
-      commentsError = "Couldn't load comments. Please try again."
-      if comments.isEmpty {
+      guard sameCommentViewer, !CaptroRefreshFailure.isCancellation(error) else { return }
+      switch error {
+      case MIRAAPIError.badStatus(let status), MIRAAPIError.server(let status, _, _):
+        commentsDenied = [401, 403, 404, 410].contains(status)
+      default:
+        commentsDenied = CaptroRefreshFailure.deniesFeedAccess(error)
+      }
+      if commentsDenied {
         comments = []
+        didResolveComments = false
+        commentsError = "These comments are unavailable."
+        await MIRAAppCacheStore.shared.discardComments(postId: post.id, scope: commentCacheScope)
+      } else {
+        commentsError = CaptroRefreshFailure.message(error, content: "comments", cached: !comments.isEmpty)
       }
     }
+  }
+
+  private func saveVisibleComments() async {
+    guard canMutateComments else { return }
+    await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id, scope: commentCacheScope)
   }
 
   func applyEngagementUpdate(_ update: MIRAPostEngagementUpdate) {
@@ -290,11 +335,12 @@ final class PostDetailModel: ObservableObject {
   @discardableResult
   func sendComment(_ text: String, parentId: String? = nil) async -> Bool {
     let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !clean.isEmpty else { return false }
+    guard canMutateComments, !clean.isEmpty else { return false }
     do {
       let comment: MIRAComment = try await api.post("/posts/\(post.id)/comments", body: PostCommentBody(content: clean, parentId: parentId, voiceAudioId: nil))
-      comments.append(comment)
-      await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id)
+      guard canMutateComments else { return false }
+      if !comments.contains(where: { $0.id == comment.id }) { comments.append(comment) }
+      await saveVisibleComments()
       post = post.updating(commentsCount: max(comments.count, (post.commentsCount ?? 0) + 1))
       publishEngagement()
       return true
@@ -306,6 +352,7 @@ final class PostDetailModel: ObservableObject {
   }
 
   func toggleCommentLike(_ comment: MIRAComment) async {
+    guard canMutateComments else { return }
     guard let index = comments.firstIndex(where: { $0.id == comment.id }) else { return }
     guard !likingCommentIds.contains(comment.id) else { return }
     likingCommentIds.insert(comment.id)
@@ -318,14 +365,16 @@ final class PostDetailModel: ObservableObject {
 
     do {
       let response: CommentLikeResponse = try await api.post("/comments/\(comment.id)/like", body: LikeBody(liked: nextLiked))
+      guard canMutateComments else { return }
       if let currentIndex = comments.firstIndex(where: { $0.id == comment.id }) {
         comments[currentIndex] = comments[currentIndex].updating(
           liked: response.liked ?? nextLiked,
           likesCount: response.likesCount ?? nextCount
         )
-        await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id)
+        await saveVisibleComments()
       }
     } catch {
+      guard canMutateComments else { return }
       if let currentIndex = comments.firstIndex(where: { $0.id == comment.id }) {
         comments[currentIndex] = previous
       }
@@ -333,9 +382,11 @@ final class PostDetailModel: ObservableObject {
   }
 
   func toggleCommentPin(_ comment: MIRAComment) async {
+    guard canMutateComments else { return }
     let shouldPin = !comment.pinned
     do {
       let response: CommentPinResponse = try await api.post("/comments/\(comment.id)/pin", body: CommentPinBody(pinned: shouldPin))
+      guard canMutateComments else { return }
       let pinnedAt = response.pinnedAt ?? (shouldPin ? ISO8601DateFormatter().string(from: Date()) : nil)
       comments = comments.map { item in
         guard item.id == comment.id else {
@@ -347,39 +398,50 @@ final class PostDetailModel: ObservableObject {
         if lhs.pinned != rhs.pinned { return lhs.pinned && !rhs.pinned }
         return (lhs.createdAt ?? "") < (rhs.createdAt ?? "")
       }
-      await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id)
+      await saveVisibleComments()
     } catch {}
   }
 
   func deleteComment(_ comment: MIRAComment) async {
+    guard canMutateComments else { return }
     let previous = comments
     comments.removeAll { $0.id == comment.id }
     do {
       let response: CommentMutationResponse = try await api.delete("/comments/\(comment.id)")
+      guard canMutateComments else { return }
       let nextCount = response.commentsCount ?? max(0, (post.commentsCount ?? previous.count) - 1)
       post = post.updating(commentsCount: nextCount)
-      await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id)
+      await saveVisibleComments()
       publishEngagement()
     } catch {
-      comments = previous
+      guard canMutateComments else { return }
+      if !comments.contains(where: { $0.id == comment.id }) {
+        comments.insert(comment, at: min(previous.firstIndex(of: comment) ?? comments.count, comments.count))
+      }
     }
   }
 
   func hideComment(_ comment: MIRAComment) async {
+    guard canMutateComments else { return }
     let previous = comments
     comments.removeAll { $0.id == comment.id }
     do {
       let response: CommentMutationResponse = try await api.post("/comments/\(comment.id)/hide", body: EmptyBody())
+      guard canMutateComments else { return }
       let nextCount = response.commentsCount ?? max(0, (post.commentsCount ?? previous.count) - 1)
       post = post.updating(commentsCount: nextCount)
-      await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id)
+      await saveVisibleComments()
       publishEngagement()
     } catch {
-      comments = previous
+      guard canMutateComments else { return }
+      if !comments.contains(where: { $0.id == comment.id }) {
+        comments.insert(comment, at: min(previous.firstIndex(of: comment) ?? comments.count, comments.count))
+      }
     }
   }
 
   func reportComment(_ comment: MIRAComment) async {
+    guard canMutateComments else { return }
     do {
       let _: EmptyResponse? = try await api.post(
         "/reports",
@@ -395,15 +457,16 @@ final class PostDetailModel: ObservableObject {
 
   func removeCommentLocally(_ comment: MIRAComment) {
     comments.removeAll { $0.id == comment.id }
-    Task { await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id) }
+    Task { await saveVisibleComments() }
   }
 
   func removeComments(byUserId userId: String) {
     comments.removeAll { $0.userId == userId }
-    Task { await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id) }
+    Task { await saveVisibleComments() }
   }
 
   func blockCommentAuthor(_ comment: MIRAComment) async {
+    guard canMutateComments else { return }
     guard let userId = comment.userId, !userId.isEmpty else { return }
     do {
       let _: EmptyResponse? = try await api.post("/users/\(userId)/block", body: EmptyBody())
@@ -541,10 +604,12 @@ final class PostDetailModel: ObservableObject {
   }
 
   func loadCurrentUserIfNeeded() async {
-    guard currentUserId == nil else { return }
-    defer { didAttemptCurrentUserLoad = true }
+    guard sameCommentViewer, currentUserId == nil, !isLoadingViewer else { return }
+    isLoadingViewer = true
+    defer { didAttemptCurrentUserLoad = true; isLoadingViewer = false }
     do {
       let me: MIRAUser = try await api.get("/auth/me")
+      guard sameCommentViewer else { return }
       currentUserId = me.id
     } catch {
       logCommerceError(error, endpoint: "GET /auth/me")
@@ -702,13 +767,13 @@ public struct PostDetailNativeView: View {
         Color.clear
       }
     }
+    .task { await model.loadComments() }
+    .task { await model.loadCurrentUserIfNeeded() }
     .task {
       await model.hydrateFromLocalCache()
-      await model.loadCurrentUserIfNeeded()
       await model.refreshPost()
       await model.loadCommerce()
       await model.loadPrivateObject()
-      await model.loadComments()
     }
     .onReceive(NotificationCenter.default.publisher(for: .captroPostDetailsUpdated)) { notification in
       guard let record = notification.object as? MIRAPost else { return }
@@ -745,15 +810,10 @@ public struct PostDetailNativeView: View {
     VStack(alignment: .leading, spacing: 18) {
       Rectangle().fill(CaptroDetailStyle.divider).frame(height: 0.5)
 
-      if model.isLoadingComments && model.comments.isEmpty {
+      if !model.didResolveComments && model.commentsError == nil && model.comments.isEmpty {
         ForEach(0..<3, id: \.self) { _ in PostDetailCommentSkeleton() }
       } else if let error = model.commentsError {
-        VStack(alignment: .leading, spacing: 8) {
-          Text(error).font(.system(size: 13)).foregroundStyle(CaptroDetailStyle.secondary)
-          Button("Try Again") { Task { await model.loadComments() } }
-            .font(.system(size: 13, weight: .semibold))
-            .frame(minHeight: 44)
-        }
+        PostCommentsRetry(error: error, model: model)
       } else if model.comments.isEmpty {
         Text("No comments yet.")
           .font(.system(size: 14))
@@ -1081,6 +1141,18 @@ public struct DiscoverPostDetailNativeView: View {
   }
 }
 
+struct PostCommentsRetry: View {
+  let error: String
+  let model: PostDetailModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(error).font(.footnote).foregroundStyle(.secondary)
+      Button("Retry") { Task { await model.loadComments() } }.frame(minHeight: 44)
+    }
+  }
+}
+
 struct DiscoverDetailCommentsSheet: View {
   @ObservedObject var model: PostDetailModel
   @State private var draft = ""
@@ -1099,15 +1171,18 @@ struct DiscoverDetailCommentsSheet: View {
 
       ScrollView {
         LazyVStack(alignment: .leading, spacing: MIRATheme.Space.lg) {
-          if model.isLoadingComments && model.comments.isEmpty {
+          if !model.didResolveComments && model.commentsError == nil && model.comments.isEmpty {
             ForEach(0..<5, id: \.self) { _ in
               PostDetailCommentSkeleton()
             }
+          } else if let error = model.commentsError, model.comments.isEmpty {
+            PostCommentsRetry(error: error, model: model)
           } else if model.comments.isEmpty {
             MIRAEmptyState(title: localization.string("comments.empty.title"), message: localization.string("comments.empty.message"), systemImage: "bubble.left")
               .frame(maxWidth: .infinity)
               .padding(.top, 28)
           } else {
+            if let error = model.commentsError { PostCommentsRetry(error: error, model: model) }
             ForEach(model.comments) { comment in
               CommentRow(
                 comment: comment,
@@ -1152,9 +1227,8 @@ struct DiscoverDetailCommentsSheet: View {
       commentComposer
     }
     .background(MIRATheme.Color.surface)
-    .task {
-      await model.loadComments()
-    }
+    .task { await model.loadComments() }
+    .task { await model.loadCurrentUserIfNeeded() }
   }
 
   private var sheetHeader: some View {

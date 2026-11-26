@@ -41,15 +41,20 @@ final class CaptroFavoritesReviewProtocol: URLProtocol {
       Self.memberships=body["collection_ids"] as? [String] ?? []
       Self.revision += 1
     } else if request.httpMethod == "POST" {Self.names[UUID().uuidString]=body["name"] as? String ?? "Collection"}
-    else if request.httpMethod == "DELETE" {Self.names.removeValue(forKey:request.url!.lastPathComponent)}
+    else if request.httpMethod == "DELETE", let id = request.url?.lastPathComponent {
+      Self.names.removeValue(forKey: id)
+      Self.memberships.removeAll { $0 == id }
+    }
     else if request.httpMethod == "PUT" {Self.names[request.url!.lastPathComponent]=body["name"] as? String}
     let collections=Self.names.sorted{$0.value<$1.value}.map { id,name -> [String:Any] in
       ["id":id,"name":name,"count":Self.memberships.contains(id) ? 1:0,"previews":[]]
     }
     var result:[String:Any]=["state":["post_id":"review-post","saved":Self.saved,"revision":Self.revision,"collection_ids":Self.memberships],"collections":collections]
     if path == "/favorites" {
-      result["entries"]=Self.saved ? [["id":"review-post","post":CaptroPresentationReviewFixture.postRecord]]:[]
-      result["has_more"]=false; result["next_offset"]=Self.saved ? 1:0
+      let filter = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "collection_id" })?.value }
+      let included = Self.saved && (filter.map { Self.memberships.contains($0) } ?? true)
+      result["entries"]=included ? [["id":"review-post","post":CaptroPresentationReviewFixture.postRecord]]:[]
+      result["has_more"]=false; result["next_offset"]=included ? 1:0
     }
     respond(result, delay: ProcessInfo.processInfo.arguments.contains("--favorites-delayed") ? 0.5 : 0)
   }
@@ -81,7 +86,7 @@ struct CaptroFavoritesReviewHost: View {
               onFollow:{false},onOpenOptions:{},onCreate:{},onOpenPost:{opened=true},onSave:{},canFollowAuthor:false,
               feedWidth:geometry.size.width,rowState:rowState)
             Text("Native review fixture · not a production post").font(.caption).padding()
-            NavigationLink("Favorites") {CaptroFavoritesView(api:api)}.padding()
+            NavigationLink("Saved") {CaptroFavoritesView(api:api)}.padding()
             if opened {Text("Details opened").accessibilityIdentifier("review.details.opened")}
           }
         }.overlay(alignment:.top) {CaptroFavoriteNotice(store:api.favorites)}

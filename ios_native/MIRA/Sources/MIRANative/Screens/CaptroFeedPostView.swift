@@ -99,7 +99,7 @@ struct CaptroFeedPostView: View {
       post: post,
       api: api,
       isVideoActive: isVideoActive,
-      isAudioActive: isPostActive,
+      isPostActive: isPostActive,
       selectedMediaIndex: selectedMediaIndex,
       onOpenPost: onOpenPost,
       onSave: onSave,

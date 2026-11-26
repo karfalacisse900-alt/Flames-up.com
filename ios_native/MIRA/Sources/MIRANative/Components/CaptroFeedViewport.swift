@@ -5,7 +5,7 @@ import UIKit
 /// switch, recreated scroll view, or required removal. Never seeks for playback.
 @MainActor
 final class CaptroFeedViewport: NSObject, ObservableObject {
-  struct Anchor { var id: String; var y: CGFloat; var offset: CGFloat; var contentHeight: CGFloat = 0 }
+  struct Anchor: Codable { var id: String; var y: CGFloat; var offset: CGFloat; var contentHeight: CGFloat = 0 }
   private struct Restoration { let anchor: Anchor; let scope: String; let reason: String }
   private final class WeakView { weak var value: UIView?; init(_ value: UIView) { self.value = value } }
   private var cells: [String: WeakView] = [:]
@@ -23,6 +23,12 @@ final class CaptroFeedViewport: NSObject, ObservableObject {
   private var activeID: String?
   private var isActive = true
   var onVisible: ((String?) -> Void)?
+  func savedAnchor(for key: String) -> Anchor? { snapshots[key] }
+  func restoreSavedAnchor(_ anchor: Anchor, for key: String) {
+    guard anchor.offset.isFinite, anchor.y.isFinite, anchor.contentHeight.isFinite else { return }
+    snapshots[key] = anchor
+    if key == scope { requestRestoration(anchor, reason: "notes_reopen"); schedule() }
+  }
   var hasSavedPosition: Bool { snapshots[scope] != nil }
 
   /// A read-only publication hint. An absent/hidden scroll view, pending

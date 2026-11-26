@@ -55,8 +55,10 @@ final class CaptroTeaCacheTests: XCTestCase {
     error = MIRAAPIError.server(status: 403, code: "PRIVATE", detail: "Unavailable")
     do { _ = try await store.load(item, force: true); XCTFail("Expected access denial") } catch {}
     XCTAssertNil(store.snapshot(for: item))
+    XCTAssertTrue(store.wasUnavailable(item))
     error = nil
     _ = try await store.load(item)
+    XCTAssertFalse(store.wasUnavailable(item))
     XCTAssertNotNil(store.snapshot(for: item))
   }
 

@@ -6,12 +6,15 @@ final class CaptroMusicLoop {
   private weak var item: AVPlayerItem?
   private var endObserver: NSObjectProtocol?
 
-  func prepare(_ player: AVPlayer, start: Int, duration: Int, bufferSilently: Bool = false) async throws {
+  func prepare(_ player: AVPlayer, start: Int, duration: Int, bufferSilently: Bool = false,
+               measured: ((String, TimeInterval) -> Void)? = nil) async throws {
     stop()
     guard let item = player.currentItem else { throw PlaybackError.unplayable }
     self.item = item
     if bufferSilently { player.isMuted = true }
+    let loadingStart = ProcessInfo.processInfo.systemUptime
     let seconds = try await item.asset.load(.duration).seconds
+    measured?("duration", loadingStart)
     guard !Task.isCancelled, self.item === item else { throw CancellationError() }
     guard seconds.isFinite, seconds > 0 else { throw PlaybackError.unplayable }
     let offset = min(Double(max(0, start)), max(0, seconds - 1))
@@ -27,15 +30,19 @@ final class CaptroMusicLoop {
         if ready, self.item === item { player.play() }
       }
     }
+    let seekStart = ProcessInfo.processInfo.systemUptime
     let ready = await player.seek(to: first, toleranceBefore: .zero, toleranceAfter: .zero)
+    measured?("seek", seekStart)
     guard ready, !Task.isCancelled, self.item === item else { throw CancellationError() }
     if bufferSilently {
       guard player.status == .readyToPlay else { throw PlaybackError.unplayable }
+      let bufferStart = ProcessInfo.processInfo.systemUptime
       let buffered = await withTaskCancellationHandler {
         await player.preroll(atRate: 1)
       } onCancel: {
         Task { @MainActor in player.cancelPendingPrerolls() }
       }
+      measured?("preroll", bufferStart)
       guard buffered, !Task.isCancelled, self.item === item else { throw CancellationError() }
     }
   }

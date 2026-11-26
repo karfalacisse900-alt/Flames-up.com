@@ -95,9 +95,11 @@ private struct FavoriteCollectionPreview: View {
 struct CaptroFavoritesView: View {
   let api: MIRAAPIClient
   @ObservedObject private var store: CaptroFavoritesStore
-  @State private var collectionID: String?
+  private let collectionID: String?
+  @State private var showsCollections = false
   @State private var entries: [CaptroFavoriteEntry] = []
-  @State private var loading = false
+  @State private var entriesOwner: String?
+  @State private var loading = true
   @State private var nextOffset = 0
   @State private var hasMore = false
   @State private var error: String?
@@ -107,91 +109,225 @@ struct CaptroFavoritesView: View {
   @State private var naming = false
   @State private var deleting: CaptroFavoriteCollection?
   @State private var managing = false
-  init(api: MIRAAPIClient) { self.api=api; _store=ObservedObject(wrappedValue: api.favorites) }
+
+  init(api: MIRAAPIClient, collectionID: String? = nil) {
+    self.api = api
+    self.collectionID = collectionID
+    _store = ObservedObject(wrappedValue: api.favorites)
+  }
+
+  private var title: String {
+    guard let collectionID else { return "Saved" }
+    return store.collections.first { $0.id == collectionID }?.name ?? "Collection"
+  }
+
   var body: some View {
-    List {
-      Section {
-        Button { collectionID=nil } label: { selectionRow("All saved", selected: collectionID == nil) }
-        ForEach(store.collections) { collection in
-          HStack {
-            Button { collectionID=collection.id } label: {
-              HStack { FavoriteCollectionPreview(collection: collection); selectionRow(collection.name, selected: collectionID == collection.id) }
-            }
-            Menu {
-              Button("Rename") { editingID=collection.id; name=collection.name; naming=true }
-              Button("Delete collection",role:.destructive) { deleting=collection }
-            } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("Manage \(collection.name)")
-          }
+    VStack(alignment: .leading, spacing: 0) {
+      Label("Only you", systemImage: "lock.fill")
+        .font(.footnote).foregroundStyle(.secondary)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+      if collectionID == nil {
+        HStack(spacing: 20) {
+          tab("All saved", collections: false)
+          tab("Collections", collections: true)
+          Spacer(minLength: 0)
         }
-        Button("New collection") { editingID=nil; name=""; naming=true }
-      } header: { Text("Private · Only you") }
-      if let error { Section { Text(error).foregroundStyle(.red); Button("Retry") { Task { await load(reset:true) } } } }
-      Section(collectionID == nil ? "All saved" : store.collections.first(where:{$0.id==collectionID})?.name ?? "Collection") {
-        if loading && entries.isEmpty { ProgressView("Loading Favorites…") }
-        else if entries.isEmpty && error == nil { Text("Nothing saved here yet. Tap a post’s star to save it; hold to organize.").foregroundStyle(.secondary) }
-        ForEach(entries) { entry in
-          if let post=entry.post {
-            NavigationLink(destination: PostDetailNativeView(post:post,api:api).miraHideTabBarOnAppear()) {
-              HStack(spacing:12) {
-                if let url=post.favoriteThumbnailURL {
-                  RemoteMediaView(url:url,isVideo:false).frame(width:64,height:64).clipped()
-                } else { Image(systemName:"doc.text").frame(width:64,height:64) }
-                VStack(alignment:.leading,spacing:4) {
-                  Text(post.titleText).lineLimit(2)
-                  Text(post.authorDisplayName).font(.caption).foregroundStyle(.secondary)
-                }
-              }
+        .padding(.horizontal, 16)
+      }
+      Divider()
+
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 0) {
+          if let error {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(error).font(.footnote)
+              Button("Retry") { Task { await load(reset: true) } }
+            }.padding(.vertical, 8)
+          }
+          if showsCollections {
+            ForEach(store.collections) { collection in
+              collectionRow(collection)
+              Divider()
             }
-            .accessibilityIdentifier("favorites.post.\(entry.id)")
+            if store.collections.isEmpty {
+              emptyRow("No collections yet. Tap + to create one.")
+            }
+          } else if entriesOwner == store.accountID && !entries.isEmpty {
+            ForEach(entries) { entry in
+              savedRow(entry)
+              Divider()
+            }
+            if hasMore {
+              Button(loading ? "Loading…" : "Load more") {
+                Task { await load(reset: false) }
+              }.frame(minHeight: 44).disabled(loading)
+            }
           } else {
-            HStack { Text("Post unavailable").foregroundStyle(.secondary); Spacer()
-              Button("Remove") { Task {
-                do {
-                  let state=try await store.loadState(postID:entry.id)
-                  await store.remove(state:state)
-                } catch { self.error=error.localizedDescription }
-              } }
-            }
+            emptyRow(collectionID == nil ? "Nothing saved yet. Tap a post’s star to save it." : "No saved posts in this collection.")
           }
+        }.padding(.horizontal, 16)
+      }
+      .refreshable { await load(reset: true) }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(MIRATheme.Color.appBackground)
+    .foregroundStyle(MIRATheme.Color.textPrimary)
+    .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+    .toolbarRole(.editor)
+    .miraHideTabBarOnAppear()
+    .toolbar {
+      if collectionID == nil {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button {
+            editingID = nil
+            name = ""
+            naming = true
+          } label: {
+            Image(systemName: "plus").frame(minWidth: 44, minHeight: 44)
+          }.accessibilityLabel("New collection")
         }
-        if hasMore { Button(loading ? "Loading…" : "Load more") { Task { await load(reset:false) } }.disabled(loading) }
       }
     }
-    .disabled(managing).scrollContentBackground(.hidden).background(MIRATheme.Color.appBackground)
-    .navigationTitle("Favorites").navigationBarTitleDisplayMode(.inline).miraHideTabBarOnAppear()
-    .overlay(alignment:.top) { CaptroFavoriteNotice(store:store) }
-    .task(id:collectionID) { await load(reset:true) }
-    .onChange(of:store.changeVersion) { _,_ in Task { await load(reset:true) } }
-    .onChange(of:store.accountID) { _,_ in request=UUID(); entries=[]; collectionID=nil }
-    .refreshable { await load(reset:true) }
-    .alert(editingID == nil ? "New collection" : "Rename collection",isPresented:$naming) {
-      TextField("Name",text:$name)
-      Button("Cancel",role:.cancel) {}
-      Button("Save") { manage(id:editingID,name:name.trimmingCharacters(in:.whitespacesAndNewlines)) }
-        .disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || name.count>80)
+    .overlay(alignment: .top) { CaptroFavoriteNotice(store: store) }
+    .disabled(managing)
+    .task(id: store.changeVersion) { await load(reset: true) }
+    .onChange(of: store.accountID) { _, _ in
+      entries = []
+      entriesOwner = nil
+      naming = false
+      deleting = nil
+      error = nil
+      showsCollections = false
+    }
+    .alert(editingID == nil ? "New collection" : "Rename collection", isPresented: $naming) {
+      TextField("Name", text: $name)
+      Button("Cancel", role: .cancel) {}
+      Button("Save") { manage(id: editingID, name: name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80)
     } message: { Text("Private to you. Up to 80 characters.") }
-    .confirmationDialog("Delete collection?",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),titleVisibility:.visible) {
-      Button("Delete collection",role:.destructive) { if let id=deleting?.id { if collectionID==id {collectionID=nil}; manage(id:id,name:nil) }; deleting=nil }
-    } message: { Text("Its posts will stay in All saved. Only the collection will be deleted.") }
+    .confirmationDialog("Delete collection?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                        titleVisibility: .visible, presenting: deleting) { collection in
+      Button("Delete collection", role: .destructive) { manage(id: collection.id, name: nil) }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in Text("The posts in this collection will stay in All saved.") }
   }
-  private func selectionRow(_ title:String,selected:Bool) -> some View {
-    HStack { Text(title).foregroundStyle(MIRATheme.Color.textPrimary); Spacer(); if selected {Image(systemName:"checkmark")} }.frame(minHeight:44)
+
+  private func tab(_ title: String, collections: Bool) -> some View {
+    let selected = showsCollections == collections
+    return Button { showsCollections = collections } label: {
+      Text(title)
+        .font(.subheadline.weight(selected ? .semibold : .regular))
+        .foregroundStyle(selected ? MIRATheme.Color.textPrimary : MIRATheme.Color.textSecondary)
+        .padding(.horizontal, 4).frame(minHeight: 44)
+        .overlay(alignment: .bottom) {
+          if selected { Rectangle().frame(height: 2) }
+        }
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityAddTraits(selected ? .isSelected : [])
   }
-  private func manage(id:String?,name:String?) {
-    managing=true
-    Task { do {try await store.manageCollection(id:id,name:name)} catch {self.error=error.localizedDescription}; managing=false }
+
+  @ViewBuilder private func emptyRow(_ message: String) -> some View {
+    if loading {
+      ProgressView().frame(maxWidth: .infinity, minHeight: 56).accessibilityLabel("Loading saved items")
+    } else if error == nil {
+      Text(message).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 16)
+    }
   }
-  private func load(reset:Bool) async {
-    if loading && !reset {return}
-    let token=UUID(); request=token; let selected=collectionID
-    loading=true; error=nil
+
+  private func collectionRow(_ collection: CaptroFavoriteCollection) -> some View {
+    HStack(spacing: 8) {
+      NavigationLink {
+        CaptroFavoritesView(api: api, collectionID: collection.id)
+      } label: {
+        HStack(spacing: 12) {
+          FavoriteCollectionPreview(collection: collection)
+          Text(collection.name).font(.body)
+          Spacer()
+          Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+        }.frame(minHeight: 52).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+      Menu {
+        Button("Rename") { editingID = collection.id; name = collection.name; naming = true }
+        Button("Delete collection", role: .destructive) { deleting = collection }
+      } label: {
+        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+      }.accessibilityLabel("Manage \(collection.name)")
+    }
+  }
+
+  @ViewBuilder private func savedRow(_ entry: CaptroFavoriteEntry) -> some View {
+    if let post = entry.post {
+      NavigationLink {
+        PostDetailNativeView(post: post, api: api).miraHideTabBarOnAppear()
+      } label: {
+        HStack(spacing: 12) {
+          Group {
+            if let url = post.favoriteThumbnailURL {
+              RemoteMediaView(url: url, isVideo: false, maxPixelSize: 200, plainBackground: true)
+            } else { Image(systemName: "doc.text").foregroundStyle(.secondary) }
+          }.frame(width: 54, height: 54).clipped().accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 3) {
+            if !post.titleText.isEmpty { Text(post.titleText).font(.body.weight(.medium)).lineLimit(2) }
+            let handle = post.userUsername?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            Text(handle.isEmpty ? post.authorDisplayName : handle).font(.subheadline).foregroundStyle(.secondary)
+          }
+          Spacer(minLength: 4)
+          Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 8).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("favorites.post.\(entry.id)")
+    } else {
+      HStack {
+        Text("Post unavailable").foregroundStyle(.secondary)
+        Spacer()
+        Button("Remove") {
+          Task {
+            do { await store.remove(state: try await store.loadState(postID: entry.id)) }
+            catch { self.error = error.localizedDescription }
+          }
+        }
+      }.frame(minHeight: 44)
+    }
+  }
+
+  private func manage(id: String?, name: String?) {
+    guard !managing else { return }
+    managing = true
+    Task {
+      defer { managing = false }
+      do {
+        try await store.manageCollection(id: id, name: name)
+        if id == nil { showsCollections = true }
+      } catch is CancellationError {
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+
+  private func load(reset: Bool) async {
+    if loading && !reset { return }
+    let owner = store.accountID
+    let token = UUID()
+    request = token
+    loading = true
+    error = nil
+    defer { if request == token { loading = false } }
     do {
-      let page=try await store.page(collectionID:selected,offset:reset ? 0 : nextOffset)
-      guard request==token,!Task.isCancelled else{return}
-      if reset { entries=page.entries } else { let ids=Set(entries.map(\.id)); entries += page.entries.filter{!ids.contains($0.id)} }
-      hasMore=page.hasMore; nextOffset=page.nextOffset
-    } catch {guard request==token else{return}; self.error=error.localizedDescription}
-    if request==token {loading=false}
+      let page = try await store.page(collectionID: collectionID, offset: reset ? 0 : nextOffset)
+      guard request == token, !Task.isCancelled, owner == store.accountID else { return }
+      if reset {
+        entries = page.entries
+      } else {
+        let ids = Set(entries.map(\.id))
+        entries += page.entries.filter { !ids.contains($0.id) }
+      }
+      entriesOwner = owner
+      hasMore = page.hasMore
+      nextOffset = page.nextOffset
+    } catch is CancellationError {
+    } catch {
+      if request == token, !Task.isCancelled, owner == store.accountID { self.error = error.localizedDescription }
+    }
   }
 }
 
@@ -199,6 +335,6 @@ private extension MIRAPost {
   // A missing video thumbnail must not download/decode the original movie
   // through the image cache just to draw a small collection preview.
   var favoriteThumbnailURL: String? {
-    thumbnailMediaURLs.first(where: { !$0.isVideoURL }) ?? feedMediaURLs.first(where: { !$0.isVideoURL })
+    thumbnailMediaURLs.first(where: { !$0.isVideoURL }) ?? posterMediaURLs.first(where: { !$0.isVideoURL }) ?? feedMediaURLs.first(where: { !$0.isVideoURL })
   }
 }

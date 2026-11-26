@@ -51,6 +51,72 @@ final class CaptroScreenLoadingTests: XCTestCase {
     XCTAssertEqual(PolishLoadingProtocol.count("/messages/polish-peer"), 2)
     XCTAssertNil(model.errorMessage)
   }
+  func testCommentsKeepCachedRepliesOnFailureAndClearRevokedAccess() async throws {
+    MIRALocalJSONCache.setAccountScope(userId: "comment-viewer-\(UUID())")
+    defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
+    let post = try JSONDecoder().decode(MIRAPost.self, from: Data(#"{"id":"comments-fixture","commentsCount":94}"#.utf8))
+    let reply = try JSONDecoder().decode(MIRAComment.self, from: Data(#"{"id":"reply","parentId":"parent","content":"Fixture reply"}"#.utf8))
+    let client = api()
+    let scope = MIRALocalJSONCache.currentScopeIdentifier
+    await MIRAAppCacheStore.shared.saveComments([reply], postId: post.id, scope: scope)
+    let detail = PostDetailModel(post: post, api: client)
+    PolishLoadingProtocol.fail = true
+    await detail.loadComments()
+    XCTAssertEqual(detail.comments.map(\.id), ["reply"])
+    XCTAssertFalse(detail.isLoadingComments)
+    XCTAssertNotNil(detail.commentsError)
+    PolishLoadingProtocol.fail = false
+    PolishLoadingProtocol.denyProfilePosts = true
+    await detail.loadComments()
+    XCTAssertTrue(detail.comments.isEmpty)
+    let disk = await MIRAAppCacheStore.shared.loadComments(postId: post.id, scope: scope)
+    XCTAssertNil(disk)
+    PolishLoadingProtocol.denyProfilePosts = false
+    await detail.loadComments()
+    XCTAssertTrue(detail.didResolveComments)
+    XCTAssertNil(detail.commentsError)
+    XCTAssertEqual(detail.post.commentsCount, 94)
+    let requests = PolishLoadingProtocol.count("/posts/comments-fixture/comments")
+    await detail.loadComments()
+    XCTAssertEqual(PolishLoadingProtocol.count("/posts/comments-fixture/comments"), requests)
+    XCTAssertEqual(PolishLoadingProtocol.count("/auth/me"), 0, "Comments should not wait for the viewer profile")
+  }
+
+  func testSelectingAndRemovingChatMediaDoesNotUploadOrSend() async throws {
+    let room = ConversationNativeModel(kind: .direct(peerId: "peer"), api: api(), currentUserId: "sender")
+    let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 24, height: 16)).image { renderer in
+      UIColor.blue.setFill()
+      renderer.fill(CGRect(x: 0, y: 0, width: 24, height: 16))
+    }.pngData())
+    try await room.stageAttachment(data: png, types: [.png])
+    let id = try XCTUnwrap(room.attachments.first?.id)
+    XCTAssertNotNil(room.attachments.first?.preview)
+    XCTAssertTrue(room.hasDraft)
+    XCTAssertTrue(room.messages.isEmpty)
+    let file = try XCTUnwrap(room.attachments.first?.file)
+    room.removeAttachment(id)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertFalse(room.hasDraft)
+    await room.sendDraft()
+    XCTAssertTrue(room.messages.isEmpty)
+    XCTAssertTrue(PolishLoadingProtocol.sendIDs.isEmpty)
+    XCTAssertEqual(PolishLoadingProtocol.count("/media/upload-intent"), 0)
+  }
+
+  func testGroupShareWaitsForExplicitSend() async throws {
+    let group = ConversationNativeModel(kind: .group(groupId: "share-test"), api: api(), currentUserId: "sender")
+    group.sharedPostDraft = try JSONDecoder().decode(MIRAPost.self, from: Data(#"{"id":"test-post"}"#.utf8))
+    XCTAssertTrue(group.hasDraft)
+    XCTAssertTrue(group.messages.isEmpty)
+    XCTAssertEqual(PolishLoadingProtocol.count("/group-chats/share-test/messages"), 0)
+    await group.sendDraft()
+    XCTAssertNil(group.sharedPostDraft)
+    XCTAssertEqual(PolishLoadingProtocol.count("/group-chats/share-test/messages"), 1)
+    XCTAssertEqual(group.messages.count, 1)
+    XCTAssertEqual(group.messages.first?.status, "sent")
+    XCTAssertEqual(group.messages.first?.content, MIRAProductionBackend.siteURL("post/test-post").absoluteString)
+  }
+
   func testRetryCannotResendAnAcknowledgedMessageFromAnOldButton() async throws {
     MIRALocalJSONCache.setAccountScope(userId: "send-\(UUID())")
     defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
@@ -283,10 +349,14 @@ private final class PolishLoadingProtocol: URLProtocol {
   }
   private func respond() {
     let url = request.url!
-    let denied = Self.denyProfilePosts && url.path.hasSuffix("/posts")
+    let denied = Self.denyProfilePosts && (url.path.hasSuffix("/posts") || url.path == "/posts/comments-fixture/comments")
     let failed = Self.fail || denied
     let body: String
     if failed { body = #"{"detail":"Isolated failure"}"# }
+    else if url.path == "/group-chats/share-test/messages" {
+      let sharedURL = MIRAProductionBackend.siteURL("post/test-post").absoluteString
+      body = String(decoding: try! JSONEncoder().encode(["id": "group-ack", "content": sharedURL]), as: UTF8.self)
+    }
     else if url.path == "/auth/me" { body = #"{"id":"polish-user","username":"fixture"}"# }
     else if url.path == "/users/polish-visitor" { body = Self.privateProfile ? #"{"id":"polish-visitor","username":"visitor","privacyLocked":true}"# : #"{"id":"polish-visitor","username":"visitor"}"# }
     else if url.path.hasSuffix("/posts"), Self.fullProfilePage {

@@ -9,19 +9,42 @@ enum ConversationNativeKind: Hashable {
 
 private enum ChatRoomPalette {
   static let background = MIRATheme.Color.appBackground
-  static let backgroundWash = MIRATheme.Color.surfaceSoft
   static let composer = MIRATheme.Color.appBackground
-  static let input = MIRATheme.Color.appBackground
   static let incomingBubble = MIRATheme.Color.surfaceSoft
   static let outgoingBubble = MIRATheme.Color.forest
-  static let outgoingSoft = MIRATheme.Color.forest.opacity(0.82)
   static let accent = MIRATheme.Color.forest
   static let hairline = MIRATheme.Color.hairline
-  static let incomingStroke = Color.clear
-  static let outgoingStroke = Color.clear
   static let incomingTimestamp = MIRATheme.Color.textSecondary
   static let outgoingTimestamp = MIRATheme.Color.onPrimary.opacity(0.85)
-  static let messageShadow = Color.clear
+}
+
+/// Local-only selection. Keep large movie bytes off the room model while a draft is open.
+final class ChatDraftAttachment: Identifiable {
+  let id = UUID()
+  let file: URL
+  let preview: UIImage?
+  let types: [UTType]
+  let isVideo: Bool
+
+  private init(file: URL, preview: UIImage?, types: [UTType], isVideo: Bool) {
+    self.file = file
+    self.preview = preview
+    self.types = types
+    self.isVideo = isVideo
+  }
+
+  static func prepare(data: Data, types: [UTType]) async throws -> ChatDraftAttachment {
+    let (kind, name, mime) = pickedMediaKind(from: types, fallbackData: data)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    try await Task.detached(priority: .userInitiated) {
+      try data.write(to: file, options: [.atomic, .completeFileProtection])
+    }.value
+    let media = MIRAPickedMedia(data: data, kind: kind, fileName: name, mimeType: mime)
+    let preview = await CaptroCaptureReview.thumbnail(media, maxPixelSize: 220)
+    return ChatDraftAttachment(file: file, preview: preview, types: types, isVideo: kind == .video)
+  }
+
+  deinit { try? FileManager.default.removeItem(at: file) }
 }
 
 @MainActor
@@ -30,6 +53,13 @@ final class ConversationNativeModel: ObservableObject {
   @Published var groupInfo: MIRAGroupInfo?
   @Published var presence: MIRAPresence?
   @Published var draft = ""
+  @Published private(set) var attachments: [ChatDraftAttachment] = []
+  @Published var sharedPostDraft: MIRAPost?
+  @Published private(set) var attachmentError: String?
+  @Published private(set) var isPreparingAttachments = false
+  @Published private(set) var isSubmittingDraft = false
+  var composerBusy: Bool { isSending || isUploading || isSubmittingDraft || isPreparingAttachments }
+  var hasDraft: Bool { sharedPostDraft != nil || !attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   @Published var isLoading = false
   @Published var isSyncing = false
   @Published var isLoadingOlder = false
@@ -73,6 +103,7 @@ final class ConversationNativeModel: ObservableObject {
 
   var valid: Bool { !invalidated && scope == api.presentationScope }
   func clearPresentation() {
+    attachments.removeAll(); sharedPostDraft = nil; attachmentError = nil
     invalidated = true; messages = []; draft = ""; groupInfo = nil; presence = nil
     viewport.setActive(false); mediaPrefetchTask?.cancel(); lastPrefetchURLs = []
     syncNotice = nil; isLoading = false; isSyncing = false
@@ -250,6 +281,7 @@ final class ConversationNativeModel: ObservableObject {
     // An expired login must hide this screen, not discard unsent drafts or the
     // account-scoped snapshot needed after the user signs back in.
     if status != 401 {
+      attachments.removeAll(); sharedPostDraft = nil; attachmentError = nil
       await localStore.removeThread(kind: kind, currentUserId: currentUserId)
     }
     errorMessage = status == 401
@@ -302,8 +334,59 @@ final class ConversationNativeModel: ObservableObject {
     }
   }
 
-  func sendSharedPost(_ post: MIRAPost) async {
-    _ = await send(content: MIRAProductionBackend.siteURL("post/\(post.id)").absoluteString, mediaUrl: nil, mediaType: nil)
+  func stageSelections(_ items: [PhotosPickerItem]) async {
+    guard valid, !accessRevoked, !composerBusy else { return }
+    isPreparingAttachments = true
+    attachmentError = nil
+    defer { isPreparingAttachments = false }
+    for item in items {
+      do {
+        guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else { throw MIRAAPIError.emptyResponse }
+        try await stageAttachment(data: data, types: item.supportedContentTypes)
+      } catch {
+        if valid { attachmentError = "Couldn’t read the selected attachment. Choose it again." }
+      }
+    }
+  }
+
+  func stageAttachment(data: Data, types: [UTType]) async throws {
+    guard valid, !accessRevoked else { return }
+    let attachment = try await ChatDraftAttachment.prepare(data: data, types: types)
+    guard valid, !accessRevoked else { return }
+    attachments.append(attachment)
+  }
+
+  func removeAttachment(_ id: UUID) {
+    guard !isSubmittingDraft else { return }
+    attachments.removeAll { $0.id == id }
+  }
+
+  func sendDraft() async {
+    guard valid, !accessRevoked, !composerBusy, hasDraft else { return }
+    isSubmittingDraft = true
+    attachmentError = nil
+    defer { isSubmittingDraft = false }
+    for attachment in attachments {
+      guard let data = await loadLocalRetryData(from: attachment.file), valid, !accessRevoked else {
+        if valid { attachmentError = "Couldn’t open this attachment. Remove it and choose it again." }
+        return
+      }
+      let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+      // Once enqueued, a failed upload is owned by the retryable message.
+      guard await sendPickedMedia(data: data, contentTypes: attachment.types, caption: caption) else { return }
+      attachments.removeAll { $0.id == attachment.id }
+      draft = ""
+      updateTyping(false)
+      if errorMessage != nil { return }
+    }
+    if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      await sendText()
+      if errorMessage != nil { return }
+    }
+    if let post = sharedPostDraft, valid, !accessRevoked {
+      sharedPostDraft = nil
+      _ = await send(content: MIRAProductionBackend.siteURL("post/\(post.id)").absoluteString, mediaUrl: nil, mediaType: nil)
+    }
   }
 
   func sendText() async {
@@ -316,32 +399,41 @@ final class ConversationNativeModel: ObservableObject {
     }
   }
 
-  func sendPickedMedia(data: Data, contentTypes: [UTType], replacingLocalId: String? = nil) async {
-    guard valid, !accessRevoked, !isUploading, !isSending else { return }
+  @discardableResult
+  func sendPickedMedia(data: Data, contentTypes: [UTType], caption: String = "", replacingLocalId: String? = nil) async -> Bool {
+    guard valid, !accessRevoked, !isUploading, !isSending else { return false }
     isUploading = true
     defer { isUploading = false }
     let (kind, fileName, mimeType) = pickedMediaKind(from: contentTypes, fallbackData: data)
-    let localURL = await localStore.storeOutgoingMedia(data: data, fileName: fileName)
-    guard valid else { return }
-    let localId = replacingLocalId ?? appendLocalOutgoingMessage(
-      content: "",
-      mediaUrl: localURL?.absoluteString,
-      mediaType: kind == .video ? "video" : "image",
-      uploadStatus: "uploading"
-    )
+    let localId: String
+    if let replacingLocalId {
+      localId = replacingLocalId
+    } else {
+      guard let localURL = await localStore.storeOutgoingMedia(data: data, fileName: fileName) else {
+        attachmentError = "Couldn’t save this attachment for sending. Try again."
+        return false
+      }
+      guard valid, !accessRevoked else { return false }
+      localId = appendLocalOutgoingMessage(
+        content: caption, mediaUrl: localURL.absoluteString,
+        mediaType: kind == .video ? "video" : "image", uploadStatus: "uploading"
+      )
+    }
+    await persistThread()
     do {
       let url = try await uploadService.upload(MIRAPickedMedia(data: data, kind: kind, fileName: fileName, mimeType: mimeType))
-      guard valid else { return }
+      guard valid, !accessRevoked else { return false }
       if let index = messages.firstIndex(where: { $0.id == localId }) {
         messages[index] = messages[index].updating(mediaUrl: url, uploadStatus: "uploaded")
         await persistThread()
       }
-      await send(content: "", mediaUrl: url, mediaType: kind == .video ? "video" : "image", replacingLocalId: localId)
+      await send(content: caption, mediaUrl: url, mediaType: kind == .video ? "video" : "image", replacingLocalId: localId)
     } catch {
-      guard valid else { return }
+      guard valid, !accessRevoked else { return false }
       updateLocalMessage(localId, status: "failed", uploadStatus: "failed")
       errorMessage = "Could not send this media."
     }
+    return true
   }
 
   func updateTyping(_ typing: Bool) {
@@ -425,7 +517,7 @@ final class ConversationNativeModel: ObservableObject {
   }
 
   func retry(_ message: MIRAMessage) async {
-    guard valid, !accessRevoked, !isSending, !isUploading,
+    guard valid, !accessRevoked, !composerBusy,
           messages.contains(where: { $0.id == message.id && $0.status?.lowercased() == "failed" }) else { return }
     guard !["voice", "audio"].contains(message.mediaType?.lowercased() ?? "") else {
       errorMessage = "Voice messages are no longer supported. Your saved recording has not been deleted."
@@ -440,7 +532,7 @@ final class ConversationNativeModel: ObservableObject {
         return
       }
       let type = message.mediaType?.lowercased() == "video" ? UTType.movie : UTType.image
-      await sendPickedMedia(data: data, contentTypes: [type], replacingLocalId: message.id)
+      await sendPickedMedia(data: data, contentTypes: [type], caption: message.content ?? "", replacingLocalId: message.id)
       return
     }
     _ = await send(
@@ -558,8 +650,8 @@ final class ConversationNativeModel: ObservableObject {
 
 public struct ConversationNativeView: View {
   @StateObject private var model: ConversationNativeModel
-  @State private var pickerItem: PhotosPickerItem?
-  @State private var showAttachmentTray = false
+  @State private var pickerItems: [PhotosPickerItem] = []
+  @State private var showMediaPicker = false
   @State private var showGroupMembers = false
   @State private var showSharePostPicker = false
   @State private var showPinnedMessage = false
@@ -740,7 +832,7 @@ public struct ConversationNativeView: View {
     .sheet(isPresented: $showSharePostPicker) {
       ClubPostShareSheet(api: model.api, userId: model.currentUserId) { post in
         showSharePostPicker = false
-        Task { await model.sendSharedPost(post) }
+        if model.valid { model.sharedPostDraft = post }
       }
     }
     .sheet(isPresented: $showGroupMembers) {
@@ -768,13 +860,12 @@ public struct ConversationNativeView: View {
         .presentationDetents([.medium])
       }
     }
-    .onChange(of: pickerItem) { item in
-      guard let item else { return }
-      Task {
-        defer { pickerItem = nil }
-        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
-        await model.sendPickedMedia(data: data, contentTypes: item.supportedContentTypes)
-      }
+    .photosPicker(isPresented: $showMediaPicker, selection: $pickerItems, maxSelectionCount: nil,
+                  selectionBehavior: .ordered, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+    .onChange(of: pickerItems) { _, selected in
+      guard !selected.isEmpty else { return }
+      pickerItems = []
+      Task { await model.stageSelections(selected) }
     }
   }
 
@@ -792,6 +883,23 @@ public struct ConversationNativeView: View {
   }
 
   private var chatHeader: some View {
+    VStack(spacing: 0) {
+      headerControls
+      if let notice = model.syncNotice {
+        Button { Task { await model.retryRefresh() } } label: {
+          Text(notice.hasPrefix("Offline") ? notice : "Reconnecting…")
+            .miraText(.metadata).foregroundStyle(MIRATheme.Color.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.bottom, 4)
+        }
+        .buttonStyle(.plain).accessibilityHint("Retry message updates")
+        .accessibilityIdentifier("chat.sync.status")
+      }
+    }
+    .background(ChatRoomPalette.composer)
+  }
+
+  private var headerControls: some View {
     HStack(spacing: 10) {
       Button {
         CaptroHaptics.light()
@@ -805,17 +913,10 @@ public struct ConversationNativeView: View {
       .buttonStyle(.miraPress)
       .accessibilityLabel("Back")
 
-      RemoteAvatar(url: peerAvatarURL, size: 40)
+      RemoteAvatar(url: peerAvatarURL, size: 36)
 
-      Group {
-        if model.syncNotice != nil {
-          Button { Task { await model.retryRefresh() } } label: { chatHeading }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(title). \(model.syncNotice ?? ""). Retry message updates")
-            .accessibilityIdentifier("chat.sync.status")
-        } else { chatHeading }
-      }
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      chatHeading
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
 
       Menu {
         if model.isGroup {
@@ -837,7 +938,7 @@ public struct ConversationNativeView: View {
       .zIndex(2)
     }
     .padding(.horizontal, 12)
-    .padding(.vertical, 10)
+    .padding(.vertical, 2)
     .background(ChatRoomPalette.composer)
     .overlay(alignment: .bottom) {
       MIRAHairline(color: ChatRoomPalette.hairline)
@@ -848,16 +949,14 @@ public struct ConversationNativeView: View {
     VStack(alignment: .leading, spacing: 2) {
       Text(title).miraText(.rowTitle).foregroundStyle(MIRATheme.Color.textPrimary)
         .lineLimit(2).truncationMode(.tail)
-      // Keep one subtitle line reserved: connection updates never insert a row
-      // above the messages or move the keyboard/composer.
-      Text(statusText ?? " ").miraText(.metadata).foregroundStyle(MIRATheme.Color.textSecondary)
-        .lineLimit(1).truncationMode(.tail).accessibilityHidden(statusText == nil)
+      if let statusText {
+        Text(statusText).miraText(.metadata).foregroundStyle(MIRATheme.Color.textSecondary).lineLimit(1)
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
   }
 
   private var statusText: String? {
-    if let notice = model.syncNotice { return notice + " · Retry" }
     if model.isGroup { return "group chat" }
     if model.presence?.isTyping == true { return "typing..." }
     if model.presence?.isOnline == true { return "online" }
@@ -1125,7 +1224,7 @@ public struct ConversationNativeView: View {
     case "sending":
       return message.uploadStatus == "uploading" ? "uploading" : "sending"
     case "failed":
-      return "failed - tap to retry"
+      return "failed · hold to retry"
     case "delivered":
       return "delivered"
     case "read":
@@ -1139,7 +1238,7 @@ public struct ConversationNativeView: View {
 
   private var composerContainer: some View {
     VStack(spacing: 0) {
-      if let error = model.errorMessage, !model.messages.isEmpty {
+      if let error = model.attachmentError ?? (model.messages.isEmpty ? nil : model.errorMessage) {
         Text(error)
           .font(.footnote)
           .foregroundStyle(MIRATheme.Color.textError)
@@ -1154,139 +1253,93 @@ public struct ConversationNativeView: View {
   }
 
   private var composer: some View {
-    VStack(spacing: MIRATheme.Space.sm) {
-      if model.isUploading {
-        ProgressView("Sending...")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(MIRATheme.Color.textMuted)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, MIRATheme.Space.md)
+    VStack(alignment: .leading, spacing: 4) {
+      if model.isPreparingAttachments || model.isUploading {
+        ProgressView(model.isPreparingAttachments ? "Preparing attachments…" : "Sending…")
+          .font(.footnote).padding(.horizontal, 16)
       }
-
-      if showAttachmentTray {
-        attachmentTray
-          .transition(.move(edge: .bottom).combined(with: .opacity))
+      if !model.attachments.isEmpty {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(model.attachments) { attachment in
+              ZStack(alignment: .topTrailing) {
+                ZStack {
+                  if let image = attachment.preview {
+                    Image(uiImage: image).resizable().scaledToFill()
+                  } else {
+                    Image(systemName: attachment.isVideo ? "film" : "photo")
+                  }
+                  if attachment.isVideo, attachment.preview != nil {
+                    Image(systemName: "play.circle.fill").foregroundStyle(.white, .black)
+                  }
+                }
+                .frame(width: 68, height: 68).clipped()
+                .accessibilityLabel(attachment.isVideo ? "Selected video" : "Selected photo")
+                Button { model.removeAttachment(attachment.id) } label: {
+                  Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black)
+                    .frame(width: 44, height: 44, alignment: .topTrailing)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Remove attachment")
+              }
+            }
+          }.padding(.horizontal, 16)
+        }.disabled(model.isSubmittingDraft)
       }
-
-      let hasDraft = !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      if let post = model.sharedPostDraft {
+        HStack {
+          Image(systemName: "square.on.square")
+          Text(post.titleText.isEmpty ? "Captro post" : post.titleText).lineLimit(2)
+          Button { model.sharedPostDraft = nil } label: {
+            Image(systemName: "xmark").frame(width: 44, height: 44)
+          }
+          .accessibilityLabel("Remove shared post")
+        }.padding(.horizontal, 16).disabled(model.isSubmittingDraft)
+      }
       HStack(spacing: 8) {
-        Button {
-          CaptroHaptics.light()
-          withAnimation(CaptroMotion.bottomSheetAnimation(reduceMotion: reduceMotion)) {
-            showAttachmentTray.toggle()
-          }
-        } label: {
-          Image(systemName: showAttachmentTray ? "xmark" : "plus")
-            .font(.system(size: 22, weight: .regular))
-            .foregroundStyle(MIRATheme.Color.textSecondary)
-            .frame(width: 44, height: 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.miraPress)
-        .accessibilityLabel(showAttachmentTray ? "Close attachments" : "Add attachment")
-
-        HStack(spacing: 4) {
-          TextField(model.isGroup ? "Message the club…" : "Message", text: $model.draft,
-                    prompt: Text(model.isGroup ? "Message the club…" : "Message")
-                      .foregroundColor(MIRATheme.Color.textSecondary), axis: .vertical)
-            .lineLimit(1...4)
-            .miraText(.body)
-            .foregroundStyle(MIRATheme.Color.textPrimary)
-            .padding(.vertical, 8)
-            .onChange(of: model.draft) { value in
-              model.updateTyping(!value.isEmpty)
-            }
-
-          if !hasDraft {
-            PhotosPicker(selection: $pickerItem, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
-              Image(systemName: "camera")
-                .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(MIRATheme.Color.textSecondary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            }
-            .disabled(model.isUploading)
-            .accessibilityLabel("Add photo or video")
+        Group {
+          if model.isGroup {
+            Menu {
+              Button("Photos & Videos", systemImage: "photo.on.rectangle") { showMediaPicker = true }
+              Button("Captro post", systemImage: "square.on.square") { showSharePostPicker = true }
+            } label: { attachmentIcon }
+          } else {
+            Button { showMediaPicker = true } label: { attachmentIcon }
           }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
-        .padding(.vertical, 3)
-        .frame(minHeight: 48)
-        .background(ChatRoomPalette.input, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay {
-          RoundedRectangle(cornerRadius: 24, style: .continuous)
-            .stroke(ChatRoomPalette.hairline, lineWidth: 1)
-        }
+        .buttonStyle(.plain).disabled(model.composerBusy)
+        .accessibilityLabel("Add attachment")
 
-        if hasDraft {
-          composerPrimaryButton
+        TextField(model.isGroup ? "Message the club…" : "Message", text: $model.draft, axis: .vertical)
+          .lineLimit(1...4).miraText(.body).foregroundStyle(MIRATheme.Color.textPrimary)
+          .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
+          .overlay { RoundedRectangle(cornerRadius: 22).stroke(ChatRoomPalette.hairline, lineWidth: 1) }
+          .disabled(model.isSubmittingDraft)
+          .onChange(of: model.draft) { _, value in model.updateTyping(!value.isEmpty) }
+
+        if model.hasDraft {
+          Button {
+            CaptroHaptics.light()
+            Task { await model.sendDraft() }
+          } label: {
+            Image(systemName: "arrow.up")
+              .font(.system(size: 15, weight: .bold))
+              .foregroundStyle(MIRATheme.Color.onPrimary)
+              .frame(width: 44, height: 44).background(ChatRoomPalette.accent, in: Circle())
+          }
+          .buttonStyle(.miraPress).disabled(model.composerBusy)
+          .accessibilityLabel(model.isSubmittingDraft ? "Sending message" : "Send message")
         }
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 7)
+      .padding(.horizontal, 12).padding(.vertical, 4)
     }
     .background(ChatRoomPalette.composer)
-    .overlay(alignment: .top) {
-      MIRAHairline(color: ChatRoomPalette.hairline)
-    }
-    .animation(CaptroMotion.bottomSheetAnimation(reduceMotion: reduceMotion), value: showAttachmentTray)
   }
 
-  private var attachmentTray: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 10) {
-        PhotosPicker(selection: $pickerItem, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
-          trayButton("photo.on.rectangle", "Media")
-        }
-        .disabled(model.isUploading)
-        if model.isGroup {
-          Button {
-            showAttachmentTray = false
-            showSharePostPicker = true
-          } label: {
-            trayButton("square.on.square", "Captro post")
-          }
-          .buttonStyle(.plain)
-        }
-      }
-      .padding(.horizontal, MIRATheme.Space.md)
-    }
-  }
-
-  private var composerPrimaryButton: some View {
-    let hasDraft = !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    return Button {
-      CaptroHaptics.light()
-      Task { await model.sendText() }
-    } label: {
-      Image(systemName: "arrow.up")
-        .font(.system(size: 15, weight: .bold))
-        .foregroundStyle(MIRATheme.Color.onPrimary)
-        .frame(width: 44, height: 44)
-        .background(hasDraft ? ChatRoomPalette.accent : MIRATheme.Color.textMuted.opacity(0.3))
-        .clipShape(Circle())
-    }
-    .buttonStyle(.miraPress)
-    .disabled(!hasDraft || model.isSending || model.isUploading)
-    .accessibilityLabel(model.isSending ? "Sending message" : "Send message")
-  }
-
-  private func trayButton(_ systemImage: String, _ title: String, tint: Color = MIRATheme.Color.textMuted) -> some View {
-    VStack(spacing: 4) {
-      Image(systemName: systemImage)
-        .font(.system(size: 15, weight: .semibold))
-      Text(title)
-        .font(.system(size: 10, weight: .semibold))
-    }
-    .foregroundStyle(tint)
-    .frame(width: 58, height: 50)
-    .background(MIRATheme.Color.surface)
-    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay {
-      RoundedRectangle(cornerRadius: 16, style: .continuous)
-        .stroke(ChatRoomPalette.hairline, lineWidth: 1)
-    }
+  private var attachmentIcon: some View {
+    Image(systemName: "plus").font(.system(size: 22))
+      .foregroundStyle(MIRATheme.Color.textSecondary)
+      .frame(width: 44, height: 44).contentShape(Rectangle())
   }
 
 }
@@ -1368,46 +1421,38 @@ private struct MessageBubbleContent: View {
   let timestamp: String?
   let editorial: Bool
   @State private var isVideoPlaying = false
+  @State private var measuredRatio: CGFloat?
 
   var body: some View {
     VStack(alignment: outgoing && !editorial ? .trailing : .leading, spacing: hasLargeMedia ? 6 : 5) {
       if let mediaUrl = message.mediaUrl, !mediaUrl.isEmpty {
         mediaContent(url: mediaUrl)
       }
-      if shouldShowTextContent, let content = normalizedText {
+      if let content = normalizedText {
         bubbleText(content)
       }
       if let timestamp, !timestamp.isEmpty {
         Text(timestamp)
           .miraText(.metadata)
-          .foregroundStyle(outgoing ? ChatRoomPalette.outgoingTimestamp : ChatRoomPalette.incomingTimestamp)
+          .foregroundStyle(outgoing && !hasLargeMedia ? ChatRoomPalette.outgoingTimestamp : ChatRoomPalette.incomingTimestamp)
           .lineLimit(1)
           .padding(.top, hasLargeMedia ? 0 : 1)
       }
     }
-    .padding(.leading, bubbleLeadingPadding)
-    .padding(.trailing, bubbleTrailingPadding)
-    .padding(.vertical, bubbleVerticalPadding)
+    .padding(.horizontal, hasLargeMedia ? 0 : 12)
+    .padding(.vertical, hasLargeMedia ? 0 : 8)
     .fixedSize(horizontal: false, vertical: true)
-    .frame(maxWidth: bubbleFrameMaxWidth, alignment: outgoing && !editorial ? .trailing : .leading)
     .background {
-      RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
-        .fill(bubbleFill)
-    }
-    .overlay {
-      RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
-        .stroke(outgoing ? ChatRoomPalette.outgoingStroke : ChatRoomPalette.incomingStroke, lineWidth: 1)
+      if !hasLargeMedia {
+        RoundedRectangle(cornerRadius: editorial ? 10 : 16, style: .continuous)
+          .fill(outgoing ? ChatRoomPalette.outgoingBubble : ChatRoomPalette.incomingBubble)
+      }
     }
   }
 
   private var hasLargeMedia: Bool {
-    guard let mediaType = message.mediaType?.lowercased() else { return false }
-    return mediaType == "image" || mediaType == "video"
-  }
-
-  private var hasAnyMedia: Bool {
-    guard let mediaUrl = message.mediaUrl?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-    return !mediaUrl.isEmpty
+    guard let url = message.mediaUrl, !url.isEmpty else { return false }
+    return !["file", "voice", "audio"].contains(message.mediaType?.lowercased() ?? "")
   }
 
   private var normalizedText: String? {
@@ -1417,78 +1462,29 @@ private struct MessageBubbleContent: View {
     return nil
   }
 
-  private var bubbleFill: Color {
-    outgoing ? ChatRoomPalette.outgoingBubble : ChatRoomPalette.incomingBubble
-  }
-
   private var bubbleTextColor: Color {
-    outgoing ? MIRATheme.Color.onPrimary : MIRATheme.Color.textPrimary
+    outgoing && !hasLargeMedia ? MIRATheme.Color.onPrimary : MIRATheme.Color.textPrimary
   }
 
-  private var bubbleRadius: CGFloat {
-    editorial ? 10 : (hasLargeMedia ? 14 : 16)
-  }
-
-  private var bubbleVerticalPadding: CGFloat {
-    return hasLargeMedia ? 6 : 10
-  }
-
-  private var textMaxWidth: CGFloat {
-    max(96, maxWidth - bubbleLeadingPadding - bubbleTrailingPadding)
-  }
-
-  private var bubbleFrameMaxWidth: CGFloat? {
-    if isCompactTextOnly { return nil }
-    return maxWidth
-  }
-
-  private var bubbleLeadingPadding: CGFloat {
-    if hasLargeMedia { return outgoing ? 10 : 14 }
-    return 18
-  }
-
-  private var bubbleTrailingPadding: CGFloat {
-    if hasLargeMedia { return outgoing ? 14 : 10 }
-    return 18
-  }
-
-  private var shouldShowTextContent: Bool {
-    true
-  }
-
-  private var isCompactTextOnly: Bool {
-    guard !hasAnyMedia, let content = normalizedText else { return false }
-    return shouldUseCompactTextLayout(content)
-  }
-
-  private func shouldUseCompactTextLayout(_ content: String) -> Bool {
-    let longestWord = content.split(separator: " ").map(\.count).max() ?? content.count
-    return content.count <= 36 && longestWord <= 18 && !content.contains("\n")
-  }
-
-  @ViewBuilder
   private func bubbleText(_ content: String) -> some View {
-    if shouldUseCompactTextLayout(content) {
-      Text(content)
-        .miraText(.body)
-        .foregroundStyle(bubbleTextColor)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: textMaxWidth, alignment: .leading)
-        .multilineTextAlignment(.leading)
-    } else {
-      Text(content)
-        .miraText(.body)
-        .foregroundStyle(bubbleTextColor)
-        .fixedSize(horizontal: false, vertical: true)
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: textMaxWidth, alignment: .leading)
+    Text(content)
+      .miraText(.body)
+      .foregroundStyle(bubbleTextColor)
+      .multilineTextAlignment(.leading)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var mediaRatio: CGFloat {
+    if let width = message.width, let height = message.height, width > 0, height > 0 {
+      return CGFloat(height) / CGFloat(width)
     }
+    return measuredRatio ?? 1
   }
 
   @ViewBuilder
   private func mediaContent(url: String) -> some View {
     let type = message.mediaType?.lowercased() ?? ""
-    let mediaWidth = min(maxWidth, 260)
+    let mediaWidth = min(maxWidth, 260, 320 / mediaRatio)
     let isVideo = type == "video" || url.isVideoURL
     if type == "file" {
       fileCard
@@ -1504,8 +1500,12 @@ private struct MessageBubbleContent: View {
           placeholderURL: isVideo ? (message.posterUrl ?? message.thumbnailUrl) : (message.thumbnailUrl ?? message.posterUrl),
           shouldPlay: isVideo && isVideoPlaying,
           maxPixelSize: 900,
-          showsVideoPlaceholderIcon: true,
-          placeholderColor: ChatRoomPalette.backgroundWash
+          showsVideoPlaceholderIcon: false,
+          placeholderColor: .clear,
+          plainBackground: true,
+          onMeasuredRatio: { ratio in
+            if ratio.isFinite, ratio > 0, measuredRatio != ratio { measuredRatio = ratio }
+          }
         )
         .allowsHitTesting(false)
 
@@ -1515,15 +1515,12 @@ private struct MessageBubbleContent: View {
             .foregroundStyle(.white)
             .frame(width: 54, height: 54)
             .background(.black.opacity(0.48), in: Circle())
-            .overlay(Circle().stroke(.white.opacity(0.30), lineWidth: 1))
-            .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
             .allowsHitTesting(false)
         }
       }
-        .frame(width: mediaWidth, height: isVideo ? mediaWidth * 1.22 : mediaWidth * 0.86)
-        .background(ChatRoomPalette.backgroundWash)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(width: mediaWidth, height: mediaWidth * mediaRatio)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .onTapGesture {
           guard isVideo else { return }
           toggleVideoPlayback()
@@ -1531,6 +1528,7 @@ private struct MessageBubbleContent: View {
         .accessibilityLabel(isVideo ? (isVideoPlaying ? "Pause video message" : "Play video message") : "Image message")
         .onChange(of: url) { _, _ in
           isVideoPlaying = false
+          measuredRatio = nil
         }
         .onDisappear {
           isVideoPlaying = false

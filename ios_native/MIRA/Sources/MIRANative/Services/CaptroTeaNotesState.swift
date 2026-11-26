@@ -70,7 +70,6 @@ import Foundation
         let wide = reset && count > 60
         let path = wide ? "/tea/conversations?window=100" : "/tea/conversations" + (!reset && nextCursor != nil ? "?cursor=" + nextCursor! : "")
         var page: CaptroTeaConversationPage<CaptroTeaConversation> = try await api.getFresh(path)
-        let firstPage = page
         var refreshed = page.items, cursors = Set<String>()
         // Revalidate the loaded range before replacing anything, including a
         // page beyond that range when a removed tail no longer exists.
@@ -96,10 +95,8 @@ import Foundation
         for post in unique { api.teaConversations.signal(for: post).hydrate(post, readStartedAt: started) }
         save()
         if !items.isEmpty { MIRAPerformanceTimeline.markOnce("time_to_first_notes_row", detail: "network") }
-        if reset {
-          let snapshot = CaptroTeaConversationStore.Listing(items: firstPage.items, cursor: firstPage.nextCursor, receivedAt: Date())
-          await MIRALocalJSONCache.save(snapshot, key: diskKey, expectedScopeIdentifier: diskScope)
-        }
+        let snapshot = CaptroTeaConversationStore.Listing(items: items, cursor: nextCursor, receivedAt: Date())
+        await MIRALocalJSONCache.save(snapshot, key: diskKey, expectedScopeIdentifier: diskScope)
       } catch {
         guard flightID == token, owner == api.presentationScope, revision == expectedRevision,
               !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }

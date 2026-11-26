@@ -466,8 +466,19 @@ final class MainFeedModel: ObservableObject {
     eligiblePublishedPost = nil
   }
 
+  var homeSoundPrefetchEnabled = false
+
+  func prepareSounds(from index: Int, includeCurrent: Bool) {
+    guard homeSoundPrefetchEnabled, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch,
+          posts.indices.contains(index) else { return }
+    let start = includeCurrent ? index : index + 1
+    let candidates = Array(posts.dropFirst(start).prefix(3).filter(\.hasAudio).prefix(2))
+    CaptroNextSound.prepare(candidates, keeping: posts[index], api: api)
+  }
+
   private func prefetchInitialMediaWindow() {
     guard let firstPost = posts.first else { return }
+    prepareSounds(from: 0, includeCurrent: true)
     prefetchMedia(around: firstPost)
   }
 
@@ -483,9 +494,9 @@ final class MainFeedModel: ObservableObject {
     for (rank, index) in orderedIndices.enumerated() {
       let post = posts[index]
       let mediaURLs = post.mediaURLs.isEmpty ? post.feedMediaURLs : post.mediaURLs
-      if mediaURLs.first?.isVideoURL == true, let poster = post.posterMediaURLs.first { previewURLs.append(poster) }
+      if post.homeSlideIsVideo(at: 0), let poster = post.posterMediaURLs.first { previewURLs.append(poster) }
       let imageURLs = mediaURLs.indices.compactMap { post.imageDelivery(at: $0, dataSaver: false)?.display }
-      let videoURLs = mediaURLs.filter { $0.isVideoURL }
+      let videoURLs = mediaURLs.indices.filter { post.homeSlideIsVideo(at: $0) }.map { mediaURLs[$0] }
 
       if rank == 0, !mediaURLs.isEmpty {
         // The feed owns the one global video neighborhood. A mounted offscreen
@@ -493,7 +504,7 @@ final class MainFeedModel: ObservableObject {
         let selected = selectedMediaID.flatMap { post.feedMediaIdentities.firstIndex(of: $0) } ?? 0
         let nearby = [selected, selected + 1, selected - 1]
           .filter { mediaURLs.indices.contains($0) }
-          .map { mediaURLs[$0] }.filter { $0.isVideoURL }
+          .filter { post.homeSlideIsVideo(at: $0) }.map { mediaURLs[$0] }
         videoPrewarmURLs.append(contentsOf: nearby)
         videoKeepAliveURLs.append(contentsOf: nearby)
       }
@@ -1059,7 +1070,7 @@ final class MainFeedModel: ObservableObject {
               views: Double(post.viewsCount ?? 0),
               ageHours: Self.ageHours(from: post.createdAt, formatter: formatter),
               isFollowed: post.isFollowing == true,
-              isVideo: post.feedMediaURLs.first?.isVideoURL == true
+              isVideo: post.homeSlideIsVideo(at: 0)
             )
           )
         }
@@ -1322,6 +1333,7 @@ public struct MainFeedView: View {
         }
       }
       .onChange(of: isMediaPlaybackSuppressed) { _, suppressed in
+        model.homeSoundPrefetchEnabled = !suppressed
         if suppressed {
           CaptroNextSound.clear()
           model.cancelMediaPrefetch()
@@ -1359,6 +1371,7 @@ public struct MainFeedView: View {
         }
       }
       .onDisappear {
+        model.homeSoundPrefetchEnabled = false
         CaptroNextSound.clear()
         viewport.setActive(false)
         postActivationTask?.cancel()
@@ -1399,12 +1412,15 @@ public struct MainFeedView: View {
   }
 
   private func feedDidAppear() {
+    model.homeSoundPrefetchEnabled = !isMediaPlaybackSuppressed
+    model.prepareSounds(from: currentPostIndex, includeCurrent: true)
     model.selectFeedSection(.forYou)
     viewport.select(MainFeedSection.forYou.rawValue)
     viewport.setActive(!isViewportSuspended)
     let selection: Binding<String?> = $selectedPostID
     let active: Binding<String?> = $activeVideoPostID
     viewport.onVisible = { (id: String?) in
+      CaptroNextSound.noteFocus(id)
       selection.wrappedValue = id
       if id == nil { active.wrappedValue = nil }
       CaptroFeedDiagnostics.event("visible", feed: "home", reason: "visibility_threshold", post: id)
@@ -1659,12 +1675,7 @@ public struct MainFeedView: View {
       rowState: rowStates.state(for: post.id),
       onMediaSelectionChange: { mediaID in
         guard selectedPostID == post.id, !isMediaPlaybackSuppressed else { return }
-        let next = currentPostIndex + 1
-    if !isMediaPlaybackSuppressed, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch,
-       displayedPosts.indices.contains(next) {
-      CaptroNextSound.prepare(displayedPosts[next], api: model.api)
-    } else { CaptroNextSound.clear() }
-    model.prefetchMedia(around: post, selectedMediaID: mediaID)
+        model.prefetchMedia(around: post, selectedMediaID: mediaID)
       },
       canRespond: !isGuest
     )
@@ -1700,6 +1711,7 @@ public struct MainFeedView: View {
       selectedPostFallbackIndex = index
     } else {
       let index = min(max(selectedPostFallbackIndex, 0), displayedPosts.count - 1)
+      CaptroNextSound.noteFocus(displayedPosts[index].id)
       selectedPostID = displayedPosts[index].id
       selectedPostFallbackIndex = index
     }
@@ -1711,7 +1723,7 @@ public struct MainFeedView: View {
       return
     }
 
-    let shouldPlayVideo = !isMediaPlaybackSuppressed && post.feedMediaURLs.contains(where: \.isVideoURL)
+    let shouldPlayVideo = !isMediaPlaybackSuppressed && post.feedMediaURLs.indices.contains { post.homeSlideIsVideo(at: $0) }
     if activeVideoPostID != (shouldPlayVideo ? post.id : nil) {
       var transaction = Transaction()
       transaction.disablesAnimations = true
@@ -1723,8 +1735,9 @@ public struct MainFeedView: View {
 
     MIRAApplePerformanceLogger.event(
       "post_cell_appear",
-      detail: post.feedMediaURLs.first?.isVideoURL == true ? "video" : "image"
+      detail: post.homeSlideIsVideo(at: 0) ? "video" : "image"
     )
+    model.prepareSounds(from: currentPostIndex, includeCurrent: false)
     model.prefetchMedia(around: post, selectedMediaID: rowStates.state(for: post.id).selectedMediaID)
     Task { await model.loadMoreIfNeeded(after: post) }
   }
@@ -1904,7 +1917,7 @@ private struct MainNativePostCard: View {
       GeometryReader { proxy in
         Color.clear.preference(
           key: MainPostVisibilityPreferenceKey.self,
-          value: [MainPostVisibility(id: post.id, visibleRatio: visibleRatio(in: proxy), hasVideo: post.feedMediaURLs.contains { $0.isVideoURL })]
+          value: [MainPostVisibility(id: post.id, visibleRatio: visibleRatio(in: proxy), hasVideo: post.feedMediaURLs.indices.contains { post.homeSlideIsVideo(at: $0) })]
         )
       }
     }
@@ -2540,15 +2553,18 @@ private struct MainFeedCommentsSheet: View {
 
       ScrollView {
         LazyVStack(alignment: .leading, spacing: MIRATheme.Space.lg) {
-          if model.isLoadingComments && model.comments.isEmpty {
+          if !model.didResolveComments && model.commentsError == nil && model.comments.isEmpty {
             ForEach(0..<5, id: \.self) { _ in
               MainFeedCommentSkeleton()
             }
+          } else if let error = model.commentsError, model.comments.isEmpty {
+            PostCommentsRetry(error: error, model: model)
           } else if model.comments.isEmpty {
             MIRAEmptyState(title: localization.string("comments.empty.title"), message: localization.string("comments.empty.message"), systemImage: "bubble.left")
               .frame(maxWidth: .infinity)
               .padding(.top, 28)
           } else {
+            if let error = model.commentsError { PostCommentsRetry(error: error, model: model) }
             ForEach(model.comments) { comment in
               MainFeedCommentRow(
                 comment: comment,
@@ -2593,9 +2609,8 @@ private struct MainFeedCommentsSheet: View {
       commentComposer
     }
     .background(MIRATheme.Color.surface)
-    .task {
-      await model.loadComments()
-    }
+    .task { await model.loadComments() }
+    .task { await model.loadCurrentUserIfNeeded() }
   }
 
   private var sheetHeader: some View {
