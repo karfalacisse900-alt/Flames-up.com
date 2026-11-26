@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {randomUUID,randomBytes} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {setTimeout as sleep} from 'node:timers/promises';
 const ref='ylytxuvabfsqmaimdbte',base=`https://${ref}.supabase.co`,api='http://127.0.0.1:8788/api';
 assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -30,11 +31,17 @@ try {
  }
  await sql(await readFile(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8'));
  await sql(await readFile(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql',import.meta.url),'utf8'));
+ await sql(await readFile(new URL('../../supabase/migrations/20261126032037_protect_staff_audit.sql',import.meta.url),'utf8'));
+ await check('audit ledger permits only insert and select for the application service role', async()=>{
+   const [row]=await sql("select array(select p from unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','REFERENCES']) p where has_table_privilege('service_role','public.app_audit_logs',p)) as allowed");
+   assert.deepEqual(row.allowed,['SELECT','INSERT']);
+ });
  const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
  const config={name:'captro-staging-security',main:resolve('src/index.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
   d1_databases:[{binding:'DB',database_name:'ephemeral-security',database_id:'00000000-0000-0000-0000-000000000001'}],
+  r2_buckets:[{binding:'MEDIA_BACKUP',bucket_name:'fixture-backups'}],
   kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
@@ -58,6 +65,29 @@ try {
    const r=await fetch(base+`/rest/v1/${table}?select=*`,{headers:headers(token)});const value=await r.json();
    assert.ok([401,403].includes(r.status)||(r.ok&&Array.isArray(value)&&value.length===0),table+' denied');
   }
+ });
+ await check('private attachment bytes are readable by the participant and denied after removal',async()=>{
+  const objectId=randomUUID(), messageId=randomUUID();
+  const bytes=Buffer.from('disposable attachment bytes');
+  const fixturePath=join(dir,'fixture.bin');
+  await writeFile(fixturePath,bytes);
+  const local=(args)=>promisify(execFile)(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),...args,'--local','--config',join(dir,'wrangler.json')]);
+  const run=statement=>local(['d1','execute','DB','--command',statement]);
+  await run('CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY)');
+  const mediaUrl=api+'/media/'+objectId;
+  assert.equal((await fetch(mediaUrl)).status,404); // Initializes the same backup schema as a normal read.
+  await local(['r2','object','put','fixture-backups/'+objectId,'--file',fixturePath]);
+  await run("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY,sender_id TEXT,receiver_id TEXT)");
+  await run(`INSERT INTO messages(id,sender_id,receiver_id) VALUES('${messageId}','${a.id}','${a.id}')`);
+  await run(`INSERT INTO media_backups(id,user_id,message_id,media_kind,provider,r2_key,created_at,updated_at)
+    VALUES('${objectId}','${a.id}','${messageId}','image','fixture','${objectId}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`);
+  const permitted=await fetch(mediaUrl,{headers:headers(a.token)});
+  assert.equal(permitted.status,200);
+  assert.deepEqual(Buffer.from(await permitted.arrayBuffer()),bytes);
+  assert.match(permitted.headers.get('cache-control'),/no-store/);
+  for(const authHeaders of [{},headers(b.token)])assert.equal((await fetch(mediaUrl,{headers:authHeaders})).status,404);
+  await run(`DELETE FROM messages WHERE id='${messageId}'`);
+  assert.equal((await fetch(mediaUrl,{headers:headers(a.token)})).status,404);
  });
  await check('Note ownership and admin endpoints reject unrelated and signed-out actors',async()=>{
   for(const token of [null,b.token]) {
@@ -89,6 +119,33 @@ try {
    assert.ok(result.id);const [row]=await req(base+'/rest/v1/app_reports?id=eq.'+result.id,{headers:admin()});assert.equal(row.target_id,id);assert.equal(row.target_owner_user_id,a.id);
   }
  });
+ await check('staff roles, private evidence access records, finance step-up and revocation',async()=>{
+  const reportId=randomUUID();
+  await insert('app_reports',{id:reportId,reporter_id:a.id,target_type:'message',target_id:message,target_owner_user_id:a.id,
+    reason:'harassment',status:'open',details:'Disposable reporter description'});
+  const audit=()=>req(base+'/rest/v1/app_audit_logs?select=id,actor_role&actor_admin_user_id=eq.'+b.id+
+    '&target_id=eq.'+message+'&action_type=eq.reported_message_viewed',{headers:admin()});
+  for(const role of ['viewer','support','moderator','admin','owner']){
+   await insert('app_admin_roles',{user_id:b.id,role});
+   try {
+    const before=(await audit()).length;
+    const queue=await call('/admin/reports?search='+reportId,b.token);
+    const entry=queue.results.find(r=>r.id===reportId);assert.ok(entry);assert.equal(entry.preview,'');
+    const detail=await call('/admin/reports/'+reportId,b.token);
+    const canRead=role!=='viewer';
+    assert.equal(detail.report.target?.message?.content,canRead?'Only account A may read this.':undefined);
+    await call('/admin/messages/reported/'+reportId,b.token,'GET',null,[canRead?200:403]);
+    assert.equal((await audit()).length,before+(canRead?2:0),'one committed record per disclosure');
+    for(const path of ['/admin/commerce/purchases/'+randomUUID()+'/refund','/admin/commerce/purchases/'+randomUUID()+'/release','/admin/finance/recovery/'+randomUUID()+'/resolve']){
+      const result=await call(path,b.token,'POST',{},[403]);
+      if(['owner','admin'].includes(role)) assert.equal(result.code,'STEP_UP_REQUIRED');
+    }
+   } finally {
+    await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
+   }
+   await call('/admin/reports/'+reportId,b.token,'GET',null,[403]);
+  }
+ });
  await check('moderator sees exact reported evidence and removes it',async()=>{
   await insert('app_admin_roles',{user_id:b.id,role:'moderator'});
   const [report]=await req(base+'/rest/v1/app_reports?target_id=eq.'+reply,{headers:admin()});
@@ -115,6 +172,28 @@ try {
    await req(base+'/rest/v1/app_blocks?blocker_id=eq.'+blocker+'&blocked_id=eq.'+blocked,{method:'DELETE',headers:admin()},[200,204]);
   }
  });
+ await check('a real Club message report reaches the moderator queue and removes only that message',async()=>{
+  const group=randomUUID(),club=randomUUID(),messageId=randomUUID(),otherId=randomUUID();
+  const [post]=await insert('app_posts',{legacy_post_id:randomUUID(),app_user_id:a.id,user_id:a.id,
+   title:'Disposable Club fixture',visibility:'public',status:'active',post_type:'club'});
+  await insert('app_group_chats',{id:group,created_by:a.id,name:'Disposable Club'});
+  await insert('app_group_chat_members',[{id:randomUUID(),group_id:group,user_id:a.id,role:'owner'},
+   {id:randomUUID(),group_id:group,user_id:b.id,role:'member'}]);
+  await insert('app_purchasables',{id:club,post_id:post.id,creator_id:a.id,creator_app_user_id:a.id,
+   content_type:'club',fulfillment_type:'membership',payment_model:'free',status:'active',title:'Disposable Club',private_config:{group_chat_id:group}});
+  await insert('app_group_messages',[{id:messageId,group_id:group,sender_id:a.id,body:'Exact Club message fixture'},
+   {id:otherId,group_id:group,sender_id:a.id,body:'Unreported message fixture'}]);
+  const created=await call('/reports',b.token,'POST',{target_type:'club_message',target_id:messageId,reason:'harassment',hide_content:false});
+  const [report]=await req(base+'/rest/v1/app_reports?id=eq.'+created.id,{headers:admin()});
+  assert.equal(report.target_id,messageId);assert.equal(report.target_owner_user_id,a.id);
+  await insert('app_admin_roles',{user_id:b.id,role:'moderator'});
+  const detail=await call('/admin/reports/'+report.id,b.token);assert.ok(JSON.stringify(detail).includes('Exact Club message fixture'));
+  await call('/admin/console/operations',b.token,'POST',{id:randomUUID(),action:'remove_reported_content',
+   target:report.id,version:report.admin_version,reason:'Staging exact Club removal'});
+  const visible=await req(base+'/rest/v1/app_group_messages?group_id=eq.'+group,{headers:headers(b.token)});
+  assert.deepEqual(visible.map(m=>m.id),[otherId]);
+  await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
+ });
  await check('rate limits reject spam on Notes, replies, messages and uploads before any content is written',async()=>{
   await req(base+'/rest/v1/app_users?id=eq.'+b.id,{method:'PATCH',headers:admin(),body:JSON.stringify({phone_verified:true})},[200,204]);
   for(const [path,count] of [['/posts',35],['/tea/conversations',25],['/tea/conversations/'+note+'/replies',25],['/messages',50],['/media/upload-intent',85]]) {
@@ -126,13 +205,22 @@ try {
    assert.ok(statuses.every(status=>[400,403,404,429].includes(status)),path+' fails safely: '+JSON.stringify(statuses));
   }
  });
+ await check('a disposable recovery token resets the password and rejects the previous password',async()=>{
+  const link=await req(base+'/auth/v1/admin/generate_link',{method:'POST',headers:admin(),body:JSON.stringify({type:'recovery',email:b.email})});
+  const recovery=await req(base+'/auth/v1/verify',{method:'POST',headers:headers(anon),body:JSON.stringify({type:'recovery',token_hash:link.hashed_token})});
+  const password=randomBytes(24).toString('hex');
+  await call('/auth/password/reset/confirm',null,'POST',{access_token:recovery.access_token,refresh_token:recovery.refresh_token,password});
+  const login=p=>req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:headers(anon),body:JSON.stringify({email:b.email,password:p})},p===password?[200]:[400]);
+  await login(b.password);
+  const session=await login(password); b.token=session.access_token;b.password=password;
+ });
  await check('deletion requires reauthentication, hides content and denies the old session',async()=>{
   await call('/account/delete',a.token,'POST',{confirmation:'DELETE'},[401]);
   const result=await call('/account/delete',a.token,'POST',{confirmation:'DELETE',password:a.password});assert.equal(result.deletion_pending,true);
   await call('/tea/conversations/'+note,b.token,'GET',null,[403,404]);
   await call('/conversations',a.token,'GET',null,[401,403]);
  });
- console.log(JSON.stringify({passed:evidence,notVerified:['physical iPhone','permanent scheduled cleanup (production gate remains blocked)','private media byte delivery','live payments','new Stream upload']}));
+ console.log(JSON.stringify({passed:evidence,notVerified:['physical iPhone','permanent scheduled cleanup (production gate remains blocked)','external CDN delivery','live payments','new Stream upload']}));
 } finally {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){

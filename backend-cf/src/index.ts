@@ -10,7 +10,7 @@ import { mountTeaClubs } from './tea-clubs';
 import { runAccountCleanup } from './account-cleanup';
 import { reliabilityRolloutBlocks, reliabilityReleaseMode } from './reliability-rollout';
 import { chatOperationID, sameChatOperation, persistChatOperation } from './chat-idempotency';
-import { registerConsoleRoutes, consoleUserFilters, activeAdminRestriction } from './admin-console';
+import { registerConsoleRoutes, consoleUserFilters, activeAdminRestriction, recentAdminMFA } from './admin-console';
 import { purchaseFailureMessage, paymentErrorCode } from './purchase-errors';
 import { dashboardResults } from './dashboard-results';
 import { AuthRefreshFailure, upstreamRefreshFailure } from './auth-refresh-errors';
@@ -3645,7 +3645,7 @@ async function writeSupabaseAuditLog(c: any, input: {
   metadata?: Record<string, unknown>;
 }) {
   const ts = now();
-  await supabaseAdminUpsert(c, 'app_audit_logs', [{
+  await supabaseAdminInsertRows(c, 'app_audit_logs', [{
     id: uuid(),
     actor_admin_user_id: publicId(input.actorUserId || 'system', 120) || 'system',
     actor_role: cleanText(input.actorRole || 'system', 40),
@@ -21374,6 +21374,7 @@ api.post('/admin/commerce/purchases/:purchaseId/release',authMiddleware,async(c)
     if(Date.parse(releaseAfter)>Date.now())return c.json({status:'clearing'});
     return c.json(await releaseDeferredEarning(c,purchaseId));
   } catch(error) {
+    if (getErrorCode(error) === 'STEP_UP_REQUIRED') return c.json({code:'STEP_UP_REQUIRED',detail:'Verify your authenticator before moving funds.'},403);
     const code=commerceErrorCode(error);return c.json({code,detail:'Earnings have not been released. Check completion, clearing and seller requirements.'},getErrorCode(error)==='FORBIDDEN'?403:409);
   }
 });
@@ -21456,6 +21457,7 @@ api.post('/admin/finance/recovery/:purchaseId/resolve', authMiddleware, async c 
     });
     c.header('Cache-Control','private, no-store');return c.json({status:result.status});
   } catch(error) {
+    if (getErrorCode(error) === 'STEP_UP_REQUIRED') return c.json({code:'STEP_UP_REQUIRED',detail:'Verify your authenticator before moving funds.'},403);
     return c.json({code:paymentErrorCode(error),detail:'Recovery is not complete. Recheck the case and provider state before retrying.'},getErrorCode(error)==='FORBIDDEN'?403:409);
   }
 });
@@ -22306,6 +22308,9 @@ async function getAdminContext(c: any): Promise<AdminContext | null> {
 async function requireAdminRole(c: any, permission = 'admin:read'): Promise<AdminContext> {
   const admin = await getAdminContext(c);
   if (!admin || !adminCan(admin.role, permission)) throw new Error('FORBIDDEN');
+  if ((permission === 'payments:refund' || permission === 'payments:release') && !recentAdminMFA(c.get('jwtPayload'))) {
+    throw new Error('STEP_UP_REQUIRED');
+  }
   return admin;
 }
 
@@ -22343,7 +22348,7 @@ async function logGovernanceAction(c: any, adminId: string, actionType: string, 
   const reason = cleanMultilineText((details || {}).reason || '', 800);
   const note = cleanMultilineText((details || {}).note || (details || {}).admin_notes || '', 1000);
   await Promise.all([
-    supabaseAdminUpsert(c, 'app_audit_logs', [{
+    supabaseAdminInsertRows(c, 'app_audit_logs', [{
       id: uuid(),
       actor_admin_user_id: actorId,
       actor_role: actorRole,
@@ -22404,7 +22409,7 @@ async function writeAdminAuditLog(c: any, admin: AdminContext, input: {
 
   if (!supabasePrimaryConfigured(c)) throw new Error('SUPABASE_PRIMARY_REQUIRED');
   await Promise.all([
-    supabaseAdminUpsert(c, 'app_audit_logs', [{
+    supabaseAdminInsertRows(c, 'app_audit_logs', [{
       id: uuid(),
       actor_admin_user_id: admin.userId,
       actor_role: admin.role,
@@ -22474,6 +22479,7 @@ api.post('/admin/commerce/purchases/:purchaseId/refund', authMiddleware, async (
     c.header('Cache-Control', 'private, no-store');
     return c.json({ purchase: commercePurchasePayload(result.purchase) });
   } catch (error: any) {
+    if (getErrorCode(error) === 'STEP_UP_REQUIRED') return c.json({code:'STEP_UP_REQUIRED',detail:'Verify your authenticator before moving funds.'},403);
     const code = getErrorCode(error).slice(0, 180) || 'STRIPE_REFUND_FAILED';
     if (code === 'FORBIDDEN') return c.json({ detail: 'Admin access required.', code }, 403);
     return commerceRefundError(c, error, 'admin_commerce_refund_failed');
@@ -23008,7 +23014,8 @@ function reportTargetType(row: any): string {
 
 function adminReportSummary(row: any, env?: Env) {
   const type = reportTargetType(row);
-  const targetPost = env && (row.post_id || row.post_image || row.post_images) ? adminPostPayload({
+  const privateMessage = type === 'message' || type === 'club_message';
+  const targetPost = !privateMessage && env && (row.post_id || row.post_image || row.post_images) ? adminPostPayload({
     id: row.post_id || row.reported_id,
     user_id: row.post_user_id || row.target_owner_user_id || '',
     content: row.post_content || '',
@@ -23030,7 +23037,7 @@ function adminReportSummary(row: any, env?: Env) {
     target_id: row.target_id || row.reported_id,
     target_owner_user_id: row.target_owner_user_id || row.post_user_id || row.comment_user_id || row.message_sender_id || '',
     reason: normalizeReportReason(row.reason),
-    details: cleanMultilineText(row.details, 1000),
+    details: privateMessage ? '' : cleanMultilineText(row.details, 1000),
     status: normalizeReportStatus(row.status, 'pending'),
     priority: cleanText(row.priority || 'normal', 20),
     assigned_to: row.assigned_to || '',
@@ -23051,20 +23058,16 @@ function adminReportSummary(row: any, env?: Env) {
       profile_image: safeMediaReference(row.target_profile_image),
       status: cleanText(row.target_status || '', 40),
     },
-    preview: cleanMultilineText(row.target_preview || row.post_content || row.comment_content || row.message_content || '', 400),
+    preview: privateMessage ? '' : cleanMultilineText(row.target_preview || row.post_content || row.comment_content || row.message_content || '', 400),
     target_media: targetPost?.media?.[0] || null,
   };
 }
 
 async function supabaseEnrichAdminReportRows(c: any, reports: any[]): Promise<any[]> {
   if (!reports.length) return [];
-  const evidenceAdmin=await getAdminContext(c);
-  const canReadMessages=!!evidenceAdmin&&adminCan(evidenceAdmin.role,'messages:reported:read');
-  // Exact reported bodies only; private club messages retain the existing
-  // reported-message permission. Do not expose surrounding history or quotes.
   const teaEvidence = new Map<string,any>();
   await Promise.all(Object.entries(teaReportTables).map(async ([type,table]) => {
-    if (type === 'club_message' && !canReadMessages) return;
+    if (type === 'club_message') return;
     const ids = reports.filter(r => r.target_type === type).map(r => publicId(r.target_id,160));
     if (!ids.length) return;
     const rows = await supabaseAdminQueryRows(c,table,{select:'id,body',filters:{id:postgrestInFilter(ids)}});
@@ -23074,7 +23077,6 @@ async function supabaseEnrichAdminReportRows(c: any, reports: any[]): Promise<an
   const ownerIds = reports.map((row) => publicId(row?.target_owner_user_id, 120)).filter(Boolean);
   const postIds = new Set<string>();
   const commentIds = new Set<string>();
-  const messageIds = new Set<string>();
 
   for (const report of reports) {
     const targetType = normalizeReportTargetType(report?.target_type);
@@ -23084,10 +23086,9 @@ async function supabaseEnrichAdminReportRows(c: any, reports: any[]): Promise<an
     if ((targetType === 'post' || targetType === 'discover_post') && targetId) postIds.add(targetId);
     if (contentId) postIds.add(contentId);
     if (targetType === 'comment' && targetId) commentIds.add(targetId);
-    if (canReadMessages && targetType === 'message' && targetId) messageIds.add(targetId);
   }
 
-  const [users, posts, comments, messages] = await Promise.all([
+  const [users, posts, comments] = await Promise.all([
     supabaseUsersByAnyIds(c, [...reporterIds, ...ownerIds]),
     postIds.size
       ? supabaseAdminQueryRows(c, 'app_posts', {
@@ -23109,21 +23110,10 @@ async function supabaseEnrichAdminReportRows(c: any, reports: any[]): Promise<an
         return [];
       })
       : Promise.resolve([]),
-    messageIds.size
-      ? supabaseAdminQueryRows(c, 'app_messages', {
-        select: 'id,sender_id,receiver_id,body,media_url,media_type,status,created_at,legacy_created_at',
-        filters: { id: postgrestInFilter(Array.from(messageIds)) },
-        limit: Math.max(1, messageIds.size),
-      }).catch((error: any) => {
-        console.warn(JSON.stringify({ event: 'supabase_admin_report_messages_failed', code: getErrorCode(error).slice(0, 180) }));
-        return [];
-      })
-      : Promise.resolve([]),
   ]);
 
   const postMap = new Map(posts.map((row: any) => [publicId(row?.legacy_post_id || row?.id, 160), row]));
   const commentMap = new Map(comments.map((row: any) => [publicId(row?.legacy_comment_id, 160), row]));
-  const messageMap = new Map(messages.map((row: any) => [publicId(row?.id, 160), row]));
 
   return reports.map((report) => {
     const targetType = normalizeReportTargetType(report?.target_type);
@@ -23132,8 +23122,7 @@ async function supabaseEnrichAdminReportRows(c: any, reports: any[]): Promise<an
     const contentId = publicId((metadata as any).content_id, 160);
     const post = postMap.get(targetId) || postMap.get(contentId) || null;
     const comment = commentMap.get(targetId) || null;
-    const message = messageMap.get(targetId) || null;
-    const targetUserId = publicId(report?.target_owner_user_id || post?.app_user_id || comment?.app_user_id || message?.sender_id || targetId, 120);
+    const targetUserId = publicId(report?.target_owner_user_id || post?.app_user_id || comment?.app_user_id || targetId, 120);
     const reporter = users.get(publicId(report?.reporter_id, 120)) || {};
     const targetUser = users.get(targetUserId) || {};
     const media = post ? supabaseAppPostMedia(post) : { mediaUrls: [], mediaTypes: [], mediaDimensions: [] };
@@ -23162,12 +23151,6 @@ async function supabaseEnrichAdminReportRows(c: any, reports: any[]): Promise<an
       comment_user_id: publicId(comment?.app_user_id || comment?.user_id, 120),
       comment_content: cleanMultilineText(comment?.body, 1000),
       comment_status: cleanText(comment?.status, 40),
-      message_id: publicId(message?.id, 160),
-      message_sender_id: publicId(message?.sender_id, 120),
-      message_receiver_id: publicId(message?.receiver_id, 120),
-      message_content: cleanMultilineText(message?.body, 1000),
-      message_media_type: cleanText(message?.media_type, 40),
-      message_status: cleanText(message?.status, 40),
       target_user_id: targetUserId,
       target_username: targetUser?.username,
       target_full_name: targetUser?.full_name,
@@ -23266,33 +23249,6 @@ async function reportTargetPreview(c: any, report: any) {
     `).bind(report.comment_id || report.reported_id).first();
     return row ? { type: 'comment', comment: adminCommentPayload(row) } : { type: 'comment', missing: true };
   }
-  if (type === 'message' && (report.message_id || report.reported_id)) {
-    const row: any = await c.env.DB.prepare(`
-      SELECT m.*, sender.username AS sender_username, sender.full_name AS sender_full_name, receiver.username AS receiver_username, receiver.full_name AS receiver_full_name
-      FROM messages m
-      LEFT JOIN users sender ON sender.id = m.sender_id
-      LEFT JOIN users receiver ON receiver.id = m.receiver_id
-      WHERE m.id = ?
-      LIMIT 1
-    `).bind(report.message_id || report.reported_id).first();
-    if (!row) return { type: 'message', missing: true };
-    return {
-      type: 'message',
-      message: {
-        id: row.id,
-        sender_id: row.sender_id,
-        receiver_id: row.receiver_id,
-        sender_username: publicUsernameFor({ username: row.sender_username }),
-        sender_full_name: cleanText(row.sender_full_name, 120),
-        receiver_username: publicUsernameFor({ username: row.receiver_username }),
-        receiver_full_name: cleanText(row.receiver_full_name, 120),
-        content: cleanMultilineText(row.content, 2000),
-        media_type: cleanText(row.media_type, 40),
-        status: cleanText(row.status || 'active', 40),
-        created_at: row.created_at,
-      },
-    };
-  }
   if ((type === 'profile' || type === 'user') && report.reported_id) {
     const row: any = await c.env.DB.prepare(`
       SELECT u.*,
@@ -23304,11 +23260,39 @@ async function reportTargetPreview(c: any, report: any) {
   return { type, missing: true };
 }
 
+async function readReportedEvidence(c: any, report: any) {
+  const type = reportTargetType(report);
+  if (type !== 'club_message' && type !== 'message') return null;
+  const admin = await getAdminContext(c);
+  if (!admin || !adminCan(admin.role, 'messages:reported:read')) return null;
+  const id = publicId(report.target_id || report.reported_id, 160);
+  if (!id) return null;
+  c.header('Cache-Control', 'private, no-store');
+  await writeAdminAuditLog(c, admin, {
+    actionType: 'reported_message_viewed', targetType: type, targetId: id,
+    targetUserId: report.target_owner_user_id, reason: 'Safety review', note: 'Report ' + report.id,
+  });
+  const club = type === 'club_message';
+  const rows = await supabaseAdminQueryRows(c, club ? teaReportTables.club_message : 'app_messages', {
+    select: club ? 'id,body' : 'id,sender_id,receiver_id,body,media_url,media_type,media,status,created_at,legacy_created_at',
+    filters: { id: postgrestEqFilter(id) }, limit: 1,
+  });
+  if (!rows.length) return null;
+  return club ? {type, id, body: rows[0].body, privacy_warning: true}
+    : {type, message: adminReportedMessageContextPayload(rows[0], id), privacy_warning: true};
+}
+
 async function adminReportDetail(c: any, report: any) {
+  const type = reportTargetType(report);
+  const isPrivateEvidence = type === 'message' || type === 'club_message';
+  const evidence = isPrivateEvidence ? await readReportedEvidence(c, report) : null;
+  if (isPrivateEvidence && !evidence) {
+    return {...adminReportSummary(report, c.env), target: {type, missing: true}, notes: [], previous_actions: []};
+  }
   if (supabasePrimaryConfigured(c)) {
-    const type = reportTargetType(report);
     let target: any = { type, missing: true };
-    if (teaReportTables[type] && report.target_preview) {
+    if (evidence) target = evidence;
+    else if (teaReportTables[type] && report.target_preview) {
       target = {type, id: report.target_id, body: report.target_preview, privacy_warning: type === 'club_message'};
     } else if ((type === 'post' || type === 'discover_post') && report.post_id) {
       target = {
@@ -23339,19 +23323,6 @@ async function adminReportDetail(c: any, report: any) {
           status: cleanText(report.comment_status, 40),
         },
       };
-    } else if (type === 'message' && report.message_id) {
-      target = {
-        type: 'message',
-        privacy_warning: true,
-        message: {
-          id: report.message_id || report.reported_id,
-          sender_id: report.message_sender_id || '',
-          receiver_id: report.message_receiver_id || '',
-          content: cleanMultilineText(report.message_content, 1000),
-          media_type: cleanText(report.message_media_type, 40),
-          status: cleanText(report.message_status, 40),
-        },
-      };
     } else if ((type === 'profile' || type === 'user') && report.target_user_id) {
       target = {
         type: 'user',
@@ -23377,6 +23348,7 @@ async function adminReportDetail(c: any, report: any) {
     });
     return {
       ...adminReportSummary(report, c.env),
+      ...(evidence ? {details: cleanMultilineText(report.details, 1000), preview: cleanMultilineText(evidence.body || evidence.message?.content, 400)} : {}),
       admin_notes: cleanMultilineText(report.admin_notes, 1000),
       action_taken: cleanText(report.action_taken, 120),
       reviewed_by: report.reviewed_by || '',
@@ -25175,45 +25147,14 @@ api.get('/admin/messages/reported', authMiddleware, async (c) => {
 
 api.get('/admin/messages/reported/:reportId', authMiddleware, async (c) => {
   try {
-    const admin = await requireAdminRole(c, 'messages:reported:read');
+    await requireAdminRole(c, 'messages:reported:read');
     const reportId = publicId(c.req.param('reportId'), 120);
     const report = await getAdminReportRow(c, reportId);
     if (!report || reportTargetType(report) !== 'message') return c.json({ detail: 'Reported message not found.' }, 404);
-    const messageId = report.message_id || report.reported_id;
-    if (supabasePrimaryConfigured(c)) {
-      const messageRows = await supabaseAdminQueryRows(c, 'app_messages', {
-        select: 'id,sender_id,receiver_id,conversation_id,body,media_url,media_type,media,status,created_at,legacy_created_at',
-        filters: { id: postgrestEqFilter(messageId) },
-        limit: 1,
-      });
-      const message = messageRows[0];
-      if (!message) return c.json({ detail: 'Message not found.' }, 404);
-      const senderId = publicId(message.sender_id, 120);
-      await writeAdminAuditLog(c, admin, { actionType: 'reported_message_viewed', targetType: 'message', targetId: messageId, targetUserId: senderId, reason: 'Safety review', note: `Report ${reportId}` });
-      return c.json({
-        report: await adminReportDetail(c, report),
-        privacy_warning: 'Only the reported message is included. Access is audit logged.',
-        context: [adminReportedMessageContextPayload(message, messageId)],
-      });
-    }
-    await ensureAdminModerationSchema(c.env.DB);
-    const message: any = await c.env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(messageId).first();
-    if (!message) return c.json({ detail: 'Message not found.' }, 404);
-    await writeAdminAuditLog(c, admin, { actionType: 'reported_message_viewed', targetType: 'message', targetId: messageId, targetUserId: message.sender_id, reason: 'Safety review', note: `Report ${reportId}` });
-    return c.json({
-      report: await adminReportDetail(c, report),
-      privacy_warning: 'Only the reported message is included. Access is audit logged.',
-      context: [message].map((row) => ({
-        id: row.id,
-        sender_id: row.sender_id,
-        receiver_id: row.receiver_id,
-        content: cleanMultilineText(row.content, 2000),
-        media_type: cleanText(row.media_type, 40),
-        status: cleanText(row.status || 'active', 40),
-        created_at: row.created_at,
-        is_reported: row.id === messageId,
-      })),
-    });
+    const detail = await adminReportDetail(c, report);
+    if (!detail.target?.message) return c.json({ detail: 'Message not found.' }, 404);
+    return c.json({ report: detail, context: [detail.target.message],
+      privacy_warning: 'Only the reported message is included. Access is audit logged.' });
   } catch (error: any) {
     return governanceError(c, error);
   }
