@@ -865,6 +865,7 @@ public struct RemoteMediaView: View {
   let plainBackground: Bool
   let prefersPreviewForDataSaver: Bool
   let preparedPreview: UIImage?
+  let onDecodedPreview: ((UIImage) -> Void)?
   let imageStatusRect: CGRect?
   let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
@@ -885,10 +886,12 @@ public struct RemoteMediaView: View {
     plainBackground: Bool = false,
     prefersPreviewForDataSaver: Bool = false,
     preparedPreview: UIImage? = nil,
+    onDecodedPreview: ((UIImage) -> Void)? = nil,
     imageStatusRect: CGRect? = nil,
     onVideoEnded: (() -> Void)? = nil,
     onMeasuredRatio: @escaping (CGFloat) -> Void = { _ in }
   ) {
+    self.onDecodedPreview = onDecodedPreview
     self.preparedPreview = preparedPreview
     self.url = url
     self.isVideo = isVideo
@@ -916,6 +919,7 @@ public struct RemoteMediaView: View {
           url: url,
           posterURL: resolvedPlaceholderURL,
           preparedPreview: preparedPreview,
+          onDecodedPreview: onDecodedPreview,
           contentMode: contentMode,
           shouldPlay: shouldPlay,
           isMuted: videoMuted,
@@ -995,6 +999,7 @@ public struct RemoteMediaView: View {
   }
 
   private func reportRatio(_ image: UIImage) {
+    onDecodedPreview?(image)
     guard image.size.width > 0, image.size.height > 0 else { return }
     onMeasuredRatio(image.size.height / image.size.width)
   }
@@ -1004,6 +1009,7 @@ struct MIRAResolvedVideoPlayer: View {
   let url: String
   let posterURL: String?
   let preparedPreview: UIImage?
+  let onDecodedPreview: ((UIImage) -> Void)?
   let contentMode: ContentMode
   let shouldPlay: Bool
   let isMuted: Bool
@@ -1422,18 +1428,15 @@ struct MIRAResolvedVideoPlayer: View {
   }
 
   private func reportRatio(_ image: UIImage) {
+    onDecodedPreview?(image)
     guard image.size.width > 0, image.size.height > 0 else { return }
     onMeasuredRatio(image.size.height / image.size.width)
   }
 
   nonisolated static func generateVideoThumbnail(for url: URL) async -> UIImage? {
-    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-    generator.appliesPreferredTrackTransform = true
-    generator.maximumSize = CGSize(width: MIRAMediaSizing.feedTargetWidth, height: MIRAMediaSizing.feedTargetHeight)
-    return await withTaskCancellationHandler {
-      guard let frame = try? await generator.image(at: .zero), !Task.isCancelled else { return nil }
-      return UIImage(cgImage: frame.image)
-    } onCancel: { generator.cancelAllCGImageGeneration() }
+    let size = CGSize(width: MIRAMediaSizing.feedTargetWidth, height: MIRAMediaSizing.feedTargetHeight)
+    guard let frame = await CaptroCarouselFirstFrame.decode(url, maximumSize: size) else { return nil }
+    return UIImage(cgImage: frame)
   }
 
   @MainActor

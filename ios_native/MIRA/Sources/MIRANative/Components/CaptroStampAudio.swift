@@ -138,15 +138,8 @@ private final class CaptroPreparedAudio {
     guard let stream, let url = URL(string: stream), url.scheme == "https" else { throw MIRAAPIError.emptyResponse }
     let audio = CaptroPreparedAudio(url: url)
     do {
-      try await audio.loop.prepare(audio.player, start: track.start, duration: track.duration ?? 30)
-      if buffer, audio.player.status == .readyToPlay {
-        let buffered = await withTaskCancellationHandler {
-          await audio.player.preroll(atRate: 1)
-        } onCancel: {
-          Task { @MainActor in audio.player.cancelPendingPrerolls() }
-        }
-        guard buffered else { throw MIRAAPIError.emptyResponse }
-      }
+      try await audio.loop.prepare(audio.player, start: track.start, duration: track.duration ?? 30,
+        bufferSilently: buffer)
       try Task.checkCancellation()
       return audio
     } catch {

@@ -266,6 +266,12 @@ struct CaptroMediaPager: View {
       muted: post.suppressesOriginalAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
       imageDelivery: post.imageDelivery(at: index, dataSaver: false),
       preparedPreview: previews[MIRAPost.mediaIdentity(url)],
+      onDecodedPreview: { image in
+        let id = MIRAPost.mediaIdentity(url)
+        if isAudioActive && index == selectedMediaIndex + 1 && previews[id] == nil {
+          previews[id] = image
+        }
+      },
       onPreviewReady: {
         if mediaURLs.count > 1 { decodedSlides.insert(MIRAPost.mediaIdentity(url)) }
       },
@@ -410,7 +416,8 @@ struct CaptroMediaPager: View {
     }
     let next = selectedMediaIndex + 1
     let nextID = post.mediaIdentity(at: next)
-    previews = previews.filter { $0.key == currentMediaID || $0.key == nextID }
+    let previousID = post.mediaIdentity(at: selectedMediaIndex - 1)
+    previews = previews.filter { $0.key == previousID || $0.key == currentMediaID || $0.key == nextID }
     guard mediaURLs.indices.contains(next), let nextID, previews[nextID] == nil else { return }
     let source = mediaURLs[next]
     let scope = MIRALocalJSONCache.currentScopeIdentifier
@@ -449,7 +456,7 @@ struct CaptroMediaPager: View {
       }
       guard let preview, !Task.isCancelled, MIRALocalJSONCache.currentScopeIdentifier == scope,
             selectedMediaIndex + 1 == next, post.mediaIdentity(at: next) == nextID else { return }
-      previews[nextID] = preview
+      if previews[nextID] == nil { previews[nextID] = preview }
       decodedSlides.insert(nextID)
     }
   }
