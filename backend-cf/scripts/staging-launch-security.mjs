@@ -136,6 +136,12 @@ try {
     assert.equal(detail.report.target?.message?.content,canRead?'Only account A may read this.':undefined);
     await call('/admin/messages/reported/'+reportId,b.token,'GET',null,[canRead?200:403]);
     assert.equal((await audit()).length,before+(canRead?2:0),'one committed record per disclosure');
+    const canWrite=['moderator','admin','owner'].includes(role);
+    const operation={id:randomUUID(),action:'note',target:reportId,version:detail.report.admin_version,
+      reason:'Disposable verification',note:'Staging review'};
+    await call('/admin/console/operations',b.token,'POST',operation,[canWrite?200:403]);
+    const history=await req(base+'/rest/v1/app_audit_logs?select=id&actor_admin_user_id=eq.'+b.id+'&id=eq.'+operation.id,{headers:admin()});
+    assert.equal(history.length,canWrite?1:0,'authorized staff change is recorded once');
     for(const path of ['/admin/commerce/purchases/'+randomUUID()+'/refund','/admin/commerce/purchases/'+randomUUID()+'/release','/admin/finance/recovery/'+randomUUID()+'/resolve']){
       const result=await call(path,b.token,'POST',{},[403]);
       if(['owner','admin'].includes(role)) assert.equal(result.code,'STEP_UP_REQUIRED');

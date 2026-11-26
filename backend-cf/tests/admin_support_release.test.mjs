@@ -30,7 +30,7 @@ function makeRoute(options={}){
   supportModeEnabled:env=>env.CAPTRO_CREATOR_SUPPORT===env.STRIPE_MODE&&((env.STRIPE_MODE==='test'&&env.ENVIRONMENT!=='production')||(env.STRIPE_MODE==='live'&&env.ENVIRONMENT==='production')),
   configuredStripeMode:c=>c.env.STRIPE_MODE,
   supabaseAdminRpc:async(_c,name,args)=>{calls.rpc.push({name,args});},
-  writeAdminAuditLog:async(_c,_admin,entry)=>calls.audit.push(entry),
+  writeAdminAuditLog:async(_c,_admin,entry)=>{ if(options.auditUnavailable)throw Error('AUDIT_UNAVAILABLE');calls.audit.push(entry); },
   releaseDeferredEarning:async()=>{calls.release++;return {status:'transferred',transferId:'tr_test_support'};},
   commerceErrorCode:error=>String(error?.message||error),
   getErrorCode:error=>String(error?.message||error),
@@ -46,7 +46,7 @@ test('Admin Support release authorizes finance role, records audit, and invokes 
  assert.equal(f.calls.permission,'payments:release');
  assert.equal(f.calls.queries.length,1);
  assert.deepEqual(f.calls.rpc.map(x=>x.name),['captro_review_earning_release']);
- assert.equal(f.calls.audit[0].actionType,'earning_release_reviewed');
+ assert.deepEqual(f.calls.audit.map(e=>e.actionType),['earning_release_requested','earning_release_reviewed']);
  assert.equal(f.calls.audit[0].targetId,purchaseId);
  assert.equal(f.calls.release,1);
  assert.deepEqual(f.responseCapture.body,{status:'transferred',transferId:'tr_test_support'});
@@ -55,8 +55,12 @@ test('confirmed Support can be reviewed after the new-checkout switch is turned 
  const f=makeRoute({env:{STRIPE_MODE:'live',ENVIRONMENT:'production'},purchase:{id:purchaseId,content_type:'creator_support',stripe_mode:'live',status:'confirmed'}});
  await f.handler(f.c);
  assert.equal(f.responseCapture.status,200);
- assert.equal(f.calls.rpc.length,1);assert.equal(f.calls.audit.length,1);assert.equal(f.calls.release,1);
+ assert.equal(f.calls.rpc.length,1);assert.equal(f.calls.audit.length,2);assert.equal(f.calls.release,1);
  assert.deepEqual(f.responseCapture.body,{status:'transferred',transferId:'tr_test_support'});
+});
+test('release stops before financial side effects if the audit write fails',async()=>{
+ const f=makeRoute({auditUnavailable:true}); await f.handler(f.c);
+ assert.equal(f.calls.rpc.length,0); assert.equal(f.calls.release,0);
 });
 test('unconfirmed support payment cannot be approved for release',async()=>{
  const f=makeRoute({purchase:{id:purchaseId,content_type:'creator_support',stripe_mode:'test',status:'payment_pending'}});await f.handler(f.c);

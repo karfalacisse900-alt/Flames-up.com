@@ -21369,6 +21369,7 @@ api.post('/admin/commerce/purchases/:purchaseId/release',authMiddleware,async(c)
       return c.json({detail:'This Support payment belongs to a different Stripe environment.',code:'CAPTRO_SUPPORT_MODE_MISMATCH'},409);
     if(purchase.content_type==='creator_support' && purchase.status!=='confirmed')
       return c.json({detail:'Only a provider-confirmed Support payment can be reviewed for release.',code:'CAPTRO_RELEASE_NOT_ELIGIBLE'},409);
+    await writeAdminAuditLog(c,admin,{actionType:'earning_release_requested',targetType:'purchase',targetId:purchaseId,afterState:{releaseAfter}});
     await supabaseAdminRpc(c,'captro_review_earning_release',{p_purchase_id:purchaseId,p_admin_id:admin.userId,p_note:note,p_release_after:releaseAfter});
     await writeAdminAuditLog(c,admin,{actionType:'earning_release_reviewed',targetType:'purchase',targetId:purchaseId,reason:'fulfillment_completed',note,afterState:{releaseAfter}});
     if(Date.parse(releaseAfter)>Date.now())return c.json({status:'clearing'});
@@ -21439,6 +21440,7 @@ api.post('/admin/finance/recovery/:purchaseId/resolve', authMiddleware, async c 
       const response=await stripeApiGet(c,path);
       if(!response.ok)throw stripeProviderError(response,'STRIPE_RECOVERY_READ_FAILED');return response.data;
     };
+    await writeAdminAuditLog(c,admin,{actionType:'payment_recovery_requested',targetType:'purchase',targetId:id,afterState:{decision:body.decision}});
     const result=await resolvePaymentRecovery({purchase,liveMode:getStripeConfig(c).liveMode,now:()=>Date.now(),
       claim:()=>supabaseAdminRpc(c,'captro_claim_payment_recovery',{p_purchase_id:id,p_operator:admin.userId,p_decision:body.decision,p_note:body.note.slice(0,1000)}),
       readIntent:pid=>read(`/payment_intents/${encodeURIComponent(pid)}`),
@@ -21455,6 +21457,7 @@ api.post('/admin/finance/recovery/:purchaseId/resolve', authMiddleware, async c 
         p_reference:reference,p_charge_id:charge,p_processing_amount:fee,
       }),
     });
+    await writeAdminAuditLog(c,admin,{actionType:'payment_recovery_resolved',targetType:'purchase',targetId:id,afterState:{status:result.status}});
     c.header('Cache-Control','private, no-store');return c.json({status:result.status});
   } catch(error) {
     if (getErrorCode(error) === 'STEP_UP_REQUIRED') return c.json({code:'STEP_UP_REQUIRED',detail:'Verify your authenticator before moving funds.'},403);
@@ -22465,6 +22468,7 @@ api.post('/admin/commerce/purchases/:purchaseId/refund', authMiddleware, async (
     }, '*', 1);
     const purchase = purchases[0];
     if (!purchase) throw new Error('CAPTRO_PURCHASE_NOT_FOUND');
+    await writeAdminAuditLog(c,admin,{actionType:'commerce_refund_requested',targetType:'purchase',targetId:purchaseId});
     const result = await refundMarketplacePurchase(c, purchase, body);
     await writeAdminAuditLog(c, admin, {
       actionType: 'commerce_purchase_refunded',
