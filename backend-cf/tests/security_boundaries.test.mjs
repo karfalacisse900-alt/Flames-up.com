@@ -73,24 +73,37 @@ test('legacy write routes check specific permissions before changing anything', 
     await assert.rejects(route({}), /FORBIDDEN/);
   }
 });
-test('reported-message review never fetches surrounding private conversation', async () => {
-  const queries = [];
-  const route = run(handler('get', '/admin/messages/reported/:reportId'), {
-    requireAdminRole: async () => ({ userId: 'moderator' }),
-    getAdminReportRow: async () => ({ message_id: 'reported' }), reportTargetType: () => 'message',
-    supabasePrimaryConfigured: () => true,
-    supabaseAdminQueryRows: async (c, table, query) => {
-      queries.push(query); assert.equal(table, 'app_messages');
-      assert.equal(query.filters.id, 'eq.reported'); assert.equal(query.limit, 1);
-      return [{ id: 'reported', sender_id: 'alice', receiver_id: 'bob', body: 'Selected report only' }];
+test('both report views disclose only the exact message after recording access', async () => {
+  const order = [];
+  const report = { id: 'report-1', target_id: 'reported' };
+  const read = run(fn('readReportedEvidence'), {
+    reportTargetType: () => 'message', getAdminContext: async () => ({ role: 'moderator' }),
+    adminCan: (role, permission) => role === 'moderator' && permission === 'messages:reported:read',
+    writeAdminAuditLog: async (_, admin, event) => {
+      assert.equal(event.targetId, 'reported'); assert.equal(event.note, 'Report report-1'); order.push('audit');
     },
-    writeAdminAuditLog: async () => {}, adminReportDetail: async () => ({}),
-    adminReportedMessageContextPayload: row => row,
-    governanceError: (_, error) => { throw error; },
+    supabaseAdminQueryRows: async (_, table, query) => {
+      order.push('read'); assert.equal(table, 'app_messages');
+      assert.equal(query.filters.id, 'eq.reported'); assert.equal(query.limit, 1);
+      return [{ id: 'reported', body: 'Selected report only' }];
+    }, adminReportedMessageContextPayload: row => row,
+  }, 'readReportedEvidence');
+  const route = run(handler('get', '/admin/messages/reported/:reportId'), {
+    requireAdminRole: async () => ({role:'moderator'}), reportTargetType: () => 'message',
+    getAdminReportRow: async () => report, adminReportDetail: async (c,r) => ({target:await read(c,r)}),
+    governanceError: (_,error) => { throw error; },
   });
-  const result = await route({ req: { param: () => 'report-1' }, json: value => value });
-  assert.equal(queries.length, 1); assert.equal(result.context.length, 1);
-  assert.equal(result.context[0].id, 'reported');
+  const result = await route({header:()=>{}, req:{param:()=>report.id},json:value=>value});
+  assert.deepEqual(order,['audit','read']); assert.equal(result.context.length,1);
+  assert.equal(result.context[0].id,'reported');
+});
+test('private evidence fails closed when the ledger is unavailable', async () => {
+  const read = run(fn('readReportedEvidence'), {
+    reportTargetType:()=> 'club_message', getAdminContext:async()=>({role:'moderator'}),
+    adminCan:()=>true, writeAdminAuditLog:async()=>{throw Error('audit unavailable');},
+    supabaseAdminQueryRows:()=>assert.fail('read before durable audit'),
+  },'readReportedEvidence');
+  await assert.rejects(read({header:()=>{}},{id:'r',target_id:'m'}), /audit unavailable/);
 });
 test('private backup signing checks uploader ownership even for existing forged messages', async () => {
   let signed = 0;
