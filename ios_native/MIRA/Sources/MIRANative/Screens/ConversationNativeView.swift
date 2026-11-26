@@ -220,10 +220,13 @@ final class ConversationNativeModel: ObservableObject {
       await MIRAChatRealtime.observe(
         kind: kind, userId: currentUserId, api: api,
         onChange: { [weak self] in
-          guard let self, accepts(generation) else { return }; await syncNewMessages()
+          guard let self, self.accepts(generation) else { return }
+          await self.syncNewMessages()
         },
         onConnectionChange: { [weak self] connected in
-          guard let self, accepts(generation) else { return }; isRealtimeConnected = connected }
+          guard let self, self.accepts(generation) else { return }
+          self.isRealtimeConnected = connected
+        }
       )
     }
     defer {
@@ -557,11 +560,12 @@ final class ConversationNativeModel: ObservableObject {
     if let mediaUrl,
        let url = URL(string: mediaUrl),
        url.isFileURL {
-      guard let data = await loadLocalRetryData(from: url), !data.isEmpty else {
+      let retryData = await loadLocalRetryData(from: url)
+      guard accepts(generation), !accessRevoked else { return }
+      guard let data = retryData, !data.isEmpty else {
         errorMessage = "The saved attachment is unavailable. Your message has not been sent."
         return
       }
-      guard accepts(generation), !accessRevoked else { return }
       let type = message.mediaType?.lowercased() == "video" ? UTType.movie : UTType.image
       await sendPickedMedia(data: data, contentTypes: [type], caption: message.content ?? "", replacingLocalId: message.id)
       return
@@ -612,7 +616,6 @@ final class ConversationNativeModel: ObservableObject {
       uploadStatus: uploadStatus
     )
     messages.append(message)
-    Task { await persistThread() }
     return id
   }
 
