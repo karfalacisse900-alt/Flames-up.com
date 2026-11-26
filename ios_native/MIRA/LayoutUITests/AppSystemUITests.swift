@@ -61,7 +61,7 @@ final class AppSystemUITests: XCTestCase {
     let app = launch(["--captro-design-quality-test", "--captro-quality-story"])
     for index in 0..<3 {
       app.buttons["Open test Story"].tap()
-      let close = app.buttons["Close capture"]
+      let close = app.buttons["Close story"]
       XCTAssertTrue(close.waitForExistence(timeout: 5))
       if index == 0 { capture(app, "story-native-presentation") }
       close.tap()

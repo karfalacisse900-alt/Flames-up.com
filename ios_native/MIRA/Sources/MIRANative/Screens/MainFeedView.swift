@@ -1262,14 +1262,11 @@ public struct MainFeedView: View {
             queuedStoryReport = target
             dismissStory()
           },
-          onOpenLinkedPost: { postId in
+          onOpenLinkedPost: { post in
             dismissStory()
-            Task {
-              if let post: MIRAPost = try? await model.api.get("/posts/\(postId)") {
-                detailPost = post
-              }
-            }
-          }
+            detailPost = post
+          },
+          signedInUserID: model.currentUserId
         )
       }
   }

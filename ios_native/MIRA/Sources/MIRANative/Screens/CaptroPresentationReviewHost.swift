@@ -85,9 +85,10 @@ enum CaptroPresentationReviewFixture {
     try! JSONDecoder().decode(MIRAPost.self, from: JSONSerialization.data(withJSONObject: postRecord))
   }
   static var group: MIRAStoryGroup {
+    let authorID = ProcessInfo.processInfo.arguments.contains("--review-own-story") ? "composer-ui-test" : "review-author"
     var story: [String: Any] = [
-      "id": "review-story", "userId": "review-author", "image": mediaURL,
-      "createdAt": "2026-10-12T14:00:00Z",
+      "id": "review-story", "userId": authorID, "image": mediaURL,
+      "createdAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600)),
       "expiresAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(3_600)),
       "locationName": "Manhattan",
       "content": "A quiet afternoon", "likesCount": 0, "likedByMe": false
@@ -97,7 +98,7 @@ enum CaptroPresentationReviewFixture {
         "postId": "review-post", "title": "Neighborhood \(kind.capitalized)"]
     }
     return try! JSONDecoder().decode(MIRAStoryGroup.self, from: JSONSerialization.data(withJSONObject: [
-      "userId": "review-author", "userFullName": "Test Creator", "userUsername": "captro_test", "statuses": [story]
+      "userId": authorID, "userFullName": "Test Creator", "userUsername": "captro_test", "statuses": [story]
     ]))
   }
 }

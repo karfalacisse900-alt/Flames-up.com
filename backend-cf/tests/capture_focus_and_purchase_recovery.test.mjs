@@ -25,8 +25,11 @@ test('Story navigation uses left and right taps plus swipe down, without hiding 
 });
 test('linked details never confuse attachment IDs and post IDs', () => {
   const details = native('Components/CaptroCaptureDetailsSheet.swift');
-  assert.match(details, /if let id = linked\.postId/);
-  assert.match(details, /contains\(linked\.type\.lowercased\(\)\) \? linked\.id : nil/);
+  assert.match(details, /story\?\.linkedItem\?\.destinationPostID/);
+  assert.match(viewer, /openLinkedItem\(currentStory\?\.linkedItem\?\.destinationPostID\)/);
+  const links = native('Models/CaptroStoryPresentation.swift');
+  assert.match(links, /if let postId, !postId\.isEmpty \{ return postId \}/);
+  assert.match(links, /\["post", "moment", "place"\]\.contains\(type\.lowercased\(\)\) && !id\.isEmpty \? id : nil/);
 });
 test('purchase recovery identifies ownership, inventory and seller setup without fake success', () => {
   assert.match(purchaseFailureMessage('CAPTRO_CREATOR_CANNOT_PURCHASE'), /You own this item/);

@@ -42,3 +42,10 @@ struct CaptroStoryStampPresentation {
     return Self(label: "CAPTURED", title: nil, context: context, action: nil)
   }
 }
+
+extension MIRAStoryLinkedItem {
+  var destinationPostID: String? {
+    if let postId, !postId.isEmpty { return postId }
+    return ["post", "moment", "place"].contains(type.lowercased()) && !id.isEmpty ? id : nil
+  }
+}

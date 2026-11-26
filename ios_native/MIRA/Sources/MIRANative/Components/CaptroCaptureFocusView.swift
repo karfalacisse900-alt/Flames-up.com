@@ -4,82 +4,78 @@ import SwiftUI
 /// the background hit surface, never to the stamp, creator or reply controls.
 struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View {
   let captureID: String
-  let counter: String
-  let stamp: CaptroStoryStampPresentation?
+  let positionLabel: String
+  let linkLabel: String?
   let caption: String?
   let onPrevious: () -> Void
   let onNext: () -> Void
   let onClose: () -> Void
-  let onDetails: () -> Void
+  let onOpenLink: () -> Void
   let media: Media
   let identity: Identity
   let actions: Actions
   @State private var drag: CGFloat = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
-    GeometryReader { geometry in
-      let width = geometry.size.width
-      ZStack {
-        media
-          .frame(width: width, height: geometry.size.height)
-          .offset(x: drag)
-          .allowsHitTesting(false)
-        Color.clear
-          .contentShape(Rectangle())
-          .gesture(storySwipeGesture(width: width))
-          .simultaneousGesture(
-            SpatialTapGesture().onEnded { value in
-              if value.location.x < width * 0.4 { onPrevious() }
-              else if value.location.x > width * 0.6 { onNext() }
-            }
-          )
-          .accessibilityLabel("Story, " + counter)
-          .accessibilityAction(named: "Next story", onNext)
-          .accessibilityAction(named: "Previous story", onPrevious)
-        VStack(alignment: .leading, spacing: 12) {
-          identity
-          Spacer(minLength: 12)
-          if let stamp {
-            Button(action: onDetails) {
-              VStack(alignment: .leading, spacing: 5) {
-                Text(stamp.label).font(.caption2.weight(.semibold)).tracking(1.5)
-                if let title = stamp.title {
-                  Text(title).font(.subheadline.weight(.semibold)).lineLimit(3)
-                }
-                if let context = stamp.context {
-                  Text(context).font(.caption).lineLimit(2)
-                }
+    VStack(alignment: .leading, spacing: 0) {
+      identity.padding(.horizontal, 16).padding(.vertical, 6)
+      Divider()
+      GeometryReader { geometry in
+        let width = geometry.size.width
+        VStack(alignment: .leading, spacing: 0) {
+          media
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .offset(x: drag)
+            .clipped()
+            .contentShape(Rectangle())
+            .simultaneousGesture(storySwipeGesture(width: width))
+            .simultaneousGesture(
+              SpatialTapGesture().onEnded { value in
+                if value.location.x < width * 0.4 { onPrevious() }
+                else if value.location.x > width * 0.6 { onNext() }
               }
-              .fixedSize(horizontal: false, vertical: true)
-              .padding(12)
-              .foregroundStyle(MIRATheme.Color.textPrimary)
-              .background(MIRATheme.Color.editorialCream)
-              .overlay(Rectangle().strokeBorder(MIRATheme.Color.hairline, lineWidth: 0.7))
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: width * (textSize.isAccessibilitySize ? 0.88 : 0.68), alignment: .leading)
-            .frame(minHeight: 44, alignment: .leading)
-            .accessibilityIdentifier("story.stamp")
-            .accessibilityHint("Opens details without joining or purchasing.")
-          }
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(positionLabel)
+            .accessibilityAction(named: "Next story", onNext)
+            .accessibilityAction(named: "Previous story", onPrevious)
+
           if let caption, !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Text(caption).font(.subheadline).lineLimit(3)
-              .foregroundStyle(.white)
-              .padding(6).background(.black.opacity(0.55))
-              .accessibilityIdentifier("story.caption")
+            ViewThatFits(in: .vertical) {
+              captionText(caption)
+              ScrollView { captionText(caption) }.frame(height: geometry.size.height * 0.4)
+            }
+            .frame(maxHeight: geometry.size.height * 0.4, alignment: .top)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16).padding(.vertical, 8)
           }
-          actions
+          if let linkLabel {
+            Button(action: onOpenLink) {
+              HStack(spacing: 5) {
+                Text(linkLabel).underline()
+                Image(systemName: "arrow.right").font(.footnote)
+              }
+              .font(.subheadline).frame(minHeight: 44)
+            }
+            .buttonStyle(.plain).padding(.horizontal, 16)
+            .accessibilityIdentifier("story.openStamp")
+          }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
       }
-      .frame(width: width, height: geometry.size.height)
-      .clipped()
+      actions
     }
-    .background(MIRATheme.Color.mediaPlaceholder.ignoresSafeArea())
+    .foregroundStyle(.black)
+    .background(Color.white.ignoresSafeArea())
+    .preferredColorScheme(.light)
     .onChange(of: captureID) { _, _ in drag = 0 }
+  }
+
+  private func captionText(_ caption: String) -> some View {
+    Text(caption).font(.body)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityIdentifier("story.caption")
   }
 
   private func storySwipeGesture(width: CGFloat) -> some Gesture {

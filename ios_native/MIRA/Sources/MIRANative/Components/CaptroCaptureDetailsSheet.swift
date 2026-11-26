@@ -12,11 +12,7 @@ struct CaptroCaptureDetailsSheet: View {
   @State private var loading = false
   @State private var error: String?
 
-  private var postID: String? {
-    guard let linked = story?.linkedItem else { return nil }
-    if let id = linked.postId, !id.isEmpty { return id }
-    return ["post", "moment", "place"].contains(linked.type.lowercased()) ? linked.id : nil
-  }
+  private var postID: String? { story?.linkedItem?.destinationPostID }
 
   var body: some View {
     ScrollView {

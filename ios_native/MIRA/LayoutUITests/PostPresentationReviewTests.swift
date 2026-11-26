@@ -45,17 +45,42 @@ final class PostPresentationReviewTests: XCTestCase {
     XCTAssertFalse(app.buttons["Record voice reply"].exists)
     capture(app, "ordinary-caption-comments")
   }
-  func testStoriesInventoryAndStampTapDoesNotAdvance() {
-    for kind in ["general", "club", "deal", "local_offer", "event", "meetup", "group", "ticket", "booking", "party", "place", "guide", "travel", "receipt", "invoice"] {
-      let app = launch(["--captro-presentation-review", "--review-kind=" + kind])
-      XCTAssertTrue(app.buttons["Open Story"].waitForExistence(timeout: 15))
+  func testStoryViewerStates() {
+    for state in ["regular", "linked", "own"] {
+      var flags = ["--captro-presentation-review", "--review-kind=" + (state == "linked" ? "club" : "general")]
+      if state == "own" { flags.append("--review-own-story") }
+      let app = launch(flags)
       app.buttons["Open Story"].tap()
-      XCTAssertTrue(app.buttons["story.stamp"].waitForExistence(timeout: 10))
-      XCTAssertTrue(app.buttons["Close capture"].exists)
-      capture(app, "story-" + kind)
-      app.buttons["story.stamp"].tap()
-      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'A quiet afternoon'")).firstMatch.waitForExistence(timeout: 5))
-      XCTAssertTrue(app.buttons["Close capture"].exists, "Opening stamp details must not advance/dismiss the Story")
+      let footer = app.buttons[state == "own" ? "Viewers" : "Reply privately"]
+      XCTAssertTrue(footer.waitForExistence(timeout: 15))
+      XCTAssertTrue(app.buttons["Close story"].isHittable)
+      XCTAssertTrue(app.buttons["Story options"].isHittable)
+      XCTAssertEqual(app.buttons["story.openStamp"].exists, state == "linked")
+      XCTAssertEqual(app.buttons["Like story"].exists, state != "own")
+      XCTAssertTrue(app.staticTexts["story.caption"].exists)
+      capture(app, "story-" + state)
+      if state == "linked" {
+        app.buttons["story.openStamp"].tap()
+        XCTAssertTrue(app.buttons["Open Story"].waitForExistence(timeout: 10))
+      } else if state == "own" {
+        app.buttons["Story options"].tap()
+        XCTAssertTrue(app.buttons["Delete story"].waitForExistence(timeout: 5))
+      } else {
+        footer.tap()
+        XCTAssertTrue(app.staticTexts["Private reply"].waitForExistence(timeout: 5))
+      }
+      app.terminate()
+    }
+  }
+  func testStoryLinkDestinationsAcrossActivityTypes() {
+    for kind in ["deal", "local_offer", "event", "meetup", "group", "ticket", "booking", "party", "place", "guide", "travel", "receipt", "invoice"] {
+      let app = launch(["--captro-presentation-review", "--review-kind=" + kind])
+      app.buttons["Open Story"].tap()
+      let link = app.buttons["story.openStamp"]
+      XCTAssertTrue(link.waitForExistence(timeout: 10))
+      XCTAssertTrue(app.buttons["Reply privately"].isHittable)
+      link.tap()
+      XCTAssertTrue(app.buttons["Open Story"].waitForExistence(timeout: 10))
       app.terminate()
     }
   }
@@ -76,11 +101,11 @@ final class PostPresentationReviewTests: XCTestCase {
     app.buttons["Open Story"].tap()
     XCTAssertTrue(app.buttons["story.openStamp"].waitForExistence(timeout: 15))
     XCTAssertTrue(app.buttons["story.openStamp"].isHittable)
-    XCTAssertGreaterThanOrEqual(app.buttons["Close capture"].frame.height, 44)
-    XCTAssertGreaterThan(app.buttons["story.stamp"].frame.height, 110,
-      "The accessibility test must actually enlarge the stamp, not just pass a launch flag")
+    XCTAssertGreaterThanOrEqual(app.buttons["Close story"].frame.height, 44)
+    XCTAssertGreaterThanOrEqual(app.buttons["story.openStamp"].frame.height, 44)
+    XCTAssertTrue(app.buttons["Reply privately"].isHittable)
     capture(app, "story-club-large-text")
-    app.buttons["Close capture"].tap()
+    app.buttons["Close story"].tap()
     app.buttons["Open Details"].tap()
     XCTAssertTrue(app.buttons["post.detail.options"].waitForExistence(timeout: 15))
     app.swipeUp()
