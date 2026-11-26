@@ -114,21 +114,24 @@ final class CaptroTeaCacheTests: XCTestCase {
     let item = entry(); let response = details(item)
     var pending: CheckedContinuation<CaptroTeaDetails, Error>?
     var requests = 0
-    let started = expectation(description: "First read is held")
+    let started = expectation(description: "Reverification is held")
     let store = CaptroTeaDetailStore(scope: { "a" }) { _ in
       requests += 1
-      if requests == 1 {
+      if requests == 2 {
         return try await withCheckedThrowingContinuation { pending = $0; started.fulfill() }
       }
       return response
     }
-    let old = Task { try await store.load(item) }
+    _ = try await store.load(item)
+    let old = Task { try await store.load(item, force: true) }
     await fulfillment(of: [started], timeout: 2)
     store.invalidate()
-    _ = try await store.load(item)
+    XCTAssertEqual(store.snapshot(for: item)?.item.id, item.id)
+    _ = try await store.load(item, force: true)
     pending?.resume(returning: response)
-    do { _ = try await old.value; XCTFail("Invalidated completion accepted") } catch {}
-    XCTAssertEqual(requests, 2)
+    do { _ = try await old.value; XCTFail("Invalidated completion accepted") }
+    catch is CancellationError { XCTAssertFalse(old.isCancelled, "A live destination must offer Retry after store invalidation") }
+    XCTAssertEqual(requests, 3)
     XCTAssertEqual(store.snapshot(for: item)?.item.id, item.id)
   }
 }

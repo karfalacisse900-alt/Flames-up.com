@@ -51,6 +51,39 @@ final class CaptroScreenLoadingTests: XCTestCase {
     XCTAssertEqual(PolishLoadingProtocol.count("/messages/polish-peer"), 2)
     XCTAssertNil(model.errorMessage)
   }
+  func testRevokedRoomRejectsEarlierHistoryAndSendEvenAfterRecovery() async throws {
+    let account = "revoked-chat-\(UUID())"
+    MIRALocalJSONCache.setAccountScope(userId: account)
+    defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
+    let client = api()
+    let room = ConversationNativeModel(kind: .direct(peerId: "race-peer"), api: client, currentUserId: account)
+    room.messages = [MIRAMessage(id: "visible", content: "Fixture", createdAt: "2026-11-23T12:00:00Z")]
+    room.hasOlderMessages = true
+    room.draft = "Unconfirmed fixture message"
+    let held = expectation(description: "Both history and send reached transport")
+    held.expectedFulfillmentCount = 2
+    PolishLoadingProtocol.holdRoomOperations { held.fulfill() }
+    defer { PolishLoadingProtocol.releaseRoomOperations() }
+    let history = Task { await room.loadOlderMessagesIfNeeded() }
+    let send = Task { await room.sendDraft() }
+    await fulfillment(of: [held], timeout: 3)
+    PolishLoadingProtocol.denyRoom = true
+    await room.retryRefresh()
+    XCTAssertTrue(room.messages.isEmpty)
+    let revoked = await MIRAChatLocalStore.shared.loadThread(kind: room.kind, currentUserId: account)
+    XCTAssertNil(revoked)
+    PolishLoadingProtocol.denyRoom = false
+    await room.retryRefresh()
+    XCTAssertEqual(room.messages.map(\.id), ["restored"])
+    PolishLoadingProtocol.releaseRoomOperations()
+    await history.value
+    await send.value
+    XCTAssertEqual(room.messages.map(\.id), ["restored"])
+    let recovered = await MIRAChatLocalStore.shared.loadThread(kind: room.kind, currentUserId: account)
+    XCTAssertEqual(recovered?.messages.map(\.id), ["restored"])
+    XCTAssertNil(room.errorMessage)
+  }
+
   func testCommentsKeepCachedRepliesOnFailureAndClearRevokedAccess() async throws {
     MIRALocalJSONCache.setAccountScope(userId: "comment-viewer-\(UUID())")
     defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
@@ -299,6 +332,27 @@ private final class PolishLoadingProtocol: URLProtocol {
   private static var sentIDs: [String] = []
   static var sendIDs: [String] { lock.withLock { sentIDs } }
   static func cancelNextRead() { lock.withLock { cancelRead = true } }
+  private static var roomDenied = false
+  static var denyRoom: Bool {
+    get { lock.withLock { roomDenied } }
+    set { lock.withLock { roomDenied = newValue } }
+  }
+  private static var heldRoomOperations: [PolishLoadingProtocol] = []
+  private static var onRoomHeld: (() -> Void)?
+  static func holdRoomOperations(_ callback: @escaping () -> Void) {
+    lock.withLock { onRoomHeld = callback }
+  }
+  static func releaseRoomOperations() {
+    let requests = lock.withLock {
+      let requests = heldRoomOperations
+      heldRoomOperations = []; onRoomHeld = nil; roomDenied = false
+      return requests
+    }
+    for item in requests {
+      let message = #"{"id":"stale","content":"Older fixture response"}"#
+      item.finishFixture(item.request.httpMethod == "POST" ? message : "[" + message + "]", status: 200)
+    }
+  }
   private static var heldProfile: PolishLoadingProtocol?
   private static var onProfileHeld: (() -> Void)?
   static var fail: Bool {
@@ -316,6 +370,21 @@ private final class PolishLoadingProtocol: URLProtocol {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     let url = request.url!
+    if (url.path == "/messages" && request.httpMethod == "POST") ||
+       (url.path == "/messages/race-peer" && url.query?.contains("before=") == true) {
+      let callback = Self.lock.withLock { () -> (() -> Void)? in
+        guard let callback = Self.onRoomHeld else { return nil }
+        Self.heldRoomOperations.append(self)
+        return callback
+      }
+      if let callback { callback(); return }
+    }
+    if url.path == "/messages/race-peer" {
+      let denied = Self.denyRoom
+      finishFixture(denied ? #"{"detail":"Access revoked"}"# : #"[{"id":"restored","content":"Restored fixture"}]"#,
+                    status: denied ? 403 : 200)
+      return
+    }
     if request.httpMethod == "POST", url.path == "/messages" {
       var data = request.httpBody ?? Data()
       if data.isEmpty, let stream = request.httpBodyStream {
@@ -346,6 +415,13 @@ private final class PolishLoadingProtocol: URLProtocol {
       if let started { started(); return }
     }
     respond()
+  }
+  private func finishFixture(_ body: String, status: Int) {
+    let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                   headerFields: ["Content-Type": "application/json"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(body.utf8))
+    client?.urlProtocolDidFinishLoading(self)
   }
   private func respond() {
     let url = request.url!

@@ -145,8 +145,8 @@ actor MIRAChatLocalStore {
     return sortedMessages(dedupedMessages(retained + serverRows))
   }
 
-  func removeThread(kind: ConversationNativeKind, currentUserId: String) async {
-    await MIRALocalJSONCache.remove(key: threadKey(kind: kind, currentUserId: currentUserId))
+  func removeThread(kind: ConversationNativeKind, currentUserId: String, expectedScopeIdentifier: String? = nil) async {
+    await MIRALocalJSONCache.remove(key: threadKey(kind: kind, currentUserId: currentUserId), expectedScopeIdentifier: expectedScopeIdentifier)
   }
 
   func loadDownloadSettings() async -> MIRAChatMediaDownloadSettings {

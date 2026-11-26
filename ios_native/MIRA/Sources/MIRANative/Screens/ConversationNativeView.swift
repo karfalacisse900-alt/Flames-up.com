@@ -73,6 +73,9 @@ final class ConversationNativeModel: ObservableObject {
   private let cacheScope: String
   private var invalidated = false
   private var accessRevoked = false
+  private var accessGeneration = 0
+  private var persistenceTask: Task<Void, Never>?
+  private func accepts(_ generation: Int) -> Bool { valid && generation == accessGeneration }
   private var syncState = CaptroChatSyncState()
   private var mediaPrefetchTask: Task<Void, Never>?
   private var lastPrefetchURLs: [String] = []
@@ -153,9 +156,10 @@ final class ConversationNativeModel: ObservableObject {
   }
 
   private func hydrateLocalMessages() async {
-    guard valid, messages.isEmpty else { return }
+    let generation = accessGeneration
+    guard accepts(generation), !accessRevoked, messages.isEmpty else { return }
     if let snapshot = await localStore.loadThread(kind: kind, currentUserId: currentUserId, limit: 50) {
-      guard valid else { return }
+      guard accepts(generation) else { return }
       messages = CaptroHiddenMessages.visible(snapshot.messages, account: currentUserId, kind: kind)
       lastSyncedAt = snapshot.lastSyncedAt ?? latestMessageCursor()
       lastServerSequence = snapshot.lastServerSequence
@@ -166,7 +170,8 @@ final class ConversationNativeModel: ObservableObject {
   }
 
   private func syncNewMessages() async {
-    guard valid, !isSyncing else { return }
+    let generation = accessGeneration
+    guard accepts(generation), !isSyncing else { return }
     isSyncing = true
     isLoading = messages.isEmpty
     defer {
@@ -181,24 +186,26 @@ final class ConversationNativeModel: ObservableObject {
         rows = try await api.get(messagesPath("/messages/\(peerId)", after: cursor, limit: 50))
       case let .group(groupId):
         let response: MIRAGroupMessagesResponse = try await api.get(messagesPath("/group-chats/\(groupId)/messages", after: cursor, limit: 50))
-        guard valid, !Task.isCancelled else { return }
+        guard accepts(generation), !Task.isCancelled else { return }
         groupInfo = response.group
         rows = response.messages
       }
-      guard valid, !Task.isCancelled else { return }
+      guard accepts(generation), !Task.isCancelled else { return }
       if !rows.isEmpty || messages.isEmpty {
         let merged = CaptroHiddenMessages.visible(await localStore.merge(messages, with: rows), account: currentUserId, kind: kind)
-        guard valid, !Task.isCancelled else { return }
+        guard accepts(generation), !Task.isCancelled else { return }
         if messages != merged { messages = merged }
         lastSyncedAt = latestMessageCursor() ?? lastSyncedAt
         lastServerSequence = messages.compactMap(\.serverSequence).max() ?? lastServerSequence
         if messages.count >= 50 { hasOlderMessages = true }
         prefetchMessageMedia(messages)
+        recordSyncSuccess()
         await persistThread()
+      } else {
+        recordSyncSuccess()
       }
-      recordSyncSuccess()
     } catch {
-      guard valid, !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
+      guard accepts(generation), !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
       if await clearIfAccessRevoked(error) { return }
       recordSyncFailure(error)
     }
@@ -207,12 +214,16 @@ final class ConversationNativeModel: ObservableObject {
   func pollMessagesWhileActive() async {
     await load()
     guard valid, !accessRevoked, !Task.isCancelled else { return }
+    let generation = accessGeneration
     let realtimeTask = Task { [weak self] in
       guard let self else { return }
       await MIRAChatRealtime.observe(
         kind: kind, userId: currentUserId, api: api,
-        onChange: { [weak self] in await self?.syncNewMessages() },
-        onConnectionChange: { [weak self] connected in self?.isRealtimeConnected = connected }
+        onChange: { [weak self] in
+          guard let self, accepts(generation) else { return }; await syncNewMessages()
+        },
+        onConnectionChange: { [weak self] connected in
+          guard let self, accepts(generation) else { return }; isRealtimeConnected = connected }
       )
     }
     defer {
@@ -225,13 +236,15 @@ final class ConversationNativeModel: ObservableObject {
       let delay = syncState.pollDelay(socketConnected: isRealtimeConnected)
       do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000) }
       catch { break }
+      guard accepts(generation), !accessRevoked else { break }
       if Date().timeIntervalSince(lastRecentReconcile) >= 45 { await refreshRecentMessages() }
       else { await syncNewMessages() }
     }
   }
 
   private func refreshRecentMessages() async {
-    guard valid, !isSyncing else { return }
+    let generation = accessGeneration
+    guard accepts(generation), !isSyncing else { return }
     isSyncing = true
     lastRecentReconcile = Date()
     defer { isSyncing = false }
@@ -242,23 +255,23 @@ final class ConversationNativeModel: ObservableObject {
         rows = try await api.get(messagesPath("/messages/\(peerId)", limit: 50))
       case let .group(groupId):
         let response: MIRAGroupMessagesResponse = try await api.get(messagesPath("/group-chats/\(groupId)/messages", limit: 50))
-        guard valid, !Task.isCancelled else { return }
+        guard accepts(generation), !Task.isCancelled else { return }
         groupInfo = response.group
         rows = response.messages
       }
-      guard valid, !Task.isCancelled else { return }
+      guard accepts(generation), !Task.isCancelled else { return }
       let reconciled = CaptroHiddenMessages.visible(await localStore.reconcileRecent(messages, with: rows), account: currentUserId, kind: kind)
-      guard valid, !Task.isCancelled else { return }
+      guard accepts(generation), !Task.isCancelled else { return }
       let changed = messages != reconciled
       if changed { messages = reconciled }
       lastSyncedAt = latestMessageCursor()
       lastServerSequence = messages.compactMap(\.serverSequence).max()
       hasOlderMessages = rows.count >= 50 || messages.filter { !$0.id.hasPrefix("local-") }.count > rows.count
       prefetchMessageMedia(rows)
-      if changed { await persistThread() }
       recordSyncSuccess()
+      if changed { await persistThread() }
     } catch {
-      guard valid, !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
+      guard accepts(generation), !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
       if await clearIfAccessRevoked(error) { return }
       recordSyncFailure(error)
     }
@@ -272,7 +285,8 @@ final class ConversationNativeModel: ObservableObject {
     default: return false
     }
     guard status == 401 || status == 403 || status == 404 else { return false }
-    accessRevoked = true; syncNotice = nil; mediaPrefetchTask?.cancel()
+    accessGeneration += 1
+    accessRevoked = true; syncNotice = nil; mediaPrefetchTask?.cancel(); presence = nil
     messages = []
     groupInfo = nil
     lastSyncedAt = nil
@@ -280,18 +294,21 @@ final class ConversationNativeModel: ObservableObject {
     hasOlderMessages = false
     // An expired login must hide this screen, not discard unsent drafts or the
     // account-scoped snapshot needed after the user signs back in.
-    if status != 401 {
-      attachments.removeAll(); sharedPostDraft = nil; attachmentError = nil
-      await localStore.removeThread(kind: kind, currentUserId: currentUserId)
-    }
     errorMessage = status == 401
       ? "Please sign in again to open this conversation."
       : "This conversation is no longer available."
+    if status != 401 {
+      attachments.removeAll(); sharedPostDraft = nil; attachmentError = nil
+      await queuePersistence { [localStore, kind, currentUserId, cacheScope] in
+        await localStore.removeThread(kind: kind, currentUserId: currentUserId, expectedScopeIdentifier: cacheScope)
+      }
+    }
     return true
   }
 
   func loadOlderMessagesIfNeeded() async {
-    guard valid, !accessRevoked, hasOlderMessages, !isLoadingOlder, let before = messages.first?.createdAt else { return }
+    let generation = accessGeneration
+    guard accepts(generation), !accessRevoked, hasOlderMessages, !isLoadingOlder, let before = messages.first?.createdAt else { return }
     isLoadingOlder = true
     defer { isLoadingOlder = false }
     do {
@@ -301,58 +318,63 @@ final class ConversationNativeModel: ObservableObject {
         rows = try await api.get(messagesPath("/messages/\(peerId)", before: before, limit: 50))
       case let .group(groupId):
         let response: MIRAGroupMessagesResponse = try await api.get(messagesPath("/group-chats/\(groupId)/messages", before: before, limit: 50))
-        guard valid, !Task.isCancelled else { return }
+        guard accepts(generation), !Task.isCancelled else { return }
         groupInfo = response.group
         rows = response.messages
       }
-      guard valid, !Task.isCancelled else { return }
+      guard accepts(generation), !Task.isCancelled else { return }
       guard !rows.isEmpty else {
         hasOlderMessages = false
         await persistThread()
         return
       }
       let merged = CaptroHiddenMessages.visible(await localStore.merge(rows, with: messages), account: currentUserId, kind: kind)
-      guard valid, !Task.isCancelled else { return }
+      guard accepts(generation), !Task.isCancelled else { return }
       messages = merged
       hasOlderMessages = rows.count >= 50
       prefetchMessageMedia(rows)
       await persistThread()
     } catch {
-      guard valid, !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
+      guard accepts(generation), !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
       if await clearIfAccessRevoked(error) { return }
       errorMessage = messages.isEmpty ? "Could not load earlier messages." : nil
     }
   }
 
   func pollPresence() async {
+    let generation = accessGeneration
     guard case let .direct(peerId) = kind else { return }
     while !Task.isCancelled, valid, !accessRevoked {
       let value: MIRAPresence? = try? await api.get("/messages/presence/\(peerId)")
-      guard valid, !Task.isCancelled else { return }
+      guard accepts(generation), !Task.isCancelled else { return }
       presence = value
       try? await Task.sleep(nanoseconds: 8_000_000_000)
     }
   }
 
   func stageSelections(_ items: [PhotosPickerItem]) async {
-    guard valid, !accessRevoked, !composerBusy else { return }
+    let generation = accessGeneration
+    guard accepts(generation), !accessRevoked, !composerBusy else { return }
     isPreparingAttachments = true
     attachmentError = nil
     defer { isPreparingAttachments = false }
     for item in items {
+      guard accepts(generation), !accessRevoked else { return }
       do {
         guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else { throw MIRAAPIError.emptyResponse }
+        guard accepts(generation), !accessRevoked else { return }
         try await stageAttachment(data: data, types: item.supportedContentTypes)
       } catch {
-        if valid { attachmentError = "Couldn’t read the selected attachment. Choose it again." }
+        if accepts(generation) { attachmentError = "Couldn’t read the selected attachment. Choose it again." }
       }
     }
   }
 
   func stageAttachment(data: Data, types: [UTType]) async throws {
-    guard valid, !accessRevoked else { return }
+    let generation = accessGeneration
+    guard accepts(generation), !accessRevoked else { return }
     let attachment = try await ChatDraftAttachment.prepare(data: data, types: types)
-    guard valid, !accessRevoked else { return }
+    guard accepts(generation), !accessRevoked else { return }
     attachments.append(attachment)
   }
 
@@ -362,18 +384,20 @@ final class ConversationNativeModel: ObservableObject {
   }
 
   func sendDraft() async {
-    guard valid, !accessRevoked, !composerBusy, hasDraft else { return }
+    let generation = accessGeneration
+    guard accepts(generation), !accessRevoked, !composerBusy, hasDraft else { return }
     isSubmittingDraft = true
     attachmentError = nil
     defer { isSubmittingDraft = false }
     for attachment in attachments {
-      guard let data = await loadLocalRetryData(from: attachment.file), valid, !accessRevoked else {
-        if valid { attachmentError = "Couldn’t open this attachment. Remove it and choose it again." }
+      guard let data = await loadLocalRetryData(from: attachment.file), accepts(generation), !accessRevoked else {
+        if accepts(generation) { attachmentError = "Couldn’t open this attachment. Remove it and choose it again." }
         return
       }
       let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
       // Once enqueued, a failed upload is owned by the retryable message.
       guard await sendPickedMedia(data: data, contentTypes: attachment.types, caption: caption) else { return }
+      guard accepts(generation) else { return }
       attachments.removeAll { $0.id == attachment.id }
       draft = ""
       updateTyping(false)
@@ -383,25 +407,27 @@ final class ConversationNativeModel: ObservableObject {
       await sendText()
       if errorMessage != nil { return }
     }
-    if let post = sharedPostDraft, valid, !accessRevoked {
+    if let post = sharedPostDraft, accepts(generation), !accessRevoked {
       sharedPostDraft = nil
       _ = await send(content: MIRAProductionBackend.siteURL("post/\(post.id)").absoluteString, mediaUrl: nil, mediaType: nil)
     }
   }
 
   func sendText() async {
+    let generation = accessGeneration
     let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard valid, !accessRevoked, !clean.isEmpty, !isSending else { return }
+    guard accepts(generation), !accessRevoked, !clean.isEmpty, !isSending else { return }
     draft = ""
     updateTyping(false)
-    if !(await send(content: clean, mediaUrl: nil, mediaType: nil)), valid {
+    if !(await send(content: clean, mediaUrl: nil, mediaType: nil)), accepts(generation), !accessRevoked {
       errorMessage = "Could not confirm delivery. Retry the saved message below."
     }
   }
 
   @discardableResult
   func sendPickedMedia(data: Data, contentTypes: [UTType], caption: String = "", replacingLocalId: String? = nil) async -> Bool {
-    guard valid, !accessRevoked, !isUploading, !isSending else { return false }
+    let generation = accessGeneration
+    guard accepts(generation), !accessRevoked, !isUploading, !isSending else { return false }
     isUploading = true
     defer { isUploading = false }
     let (kind, fileName, mimeType) = pickedMediaKind(from: contentTypes, fallbackData: data)
@@ -413,7 +439,7 @@ final class ConversationNativeModel: ObservableObject {
         attachmentError = "Couldn’t save this attachment for sending. Try again."
         return false
       }
-      guard valid, !accessRevoked else { return false }
+      guard accepts(generation), !accessRevoked else { return false }
       localId = appendLocalOutgoingMessage(
         content: caption, mediaUrl: localURL.absoluteString,
         mediaType: kind == .video ? "video" : "image", uploadStatus: "uploading"
@@ -421,15 +447,17 @@ final class ConversationNativeModel: ObservableObject {
     }
     await persistThread()
     do {
+      guard accepts(generation), !accessRevoked else { return false }
       let url = try await uploadService.upload(MIRAPickedMedia(data: data, kind: kind, fileName: fileName, mimeType: mimeType))
-      guard valid, !accessRevoked else { return false }
+      guard accepts(generation), !accessRevoked else { return false }
       if let index = messages.firstIndex(where: { $0.id == localId }) {
         messages[index] = messages[index].updating(mediaUrl: url, uploadStatus: "uploaded")
         await persistThread()
       }
+      guard accepts(generation), !accessRevoked else { return false }
       await send(content: caption, mediaUrl: url, mediaType: kind == .video ? "video" : "image", replacingLocalId: localId)
     } catch {
-      guard valid, !accessRevoked else { return false }
+      guard accepts(generation), !accessRevoked else { return false }
       updateLocalMessage(localId, status: "failed", uploadStatus: "failed")
       errorMessage = "Could not send this media."
     }
@@ -483,13 +511,14 @@ final class ConversationNativeModel: ObservableObject {
 
   @discardableResult
   private func send(content: String, mediaUrl: String?, mediaType: String?, replacingLocalId: String? = nil) async -> Bool {
-    guard valid, !accessRevoked, !isSending else { return false }
+    let generation = accessGeneration
+    guard accepts(generation), !accessRevoked, !isSending else { return false }
     isSending = true
     let localId = replacingLocalId ?? appendLocalOutgoingMessage(content: content, mediaUrl: mediaUrl, mediaType: mediaType, uploadStatus: mediaUrl == nil ? nil : "uploaded")
     if replacingLocalId != nil { updateLocalMessage(localId, status: "sending", uploadStatus: mediaUrl == nil ? nil : "uploaded") }
     await persistThread()
     defer { isSending = false }
-    guard valid else { return false }
+    guard accepts(generation) else { return false }
     do {
       let sent: MIRAMessage
       switch kind {
@@ -504,12 +533,12 @@ final class ConversationNativeModel: ObservableObject {
           body: GroupMessageBody(content: content, mediaUrl: mediaUrl, mediaType: mediaType, clientRequestId: localId)
         )
       }
-      guard valid else { return false }
+      guard accepts(generation) else { return false }
       replaceLocalMessage(localId, with: sent.updating(status: "sent", uploadStatus: "uploaded"))
       errorMessage = nil
       return true
     } catch {
-      guard valid else { return false }
+      guard accepts(generation) else { return false }
       updateLocalMessage(localId, status: "failed", uploadStatus: mediaUrl == nil ? nil : "failed")
       errorMessage = "Could not send this message."
       return false
@@ -517,7 +546,8 @@ final class ConversationNativeModel: ObservableObject {
   }
 
   func retry(_ message: MIRAMessage) async {
-    guard valid, !accessRevoked, !composerBusy,
+    let generation = accessGeneration
+    guard accepts(generation), !accessRevoked, !composerBusy,
           messages.contains(where: { $0.id == message.id && $0.status?.lowercased() == "failed" }) else { return }
     guard !["voice", "audio"].contains(message.mediaType?.lowercased() ?? "") else {
       errorMessage = "Voice messages are no longer supported. Your saved recording has not been deleted."
@@ -531,6 +561,7 @@ final class ConversationNativeModel: ObservableObject {
         errorMessage = "The saved attachment is unavailable. Your message has not been sent."
         return
       }
+      guard accepts(generation), !accessRevoked else { return }
       let type = message.mediaType?.lowercased() == "video" ? UTType.movie : UTType.image
       await sendPickedMedia(data: data, contentTypes: [type], caption: message.content ?? "", replacingLocalId: message.id)
       return
@@ -602,16 +633,27 @@ final class ConversationNativeModel: ObservableObject {
   }
 
   private func persistThread() async {
-    guard valid else { return }
-    await localStore.saveThread(
-      kind: kind,
-      currentUserId: currentUserId,
-      messages: messages,
-      lastSyncedAt: lastSyncedAt ?? latestMessageCursor(),
-      lastServerSequence: lastServerSequence,
-      hasOlderRemote: hasOlderMessages,
-      expectedScopeIdentifier: cacheScope
-    )
+    guard valid, !accessRevoked else { return }
+    let generation = accessGeneration
+    let cursor = lastSyncedAt ?? latestMessageCursor()
+    await queuePersistence { [self, messages, lastServerSequence, hasOlderMessages] in
+      guard accepts(generation), !accessRevoked else { return }
+      await localStore.saveThread(kind: kind, currentUserId: currentUserId, messages: messages,
+                                  lastSyncedAt: cursor, lastServerSequence: lastServerSequence,
+                                  hasOlderRemote: hasOlderMessages, expectedScopeIdentifier: cacheScope)
+    }
+  }
+
+  // A denial removes the on-disk snapshot after any write already in progress.
+  // Later, authorized recovery writes wait for that removal.
+  private func queuePersistence(_ operation: @escaping @MainActor () async -> Void) async {
+    let preceding = persistenceTask
+    let task = Task {
+      await preceding?.value
+      await operation()
+    }
+    persistenceTask = task
+    await task.value
   }
 
   private func messagesPath(_ base: String, after: String? = nil, before: String? = nil, limit: Int) -> String {

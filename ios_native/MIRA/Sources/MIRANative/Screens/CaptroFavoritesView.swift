@@ -18,7 +18,7 @@ struct CaptroFavoritePicker: View {
   var body: some View {
     NavigationStack {
       List {
-        Text("Private · Only you can see your Favorites.").font(.footnote).foregroundStyle(.secondary)
+        Text("Only you can see your saved posts.").font(.footnote).foregroundStyle(.secondary)
         if loading { ProgressView("Loading collections…") }
         if let error { Text(error).foregroundStyle(.red); Button("Retry", action: load) }
         ForEach(store.collections) { collection in

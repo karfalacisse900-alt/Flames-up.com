@@ -806,7 +806,8 @@ struct CaptroTeaDetailView: View {
       detail = response
       verified = true
     } catch is CancellationError {
-      if !Task.isCancelled && detailRequest == token && detail == nil { error = "Details changed. Try again." }
+      guard !Task.isCancelled, detailRequest == token, owner == api.presentationScope else { return }
+      error = "Details changed. Try again."
     } catch MIRAAPIError.server(let status, _, _) where [401, 403, 404, 410].contains(status) {
       guard detailRequest == token, owner == api.presentationScope else { return }
       detail = nil; commerceModel = nil; unavailable = true
