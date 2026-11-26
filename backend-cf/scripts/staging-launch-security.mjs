@@ -228,7 +228,11 @@ try {
         audio_artist:track.artist,audio_stream_url:resolved.stream_url,audio_start_time:0,audio_duration:15};
       // The video fixture represents a previously uploaded and approved asset. This
       // exercises publishing and hydration without provisioning a live Stream asset.
-      const video = {id:randomUUID(),url:'https://example.invalid/staging-composer-clip.mp4'};
+      const video = {id:randomUUID(),url:'https://media.w3.org/2010/05/sintel/trailer.mp4'};
+      const original = await fetch(video.url,{headers:{Range:'bytes=0-1023'},signal:AbortSignal.timeout(15000)});
+      assert.ok(original.ok && original.headers.get('content-type')?.startsWith('video/mp4'));
+      const sample = Buffer.from(await original.arrayBuffer());
+      assert.ok(sample.includes(Buffer.from('ftyp')), 'Staging fixture has an MP4 file header');
       await insert('app_media_assets',{id:video.id,user_id:author.id,media_type:'video',storage_provider:'test',
         storage_key:video.id,public_url:video.url,upload_status:'uploaded',moderation_status:'approved'});
       for (const [type,media,music] of [['image',assets[0],selection],['video',video,selection],['video',video,{}]]) {

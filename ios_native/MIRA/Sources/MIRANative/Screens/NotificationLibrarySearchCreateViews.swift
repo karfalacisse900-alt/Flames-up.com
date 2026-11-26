@@ -1341,7 +1341,7 @@ public struct CreatePostNativeView: View {
       case .detail(.tags):
         PostHashtagSheet(hashtags: $hashtags, onClose: closeSheet)
       case .detail(.music):
-        MIRAAudiusMusicPickerSheet(api: api, selectedTrack: $selectedAudioTrack, onClose: closeSheet)
+        MIRAAudiusMusicPickerSheet(api: api, selectedTrack: $selectedAudioTrack, onClose: closeSheet, homePost: true)
       case .detail(.aiAssist):
         PostAIAssistSheet(
           response: postAssistResponse,
@@ -2439,6 +2439,7 @@ public struct CreatePostNativeView: View {
     !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
       !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
       !mediaItems.isEmpty ||
+      selectedAudioTrack != nil ||
       legacyVoiceDraft != nil ||
       !hashtags.isEmpty ||
       selectedPlace != nil ||
@@ -2848,6 +2849,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
   let api: MIRAAPIClient
   @Binding var selectedTrack: MIRAAudiusTrack?
   let onClose: (() -> Void)?
+  var homePost = false
   @Environment(\.dismiss) private var dismiss
   @FocusState private var isSearchFocused: Bool
   @State private var query = ""
@@ -2897,7 +2899,13 @@ private struct MIRAAudiusMusicPickerSheet: View {
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(MIRATheme.Color.textMuted)
                 .textCase(.uppercase)
-              musicTrackRow(selectedTrack)
+              if homePost {
+                musicTrackRow(selectedTrack)
+              } else {
+                MIRAAudioPreviewButton(api: api, trackId: selectedTrack.resolvedTrackId,
+                  title: selectedTrack.displayTitle, artist: selectedTrack.displayArtist,
+                  artworkUrl: selectedTrack.artworkUrl, streamUrl: selectedTrack.streamUrl)
+              }
             }
           }
 

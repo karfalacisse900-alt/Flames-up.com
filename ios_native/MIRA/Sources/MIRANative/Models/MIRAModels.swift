@@ -174,6 +174,7 @@ public struct MIRAPost: Codable, Identifiable, Hashable {
   public let audioStreamUrl: String?
   public let audioStartTime: Int?
   public let audioDuration: Int?
+  public var audioHidden: FlexibleBool? = nil
   public let taggedUsers: [MIRATaggedUserPayload]?
   public let createdAt: String?
   public let likesCount: Int?
@@ -339,8 +340,6 @@ public struct MIRAPost: Codable, Identifiable, Hashable {
     return clean.isEmpty ? "Audius" : clean
   }
 
-  public var audioHidden: FlexibleBool? = nil
-
   public var suppressesOriginalAudio: Bool { hasAudio || audioHidden?.value == true }
 
   public var hasAudio: Bool {
@@ -461,6 +460,7 @@ public struct MIRAPost: Codable, Identifiable, Hashable {
       audioStreamUrl: audioStreamUrl,
       audioStartTime: audioStartTime,
       audioDuration: audioDuration,
+      audioHidden: audioHidden,
       taggedUsers: taggedUsers,
       createdAt: createdAt,
       likesCount: likesCount ?? self.likesCount,
@@ -545,6 +545,7 @@ public struct MIRAPost: Codable, Identifiable, Hashable {
       audioStreamUrl: audioStreamUrl,
       audioStartTime: audioStartTime,
       audioDuration: audioDuration,
+      audioHidden: audioHidden,
       taggedUsers: taggedUsers,
       createdAt: createdAt,
       likesCount: likesCount,
