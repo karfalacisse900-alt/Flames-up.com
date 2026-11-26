@@ -67,11 +67,12 @@ struct CaptroPostFramingEditor: View {
                 if allowsCover && selected == 0 {
                   Button { tool = .cover } label: { Label("Cover", systemImage: "text.rectangle") }
                 }
-                Button { tool = .text } label: { Label("Text", systemImage: "textformat") }
-                Button { tool = .adjustments } label: {
-                  Label(items[selected].kind == .video ? "Trim" : "Adjust",
-                    systemImage: items[selected].kind == .video ? "scissors" : "slider.horizontal.3")
-                }
+                Menu {
+                  Button("Text") { tool = .text }
+                  Button(items[selected].kind == .video ? "Trim" : "Adjust") { tool = .adjustments }
+                } label: {
+                  Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
+                }.accessibilityLabel("More editing tools")
               }.font(.subheadline).labelStyle(.iconOnly).frame(minHeight: 44)
               if showingCrop {
               Picker("Post format", selection: Binding(get: { geometry.displayAspectRatio }, set: { ratio in

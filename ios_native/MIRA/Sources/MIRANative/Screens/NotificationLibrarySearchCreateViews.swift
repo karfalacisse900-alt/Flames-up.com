@@ -2855,7 +2855,8 @@ private struct MIRAAudiusMusicPickerSheet: View {
   @State private var measuringFailed = false
   @State private var measurementAttempt = 0
   @State private var previewsSection = false
-  @State private var draggingMarker = false
+  @State private var editingClip = false
+  @State private var dragStart: Int?
 
   private var pickerSelection: MIRAAudiusTrack? { homePost ? editedTrack : selectedTrack }
   @Environment(\.dismiss) private var dismiss
@@ -2901,19 +2902,19 @@ private struct MIRAAudiusMusicPickerSheet: View {
           .background(MIRATheme.Color.surfaceSoft.opacity(0.74))
           .clipShape(Capsule())
 
-          if let selectedTrack = pickerSelection {
+          if homePost, let selectedTrack {
+            Button { selectTrackAndClose(selectedTrack) } label: {
+              Label(selectedTrack.displayTitle, systemImage: "slider.horizontal.3")
+            }.font(.subheadline).accessibilityHint("Edit selected clip")
+          } else if let selectedTrack = pickerSelection {
             VStack(alignment: .leading, spacing: MIRATheme.Space.xs) {
               Text("Selected sound")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(MIRATheme.Color.textMuted)
                 .textCase(.uppercase)
-              if homePost {
-                clipEditor(selectedTrack)
-              } else {
-                MIRAAudioPreviewButton(api: api, trackId: selectedTrack.resolvedTrackId,
-                  title: selectedTrack.displayTitle, artist: selectedTrack.displayArtist,
-                  artworkUrl: selectedTrack.artworkUrl, streamUrl: selectedTrack.streamUrl)
-              }
+              MIRAAudioPreviewButton(api: api, trackId: selectedTrack.resolvedTrackId,
+                title: selectedTrack.displayTitle, artist: selectedTrack.displayArtist,
+                artworkUrl: selectedTrack.artworkUrl, streamUrl: selectedTrack.streamUrl)
             }
           }
 
@@ -2970,6 +2971,9 @@ private struct MIRAAudiusMusicPickerSheet: View {
                 }
               }
 
+              if homePost && !isShowingFavoritesOnly && query.isEmpty && !tracks.isEmpty {
+                musicSectionHeader("Trending")
+              }
               if visibleTracks.isEmpty && !shouldShowFavoritesSection && !isShowingFavoritesOnly {
                 emptySearchRow
               } else if !isShowingFavoritesOnly {
@@ -2989,26 +2993,23 @@ private struct MIRAAudiusMusicPickerSheet: View {
         ToolbarItem(placement: .topBarLeading) {
           Button("Cancel") { close() }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-          HStack(spacing: MIRATheme.Space.xs) {
-            if pickerSelection != nil {
-              Button("Remove") {
-                if homePost { editedTrack = nil; previewsSection = false } else { selectedTrack = nil }
-                stopPreview()
-              }
-                .foregroundStyle(.red.opacity(0.85))
+        if !homePost {
+          ToolbarItem(placement: .topBarTrailing) {
+            HStack {
+              if selectedTrack != nil { Button("Remove") { selectedTrack = nil; stopPreview() } }
+              Button("Done") { close() }.fontWeight(.semibold)
             }
-            Button("Done") {
-              if homePost { selectedTrack = editedTrack }
-              close()
-            }
-            .disabled(homePost && editedTrack != nil && playableSeconds == nil)
-            .fontWeight(.semibold)
           }
         }
       }
-      .onAppear { if homePost { editedTrack = selectedTrack } }
-      .task(id: "\(editedTrack?.resolvedTrackId ?? ""):\(measurementAttempt)") { await measureSelection() }
+      .navigationDestination(isPresented: $editingClip) {
+        if let track = editedTrack {
+          clipEditor(track)
+            .navigationTitle("Edit clip").navigationBarTitleDisplayMode(.inline)
+            .task(id: measurementAttempt) { await measureSelection() }
+            .onDisappear { previewsSection = false; dragStart = nil }
+        }
+      }
       .task { await loadInitialMusic() }
       .onDisappear { stopPreview() }
     }
@@ -3034,41 +3035,79 @@ private struct MIRAAudiusMusicPickerSheet: View {
   }
 
   private func clipEditor(_ track: MIRAAudiusTrack) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(track.displayTitle + " · " + track.displayArtist).font(.subheadline.weight(.medium))
-      if let total = playableSeconds {
-        let length = track.clipDuration ?? min(30, total)
-        let start = track.clipStart ?? 0
-        let limit = max(0, total - length)
-        Slider(value: Binding(get: { Double(start) }, set: { editedTrack?.clipStart = Int($0.rounded()) }),
-          in: 0...Double(max(1, limit)), step: 1, onEditingChanged: { draggingMarker = $0 })
-          .disabled(limit == 0)
-          .accessibilityLabel("Music start time")
-          .accessibilityValue(durationText(start) ?? "0:00")
-        GeometryReader { track in
-          let unit = track.size.width / CGFloat(max(1, total))
-          Capsule().fill(MIRATheme.Color.hairline)
-            .overlay(alignment: .leading) {
-              Capsule().fill(MIRATheme.Color.forest)
-                .frame(width: max(2, unit * CGFloat(length))).offset(x: unit * CGFloat(start))
+    ScrollView {
+      VStack(alignment: .leading, spacing: 22) {
+        HStack(spacing: 12) {
+          CaptroTrackArtwork(url: track.artworkUrl, size: 68)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(track.displayTitle).font(.headline)
+            Text(track.displayArtist).font(.subheadline).foregroundStyle(.secondary)
+          }
+        }
+        if let total = playableSeconds {
+          let length = min(total, 30)
+          let limit = max(0, total - length)
+          let start = min(limit, max(0, track.clipStart ?? 0))
+          GeometryReader { geometry in
+            let unit = geometry.size.width / CGFloat(max(1, total))
+            let width = unit * CGFloat(length)
+            ZStack(alignment: .leading) {
+              Canvas { context, size in
+                for i in 0...40 {
+                  let x = size.width * CGFloat(i) / 40
+                  let height: CGFloat = i.isMultiple(of: 5) ? 20 : 10
+                  let tick = CGRect(x: x, y: (size.height - height) / 2, width: 1, height: height)
+                  context.fill(Path(tick), with: .color(.secondary.opacity(0.55)))
+                }
+              }
+              Rectangle().fill(MIRATheme.Color.forest.opacity(0.14))
+                .overlay(alignment: .leading) { Capsule().fill(MIRATheme.Color.forest).frame(width: 3) }
+                .overlay(alignment: .trailing) { Capsule().fill(MIRATheme.Color.forest).frame(width: 3) }
+                .frame(width: width).offset(x: unit * CGFloat(start))
             }
-        }.frame(height: 3).accessibilityHidden(true)
-        HStack {
-          Text("\(clipTime(start)) – \(clipTime(start + length))")
-            .font(.footnote.monospacedDigit())
-          Spacer()
-          Button(previewsSection ? "Stop preview" : "Preview") {
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+              if dragStart == nil { dragStart = start; previewsSection = false }
+              let offset = Int((value.translation.width / max(unit, 0.001)).rounded())
+              editedTrack?.clipStart = min(limit, max(0, (dragStart ?? start) + offset))
+            }.onEnded { _ in dragStart = nil })
+          }.frame(height: 62)
+            .accessibilityElement().accessibilityLabel("Clip start")
+            .accessibilityValue(clipTime(start))
+            .accessibilityAdjustableAction { direction in
+              previewsSection = false
+              editedTrack?.clipStart = min(limit, max(0, start + (direction == .increment ? 1 : -1)))
+            }
+          HStack { Text(clipTime(start)); Spacer(); Text(clipTime(start + length)) }
+            .font(.subheadline.monospacedDigit())
+          if limit > 0 {
+            Text("Drag to choose where the clip starts").font(.footnote).foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity)
+          }
+          Button {
             stopPreview()
             previewsSection.toggle()
-          }.frame(minHeight: 44)
+          } label: {
+            Label(previewsSection ? "Stop preview" : "Preview", systemImage: previewsSection ? "stop.fill" : "play.fill")
+              .frame(maxWidth: .infinity, minHeight: 46).background(MIRATheme.Color.surfaceSoft, in: Capsule())
+          }.captroSoundtrack(track: CaptroPostSoundtrack(track), api: api, active: previewsSection)
+          Button {
+            selectedTrack = editedTrack
+            previewsSection = false
+            close()
+          } label: {
+            Text("Done").fontWeight(.semibold).foregroundStyle(.white)
+              .frame(maxWidth: .infinity, minHeight: 46).background(MIRATheme.Color.forest, in: Capsule())
+          }
+        } else if measuringFailed {
+          Button("Track length unavailable. Retry") { measurementAttempt += 1 }
+        } else { ProgressView("Loading track length…") }
+        if selectedTrack != nil {
+          Button("Remove sound") { previewsSection = false; selectedTrack = nil; close() }
+            .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44)
         }
-        .captroSoundtrack(track: CaptroPostSoundtrack(track), api: api, active: previewsSection && !draggingMarker)
-      } else if measuringFailed {
-        Button("Retry loading track length") { measurementAttempt += 1 }
-      } else {
-        ProgressView("Loading track length…").font(.footnote)
-      }
-    }
+      }.buttonStyle(.plain).padding(20)
+    }.background(MIRATheme.Color.surface)
   }
 
   private func clipTime(_ seconds: Int) -> String {
@@ -3077,7 +3116,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
 
   private var musicLibraryToggle: some View {
     HStack(spacing: 8) {
-      musicLibraryToggleButton(title: "All music", systemImage: "music.note.list", isSelected: !isShowingFavoritesOnly) {
+      musicLibraryToggleButton(title: homePost ? "All" : "All music", systemImage: "music.note.list", isSelected: !isShowingFavoritesOnly) {
         isShowingFavoritesOnly = false
       }
       musicLibraryToggleButton(
@@ -3103,11 +3142,10 @@ private struct MIRAAudiusMusicPickerSheet: View {
   ) -> some View {
     Button(action: action) {
       HStack(spacing: 7) {
-        Image(systemName: systemImage)
-          .font(.system(size: 13, weight: .bold))
+        if !homePost { Image(systemName: systemImage).font(.system(size: 13, weight: .bold)) }
         Text(title)
           .font(.system(size: 13, weight: .bold))
-        if let count, count > 0 {
+        if !homePost, let count, count > 0 {
           Text("\(count)")
             .font(.system(size: 11, weight: .heavy))
             .padding(.horizontal, 7)
@@ -3127,7 +3165,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
   }
 
   private var shouldShowFavoritesSection: Bool {
-    query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isShowingFavoritesOnly
+    !homePost && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isShowingFavoritesOnly
   }
 
   private var visibleTracks: [MIRAAudiusTrack] {
@@ -3203,7 +3241,34 @@ private struct MIRAAudiusMusicPickerSheet: View {
     .redacted(reason: .placeholder)
   }
 
-  private func musicTrackRow(_ track: MIRAAudiusTrack) -> some View {
+  @ViewBuilder private func musicTrackRow(_ track: MIRAAudiusTrack) -> some View {
+    if homePost {
+      let id = track.resolvedTrackId
+      HStack(spacing: 12) {
+        Button { Task { await togglePreview(track) } } label: {
+          CaptroTrackArtwork(url: track.artworkUrl, size: 50)
+            .overlay {
+              Image(systemName: previewingTrackId == id ? "pause.fill" : "play.fill")
+                .font(.caption.bold()).foregroundStyle(.white).padding(5).background(.black.opacity(0.55), in: Circle())
+            }
+        }.accessibilityLabel("Preview \(track.displayTitle)")
+        Button { selectTrackAndClose(track) } label: {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(track.displayTitle).font(.subheadline.weight(.semibold))
+            Text([track.displayArtist, durationText(track.duration)].compactMap { $0 }.joined(separator: " · "))
+              .font(.footnote).foregroundStyle(.secondary)
+          }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
+        }
+        Button { Task { await toggleFavorite(track) } } label: {
+          Image(systemName: favoriteTrackIds.contains(id) ? "heart.fill" : "heart")
+            .frame(width: 44, height: 44)
+        }.disabled(favoriteMutationIds.contains(id))
+          .accessibilityLabel(favoriteTrackIds.contains(id) ? "Remove from favorites" : "Add to favorites")
+      }.buttonStyle(.plain).padding(.horizontal, MIRATheme.Space.md).padding(.vertical, 8)
+    } else { legacyTrackRow(track) }
+  }
+
+  private func legacyTrackRow(_ track: MIRAAudiusTrack) -> some View {
     let trackId = track.resolvedTrackId
     let isSelected = pickerSelection?.resolvedTrackId == trackId
     let isFavorite = favoriteTrackIds.contains(trackId)
@@ -3300,13 +3365,12 @@ private struct MIRAAudiusMusicPickerSheet: View {
   private func selectTrackAndClose(_ track: MIRAAudiusTrack) {
     stopPreview()
     if homePost {
-      if editedTrack?.resolvedTrackId != track.resolvedTrackId {
-        playableSeconds = nil
-        measuringFailed = false
-        editedTrack = track
-      }
+      playableSeconds = nil
+      measuringFailed = false
+      editedTrack = selectedTrack?.resolvedTrackId == track.resolvedTrackId ? selectedTrack : track
       previewsSection = false
       isSearchFocused = false
+      editingClip = true
       return
     }
     selectedTrack = track

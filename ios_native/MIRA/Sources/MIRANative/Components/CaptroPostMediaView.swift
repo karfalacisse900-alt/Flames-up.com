@@ -14,6 +14,7 @@ struct CaptroPostMediaView: View {
   var caption: String? = nil
   var maxPixelSize: CGFloat = MIRAMediaSizing.feedTargetHeight
   var imageDelivery: CaptroImageDelivery? = nil
+  var preparedPreview: UIImage? = nil
   var onPreviewReady: (() -> Void)?
   var onVideoEnded: (() -> Void)?
 
@@ -29,6 +30,7 @@ struct CaptroPostMediaView: View {
         maxPixelSize: maxPixelSize,
         placeholderColor: MIRATheme.Color.mediaPlaceholder, plainBackground: true,
         prefersPreviewForDataSaver: imageDelivery?.preview != nil,
+        preparedPreview: preparedPreview,
         imageStatusRect: CGRect(x: -source.minX, y: -source.minY, width: viewport.width, height: viewport.height),
         onVideoEnded: onVideoEnded, onMeasuredRatio: { _ in onPreviewReady?() })
         .frame(width: source.width, height: source.height)

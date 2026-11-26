@@ -20,6 +20,8 @@ struct CaptroMediaPager: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var decodedSlides: Set<String> = []
   @State private var dueSlide: String?
+  @State private var showsSound = false
+  @State private var previews: [String: UIImage] = [:]
   @State private var interacting = false
   @State private var isHoldingStamp = false
   @State private var suppressTapAfterStampPeek = false
@@ -64,7 +66,7 @@ struct CaptroMediaPager: View {
     naturalMediaHeightToWidthRatio
   }
   private var showsStampOnCurrentSlide: Bool {
-    showsCoverMediaOnly || selectedMediaIndex == 0
+    showsCoverMediaOnly || selectedMediaIndex == 0 || post.hasAudio
   }
 
   var body: some View {
@@ -74,7 +76,7 @@ struct CaptroMediaPager: View {
 #endif
     return advancingMedia
       .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api,
-        active: isAudioActive && !isVideoMuted && !(currentMediaIsVideo && isVideoPaused))
+        active: isAudioActive && !showsSound && !isVideoMuted && !(currentMediaIsVideo && isVideoPaused))
 #if DEBUG
       .overlay(alignment: .topLeading) {
         if CaptroCarouselTraceRecorder.isEnabled {
@@ -83,11 +85,14 @@ struct CaptroMediaPager: View {
         }
       }
 #endif
+      .sheet(isPresented: $showsSound) { CaptroSoundSheet(post: post, api: api) }
       .contentShape(Rectangle())
       .accessibilityElement(children: .contain)
       .onAppear(perform: prefetchCarouselNeighbors)
       .onChange(of: isAudioActive) { _, _ in prefetchCarouselNeighbors() }
+      .onChange(of: scenePhase) { _, _ in prefetchCarouselNeighbors() }
       .onChange(of: mediaURLs) { _, urls in
+        prefetchCarouselNeighbors()
         if selectedMediaIndex >= urls.count {
           selectedMediaIndex = max(0, urls.count - 1)
         }
@@ -107,7 +112,7 @@ struct CaptroMediaPager: View {
   }
 
   private var autoEnabled: Bool {
-    isAudioActive && !showsCoverMediaOnly && !reduceMotion && scenePhase == .active
+    isAudioActive && !showsSound && !showsCoverMediaOnly && !reduceMotion && scenePhase == .active
       && selectedMediaIndex + 1 < mediaURLs.count
   }
 
@@ -151,19 +156,17 @@ struct CaptroMediaPager: View {
     guard autoEnabled, !interacting, !isHoldingStamp, dueSlide == currentMediaID,
           !(currentMediaIsVideo && isVideoPaused),
           let next = post.mediaIdentity(at: selectedMediaIndex + 1) else { return false }
-    return decodedSlides.contains(next)
+    return previews[next] != nil
   }
 
   @ViewBuilder
   private var sizedMedia: some View {
-    if let frameSize, post.isCoverPost {
-      mediaLayers.frame(width: frameSize.width, height: frameSize.height).clipped()
-    } else if let frameSize, post.mediaWriting(at: 0)?.showsStamp == false {
+    if let frameSize, post.isCoverPost || post.mediaWriting(at: 0)?.showsStamp == false {
       mediaLayers.frame(width: frameSize.width, height: frameSize.height).clipped()
         .overlay(alignment: .bottomLeading) {
           if post.hasAudio {
-            CaptroStampAudio(post: post, api: api, isActive: isAudioActive, mediaMuted: soundBinding)
-              .padding(8).background(MIRATheme.Color.surface).padding(.leading, 20).padding(.bottom, 64)
+            CaptroSoundLabel(title: post.audioDisplayTitle ?? "Music", open: openSound)
+              .padding(.horizontal, 8).background(MIRATheme.Color.surface).padding(.leading, 20).padding(.bottom, 64)
           }
         }
     } else if let frameSize, post.captroMediaFeedCardContent.hasHomeStampContent == false, !post.hasAudio {
@@ -259,9 +262,10 @@ struct CaptroMediaPager: View {
     GeometryReader { geometry in
     CaptroPostMediaView(url: url, geometry: post.mediaGeometry(at: index), size: geometry.size,
       isVideo: url.isVideoURL, placeholderURL: url.isVideoURL ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
-      shouldPlay: isVideoActive && !isVideoPaused && (showsCoverMediaOnly ? index == 0 : (mediaURLs.count == 1 || selectedMediaIndex == index)),
+      shouldPlay: isVideoActive && !showsSound && !isVideoPaused && (showsCoverMediaOnly ? index == 0 : (mediaURLs.count == 1 || selectedMediaIndex == index)),
       muted: post.suppressesOriginalAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
       imageDelivery: post.imageDelivery(at: index, dataSaver: false),
+      preparedPreview: previews[MIRAPost.mediaIdentity(url)],
       onPreviewReady: {
         if mediaURLs.count > 1 { decodedSlides.insert(MIRAPost.mediaIdentity(url)) }
       },
@@ -299,13 +303,10 @@ struct CaptroMediaPager: View {
   private func feedStamp(readingBudget: CGFloat, stampWidth: CGFloat) -> some View {
     VStack(spacing: 0) {
       CaptroFeedMediaStamp(content: post.captroMediaFeedCardContent,
-        readingBudget: max(90, readingBudget - stampAudioHeight), stampWidth: stampWidth,
+        readingBudget: readingBudget, stampWidth: stampWidth,
         maxCaptionLines: [.club, .event, .meetup, .deal].contains(post.captroMediaFeedCardContent.type) ? 3 : 5,
-        onOpen: openPostUnlessPeeking)
-      if post.hasAudio {
-        CaptroStampAudio(post: post, api: api, isActive: isAudioActive, mediaMuted: soundBinding)
-          .padding(.horizontal, 14).padding(.bottom, 10)
-      }
+        soundTitle: post.hasAudio ? post.audioDisplayTitle ?? "Music" : nil,
+        onSound: openSound, onOpen: openPostUnlessPeeking)
     }
     .background(MIRATheme.Color.surface)
     .overlay(Rectangle().strokeBorder(MIRATheme.Color.textPrimary, lineWidth: 1))
@@ -321,8 +322,9 @@ struct CaptroMediaPager: View {
     }
   }
 
-  private var stampAudioHeight: CGFloat {
-    post.hasAudio ? 54 : 0
+  private func openSound() {
+    CaptroStampMusicPlayback.stopActive()
+    showsSound = true
   }
 
   private var stampPeekAnimation: Animation? {
@@ -402,60 +404,53 @@ struct CaptroMediaPager: View {
 
   private func prefetchCarouselNeighbors() {
     carouselPrefetchTask?.cancel()
-    guard MIRAMediaNetworkPolicy.shared.current.permitsPrefetch, isAudioActive, !showsCoverMediaOnly, mediaURLs.count > 1 else { return }
-    let selected = min(max(selectedMediaIndex, 0), mediaURLs.count - 1)
-    var previews: [String] = []
-    var priorityImages: [String] = []
-
-    for index in mediaURLs.indices {
-      guard index >= max(0, selected - 1), index <= min(mediaURLs.count - 1, selected + 1) else { continue }
-      let url = mediaURLs[index]
-      if url.isVideoURL, let placeholder = mediaPlaceholderURL(for: index, mediaURL: url) {
-        previews.append(placeholder)
-      }
-      if !url.isVideoURL {
-        let delivery = post.imageDelivery(at: index, dataSaver: false)
-        if let preview = delivery?.preview, preview != delivery?.display { previews.append(preview) }
-        priorityImages.append(delivery?.display ?? url)
-        // Only the visible loader falls back; don't prefetch both versions.
-      }
+    guard isAudioActive, scenePhase == .active, !showsCoverMediaOnly, mediaURLs.count > 1 else {
+      previews.removeAll()
+      return
     }
-
-    let imageURLs = orderedUniqueURLs(priorityImages)
-    let previewURLs = orderedUniqueURLs(previews)
-    guard !previewURLs.isEmpty || !imageURLs.isEmpty else { return }
-    let nextIndex = selected + 1
-    let nextURL = mediaURLs.indices.contains(nextIndex) ? mediaURLs[nextIndex] : nil
-    let delivery = nextURL.flatMap { _ in post.imageDelivery(at: nextIndex, dataSaver: false) }
-    let nextPreview = nextURL.flatMap { $0.isVideoURL ? mediaPlaceholderURL(for: nextIndex, mediaURL: $0) : (delivery?.preview ?? delivery?.display ?? $0) }
+    let next = selectedMediaIndex + 1
+    let nextID = post.mediaIdentity(at: next)
+    previews = previews.filter { $0.key == currentMediaID || $0.key == nextID }
+    guard mediaURLs.indices.contains(next), let nextID, previews[nextID] == nil else { return }
+    let source = mediaURLs[next]
+    let scope = MIRALocalJSONCache.currentScopeIdentifier
+    let delivery = post.imageDelivery(at: next, dataSaver: false)
+    let budget = MIRAMediaNetworkPolicy.shared.current
+    let fullPixels = min(MIRAMediaSizing.feedTargetHeight, budget.imagePixelLimit)
+    let poster = mediaPlaceholderURL(for: next, mediaURL: source)
     carouselPrefetchTask = Task {
-      if let nextURL, let nextPreview, let remote = URL(string: nextPreview) {
-        let pixels: CGFloat = nextURL.isVideoURL || delivery?.preview == delivery?.display
-          ? MIRAMediaSizing.feedTargetHeight : 520
-        if await MIRAImageLoadPipeline.shared.image(for: remote, maxPixelSize: pixels,
-          expectedScope: MIRALocalJSONCache.currentScopeIdentifier, priority: .prefetch) != nil,
-          !Task.isCancelled {
-          decodedSlides.insert(MIRAPost.mediaIdentity(nextURL))
+      func image(_ path: String?, pixels: CGFloat) async -> UIImage? {
+        guard !Task.isCancelled, let path, let url = URL(string: path) else { return nil }
+        return await MIRAImageLoadPipeline.shared.image(for: url, maxPixelSize: pixels,
+          expectedScope: scope, priority: .prefetch)?.image
+      }
+      var preview: UIImage?
+      if source.isVideoURL {
+        preview = await image(poster, pixels: MIRAMediaSizing.feedTargetHeight)
+        if preview == nil, !Task.isCancelled {
+          var videoURL = URL(string: source)
+          if source.lowercased().hasPrefix("cfstream:") {
+            let uid = String(source.dropFirst("cfstream:".count))
+            var info = MIRAVideoPrewarmManager.shared.streamInfo(for: source)
+            if info == nil { info = try? await MIRAStreamPlaybackResolver.playbackInfo(for: uid).info }
+            preview = await image(info?.thumbnail, pixels: MIRAMediaSizing.feedTargetHeight)
+            videoURL = info?.hls.flatMap { URL(string: $0) }
+          }
+          if preview == nil, !Task.isCancelled, let videoURL {
+            preview = await MIRAResolvedVideoPlayer.generateVideoThumbnail(for: videoURL)
+          }
         }
+      } else {
+        let display = delivery?.display ?? source
+        if let small = delivery?.preview, small != display {
+          preview = await image(small, pixels: budget.reducesData ? fullPixels : min(520, fullPixels))
+        }
+        if preview == nil { preview = await image(display, pixels: fullPixels) }
       }
-      if !previewURLs.isEmpty {
-        await MIRAImagePrefetcher.prefetch(urls: previewURLs, maxPixelSize: 560, limit: 16)
-      }
-      if !Task.isCancelled, !imageURLs.isEmpty {
-        await MIRAImagePrefetcher.prefetch(
-          urls: imageURLs,
-          maxPixelSize: MIRAMediaSizing.feedTargetHeight,
-          limit: 8
-        )
-      }
-    }
-  }
-
-  private func orderedUniqueURLs(_ values: [String]) -> [String] {
-    var seen = Set<String>()
-    return values.compactMap { value in
-      let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-      return !trimmed.isEmpty && seen.insert(trimmed).inserted ? trimmed : nil
+      guard let preview, !Task.isCancelled, MIRALocalJSONCache.currentScopeIdentifier == scope,
+            selectedMediaIndex + 1 == next, post.mediaIdentity(at: next) == nextID else { return }
+      previews[nextID] = preview
+      decodedSlides.insert(nextID)
     }
   }
 }

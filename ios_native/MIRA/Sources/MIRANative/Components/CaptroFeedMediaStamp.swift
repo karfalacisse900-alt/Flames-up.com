@@ -33,7 +33,10 @@ struct CaptroFeedMediaStamp: View {
   let readingBudget: CGFloat
   let stampWidth: CGFloat
   let maxCaptionLines: Int
+  var soundTitle: String? = nil
+  var onSound: (() -> Void)? = nil
   let onOpen: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .title3) private var titleSize: CGFloat = 21
   @ScaledMetric(relativeTo: .subheadline) private var bodySize: CGFloat = MIRATheme.TextStyle.preview.pointSize
   @ScaledMetric(relativeTo: .caption) private var metadataSize: CGFloat = 11.5
@@ -91,20 +94,23 @@ struct CaptroFeedMediaStamp: View {
           .padding(.top, metadata.isEmpty ? (clean(content.title) == nil ? 0 : 9) : 9)
           .accessibilityIdentifier("home.post.stamp.caption")
       }
-      if let username = clean(content.username) {
-        Button(action: onOpen) {
-          HStack(spacing: 7) {
-            RemoteAvatar(url: content.avatarURL, size: 24)
-            Text(username).font(.system(size: creatorSize, weight: .semibold))
-              .lineLimit(1)
-            Spacer(minLength: 0)
-          }
-          .contentShape(Rectangle())
+      let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        : AnyLayout(HStackLayout(spacing: 6))
+      layout {
+        if let username = clean(content.username) {
+          Button(action: onOpen) {
+            HStack(spacing: 7) {
+              RemoteAvatar(url: content.avatarURL, size: 24)
+              Text(username).font(.system(size: creatorSize, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain).layoutPriority(1).accessibilityHint("Opens post details")
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens post details")
-        .padding(.top, caption != nil || !metadata.isEmpty || clean(content.title) != nil ? 11 : 0)
+        if let soundTitle, let onSound {
+          CaptroSoundLabel(title: soundTitle, open: onSound)
+        }
       }
+      .padding(.top, caption != nil || !metadata.isEmpty || clean(content.title) != nil ? 11 : 0)
     }
     .padding(11)
     .frame(maxWidth: .infinity, alignment: .leading)

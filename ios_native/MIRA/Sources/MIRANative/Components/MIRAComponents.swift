@@ -864,6 +864,7 @@ public struct RemoteMediaView: View {
   let placeholderTint: Color
   let plainBackground: Bool
   let prefersPreviewForDataSaver: Bool
+  let preparedPreview: UIImage?
   let imageStatusRect: CGRect?
   let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
@@ -883,10 +884,12 @@ public struct RemoteMediaView: View {
     placeholderTint: Color = MIRATheme.Color.textSecondary.opacity(0.72),
     plainBackground: Bool = false,
     prefersPreviewForDataSaver: Bool = false,
+    preparedPreview: UIImage? = nil,
     imageStatusRect: CGRect? = nil,
     onVideoEnded: (() -> Void)? = nil,
     onMeasuredRatio: @escaping (CGFloat) -> Void = { _ in }
   ) {
+    self.preparedPreview = preparedPreview
     self.url = url
     self.isVideo = isVideo
     self.placeholderURL = placeholderURL
@@ -912,6 +915,7 @@ public struct RemoteMediaView: View {
         MIRAResolvedVideoPlayer(
           url: url,
           posterURL: resolvedPlaceholderURL,
+          preparedPreview: preparedPreview,
           contentMode: contentMode,
           shouldPlay: shouldPlay,
           isMuted: videoMuted,
@@ -926,6 +930,7 @@ public struct RemoteMediaView: View {
       } else {
         ZStack {
           placeholder
+          if let preparedPreview { Image(uiImage: preparedPreview).resizable().aspectRatio(contentMode: contentMode) }
           if let previewURL = resolvedPlaceholderURL, !networkBudget.reducesData {
             MIRACachedImage(url: previewURL, maxPixelSize: min(maxPixelSize, 520), onImageLoaded: reportRatio) { image in
               image
@@ -995,9 +1000,10 @@ public struct RemoteMediaView: View {
   }
 }
 
-private struct MIRAResolvedVideoPlayer: View {
+struct MIRAResolvedVideoPlayer: View {
   let url: String
   let posterURL: String?
+  let preparedPreview: UIImage?
   let contentMode: ContentMode
   let shouldPlay: Bool
   let isMuted: Bool
@@ -1029,6 +1035,7 @@ private struct MIRAResolvedVideoPlayer: View {
     ZStack {
       placeholder
 
+      if let preparedPreview { Image(uiImage: preparedPreview).resizable().aspectRatio(contentMode: contentMode) }
       if let previewURL = currentPosterURL {
         MIRACachedImage(url: previewURL, maxPixelSize: MIRAMediaSizing.feedTargetHeight, onImageLoaded: reportRatio) { image in
           image.resizable().aspectRatio(contentMode: contentMode)
@@ -1419,18 +1426,14 @@ private struct MIRAResolvedVideoPlayer: View {
     onMeasuredRatio(image.size.height / image.size.width)
   }
 
-  nonisolated private static func generateVideoThumbnail(for url: URL) async -> UIImage? {
-    await Task.detached(priority: .utility) {
-      let asset = AVURLAsset(url: url)
-      let generator = AVAssetImageGenerator(asset: asset)
-      generator.appliesPreferredTrackTransform = true
-      generator.maximumSize = CGSize(width: MIRAMediaSizing.feedTargetWidth, height: MIRAMediaSizing.feedTargetHeight)
-      let time = CMTime(seconds: 0.2, preferredTimescale: 600)
-      guard let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) else {
-        return nil
-      }
-      return UIImage(cgImage: cgImage)
-    }.value
+  nonisolated static func generateVideoThumbnail(for url: URL) async -> UIImage? {
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+    generator.appliesPreferredTrackTransform = true
+    generator.maximumSize = CGSize(width: MIRAMediaSizing.feedTargetWidth, height: MIRAMediaSizing.feedTargetHeight)
+    return await withTaskCancellationHandler {
+      guard let frame = try? await generator.image(at: .zero), !Task.isCancelled else { return nil }
+      return UIImage(cgImage: frame.image)
+    } onCancel: { generator.cancelAllCGImageGeneration() }
   }
 
   @MainActor

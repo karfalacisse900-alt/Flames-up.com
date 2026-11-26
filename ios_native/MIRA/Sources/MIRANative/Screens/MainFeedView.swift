@@ -1326,6 +1326,7 @@ public struct MainFeedView: View {
       }
       .onChange(of: isMediaPlaybackSuppressed) { _, suppressed in
         if suppressed {
+          CaptroNextSound.clear()
           model.cancelMediaPrefetch()
           MIRAPlaybackCoordinator.pauseAll(reason: "home_feed_overlay")
         } else {
@@ -1361,6 +1362,7 @@ public struct MainFeedView: View {
         }
       }
       .onDisappear {
+        CaptroNextSound.clear()
         viewport.setActive(false)
         postActivationTask?.cancel()
         model.cancelMediaPrefetch()
@@ -1660,7 +1662,12 @@ public struct MainFeedView: View {
       rowState: rowStates.state(for: post.id),
       onMediaSelectionChange: { mediaID in
         guard selectedPostID == post.id, !isMediaPlaybackSuppressed else { return }
-        model.prefetchMedia(around: post, selectedMediaID: mediaID)
+        let next = currentPostIndex + 1
+    if !isMediaPlaybackSuppressed, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch,
+       displayedPosts.indices.contains(next) {
+      CaptroNextSound.prepare(displayedPosts[next], api: model.api)
+    } else { CaptroNextSound.clear() }
+    model.prefetchMedia(around: post, selectedMediaID: mediaID)
       },
       canRespond: !isGuest
     )
