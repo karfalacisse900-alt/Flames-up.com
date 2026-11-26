@@ -461,31 +461,6 @@ public struct ProfileNativeView: View {
             ProgressView("Loading profile…").frame(minHeight: 100)
           } else if model.profileError != nil && model.posts.isEmpty {
             EmptyView() // The retry/error below is not an empty-success state.
-          } else if selectedSection == .clubs {
-            if let error = model.showcaseError {
-              Text(error).font(.subheadline)
-              Button("Try again") { Task { await model.loadShowcase() } }
-            } else {
-              ForEach(model.showcase.clubs) { post in
-                NavigationLink(destination: DiscoverPostDetailNativeView(post: post, api: model.api)) {
-                  CaptroProfileItemRow(post: post)
-                }.buttonStyle(.plain).padding(.horizontal, 20)
-              }
-              if model.showcase.clubs.isEmpty { Text("No clubs displayed").foregroundStyle(.secondary) }
-            }
-            NavigationLink("Choose clubs to display") {
-              List(model.posts.filter { $0.captroEditorialCardContent.type == .club }) { post in
-                Button { Task { await model.displayClub(post) } } label: {
-                  HStack {
-                    Text(post.captroEditorialCardContent.title)
-                    Spacer()
-                    if model.showcase.clubs.contains(where: { $0.id == post.id }) { Image(systemName: "checkmark") }
-                  }
-                }.disabled(model.isUpdatingShowcase)
-              }.navigationTitle("Displayed clubs")
-            }.frame(minHeight: 44)
-          } else if selectedSection == .plans {
-            CaptroProfilePlans(posts: model.posts, api: model.api, onPin: { post in Task { await model.togglePin(post) } })
           } else if model.posts.isEmpty && model.user == nil && !model.hasLoadedProfile {
             ProfileGridSkeleton()
           } else {
@@ -1175,19 +1150,7 @@ final class UserProfileNativeModel: ObservableObject {
     }
   }
 
-  var visibleSections: [CaptroProfileSection] {
-    // Only a successful, complete load can establish absence.
-    guard !isLoading, errorMessage == nil, lastSuccessfulLoadAt != .distantPast else {
-      return CaptroProfileSection.allCases
-    }
-    return CaptroProfileSection.allCases.filter { section in
-      switch section {
-      case .moments: return true
-      case .plans: return canLoadMore || posts.contains(where: \.isProfilePlan)
-      case .clubs: return !showcase.clubs.isEmpty
-      }
-    }
-  }
+  var visibleSections: [CaptroProfileSection] { [.moments] }
 
   func loadMore() async {
     guard valid, canLoadMore, !isLoadingMore, !isLoading, user?.privacyLocked != true, !isBlocked, !isBlockedBy else { return }
@@ -1348,15 +1311,6 @@ public struct UserProfileNativeView: View {
           }.padding(20)
         } else if model.user?.privacyLocked == true || model.isBlocked || model.isBlockedBy {
           MIRAEmptyState(title: "Private or unavailable profile", message: "Only authorized content is shown.", systemImage: "lock")
-        } else if selectedSection == .clubs {
-          ForEach(model.showcase.clubs) { post in
-            NavigationLink(destination: DiscoverPostDetailNativeView(post: post, api: model.api)) {
-              CaptroProfileItemRow(post: post)
-            }.buttonStyle(.plain).padding(.horizontal, 20)
-          }
-          if model.showcase.clubs.isEmpty { Text("No clubs displayed").foregroundStyle(.secondary) }
-        } else if selectedSection == .plans {
-          CaptroProfilePlans(posts: model.posts, api: model.api)
         } else if model.posts.isEmpty && captroProfessionalMoments(model.posts, user: model.user).isEmpty {
           MIRAEmptyState(title: "No posts yet", message: "This profile has not posted yet.", systemImage: "square.grid.3x3")
             .padding(.horizontal, MIRATheme.Space.md)
@@ -2425,7 +2379,6 @@ public struct ChatNativeView: View {
   @StateObject private var model: ChatNativeModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
-  @State private var showCreateGroup = false
   @State private var openingConversationId: String?
   @State private var activeConversationRoute: ChatOpenRoute?
   private let currentUserId: String
@@ -2500,24 +2453,9 @@ public struct ChatNativeView: View {
         }
         .hidden()
       }
-      .miraBottomSheet(isPresented: $showCreateGroup, preferredHeightFraction: 0.76) { dismissCreateGroup in
-        CreateGroupChatSheet(api: model.api, currentUserId: currentUserId, onCancel: dismissCreateGroup) {
-          dismissCreateGroup()
-          Task { await model.load(forceRefresh: true) }
-        }
-      }
       .navigationBarTitleDisplayMode(.inline)
       .navigationTitle("Messages")
       .miraNavigationSurface()
-      .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button { showCreateGroup = true } label: {
-            Image(systemName: "square.and.pencil").frame(width: 44, height: 44)
-          }
-          .accessibilityLabel("New conversation")
-          .buttonStyle(.plain)
-        }
-      }
       .toolbar(.hidden, for: .tabBar)
   }
 

@@ -584,10 +584,6 @@ public struct DiscoverNativeView: View {
           onReportStory: { target in
             queuedStoryReport = target
             dismissStory()
-          },
-          onOpenLinkedPost: { post in
-            dismissStory()
-            linkedStoryPost = post
           }
         )
       }
@@ -1205,36 +1201,33 @@ struct StoryViewerNativeView: View {
   var isGuest = false
   let onClose: () -> Void
   let onReportStory: (MIRAReportTarget) -> Void
-  let onOpenLinkedPost: (MIRAPost) -> Void
+  @State private var linkedDetail: MIRAPost?
   var signedInUserID: String? = nil
   @State private var openingLinkForStory: String?
   @State private var linkFailed = false
   @State private var selectedIndex = 0
   @State private var localStories: [MIRAStatusPreview]?
+  @State private var order = CaptroStoryOrder([])
+  @State private var excluded = Set<String>()
+  @State private var likeChanges: [String: (liked: Bool, count: Int)] = [:]
+  @State private var progressID: String?
+  @State private var progress: Double = 0
+  @State private var readyID: String?
   @State private var activeGroupOverride: MIRAStoryGroup?
   @State private var currentUserId: String?
   @State private var showStoryMenu = false
-  private enum MenuDestination { case reply, viewers, report }
+  private enum MenuDestination { case viewers, report }
   @State private var queuedMenuDestination: MenuDestination?
   @State private var showViewers = false
   @State private var showCaptureDetails = false
-  @State private var showPrivateReply = false
   @State private var isStoryPaused = false
   @State private var isStoryPlaybackArmed = false
   @State private var isClosing = false
-  @State private var replyText = ""
-  @State private var storyThoughts: [StoryThought] = []
-  @State private var visibleThoughts: [StoryThoughtBubbleState] = []
-  @State private var thoughtPlaybackTask: Task<Void, Never>?
-  @State private var isSendingThought = false
-  @State private var thoughtErrorText: String?
   @State private var storyAudioPlayer: AVPlayer?
   @State private var isStoryAudioPlaying = false
   @State private var isStoryAudioLoading = false
   @State private var resumeStoryAudioAfterInterruption = false
   @State private var isSubmittingStoryLike = false
-  @GestureState private var storyRailDragTranslation: CGFloat = 0
-  @FocusState private var isReplyFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
 
@@ -1260,12 +1253,14 @@ struct StoryViewerNativeView: View {
     CaptroCaptureFocusView(
       captureID: currentStory?.id ?? activeGroup.id,
       positionLabel: "Story \(selectedIndex + 1) of \(stories.count)",
-      linkLabel: currentStory?.linkedItem == nil ? nil : CaptroStoryStampPresentation.make(story: currentStory)?.action ?? "View post",
+      linkLabel: currentStory?.linkedItem == nil ? nil : (stamp?.title == nil ? "View post" : stamp?.label),
+      linkTitle: currentStory?.linkedItem == nil ? nil : stamp?.title,
       caption: currentStory?.mediaURL == nil ? nil : currentStory?.content,
       onPrevious: goToPreviousStory,
       onNext: goToNextStory,
       onClose: closeStoryViewer,
       onOpenLink: { openLinkedItem(currentStory?.linkedItem?.destinationPostID) },
+      onHold: { isStoryPaused = $0 }, ownStory: isOwnStory,
       media: storyMediaLayer,
       identity: storyHeader,
       actions: Group { if !isGuest, viewerID != nil, currentStory != nil { storyQuickActions } }
@@ -1279,6 +1274,21 @@ struct StoryViewerNativeView: View {
       guard !isGuest, let id = currentStory?.id else { return }
       let _: EmptyResponse? = try? await api.post("/statuses/\(id)/view", body: EmptyBody())
     }
+    .onChange(of: allGroups) { _, _ in recheckStoryExpiry() }
+    .task(id: photoClockID) {
+      guard let id = photoClockID else { return }
+      let seconds = currentStory?.durationSeconds ?? 0
+      let duration = Double(seconds > 0 ? seconds : 5)
+      var lastTick = ProcessInfo.processInfo.systemUptime
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+        guard photoClockID == id, !Task.isCancelled else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        progress = min(1, progress + (now - lastTick) / duration)
+        lastTick = now
+        if progress >= 1 { goToNextStory(); return }
+      }
+    }
     .task(id: storyPrewarmTaskID) { await prewarmStoryMediaWindow() }
     .task(id: nextStoryExpiry) {
       guard let expiry = nextStoryExpiry else { return }
@@ -1289,7 +1299,6 @@ struct StoryViewerNativeView: View {
     }
     .task(id: currentStory?.id) { await prepareStoryAudioIfNeeded() }
     .task {
-      if localStories == nil { localStories = activeGroup.statuses ?? [] }
       if !isGuest, viewerID == nil {
         let me: MIRAUser? = try? await api.get("/auth/me")
         currentUserId = me?.id
@@ -1299,7 +1308,6 @@ struct StoryViewerNativeView: View {
       let destination = queuedMenuDestination
       queuedMenuDestination = nil
       switch destination {
-      case .reply: showPrivateReply = true
       case .viewers: showViewers = true
       case .report: reportCurrentStory()
       case nil: break
@@ -1314,12 +1322,6 @@ struct StoryViewerNativeView: View {
           MIRAActionModalButton(title: isStoryAudioPlaying || resumeStoryAudioAfterInterruption ? "Mute sound" : "Play sound", systemImage: "speaker.wave.2", staggerIndex: 0) {
             dismissMenu()
             toggleStoryAudio()
-          }
-        }
-        if !isGuest, viewerID != nil, !isOwnStory {
-          MIRAActionModalButton(title: "Reply privately", systemImage: "bubble.left", staggerIndex: 0) {
-            queuedMenuDestination = .reply
-            dismissMenu()
           }
         }
         if isOwnStory {
@@ -1355,19 +1357,17 @@ struct StoryViewerNativeView: View {
     .alert("Linked item unavailable", isPresented: $linkFailed) {
       Button("OK", role: .cancel) {}
     } message: { Text("This item could not be opened. Check your connection or try again later.") }
-    .sheet(isPresented: $showPrivateReply) {
-      VStack(alignment: .leading, spacing: 28) {
-        Text("Private reply").font(.headline).foregroundStyle(.black)
-        storyBottomActions
-        Spacer()
+    .sheet(item: $linkedDetail) { post in
+      NavigationStack {
+        DiscoverPostDetailNativeView(post: post, api: api)
+          .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { linkedDetail = nil }.accessibilityIdentifier("story.closeStamp") } }
       }
-      .padding(24).padding(.top, 16)
-      .background(Color.white)
-      .presentationDetents([.height(220)])
-      .presentationDragIndicator(.visible)
     }
     .sheet(isPresented: $showViewers) {
       if let id = currentStory?.id { StoryViewersSheet(api: api, storyId: id) }
+    }
+    .onChange(of: isStoryPaused) { _, held in
+      if held { pauseStoryAudioForInterruption() } else { resumeStoryAudioIfNeeded() }
     }
     .onChange(of: storyPresentationPaused) { _, paused in
       if paused {
@@ -1388,93 +1388,61 @@ struct StoryViewerNativeView: View {
       }
     }
     .onChange(of: currentStory?.id) { _, _ in
-      replyText = ""
-      thoughtErrorText = nil
+      resetClock(for: currentStory?.id)
       armStoryPlaybackForCurrentStory(reason: "story_changed")
     }
     .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackShouldPause)) { _ in pauseStoryAudioForInterruption() }
     .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackMayResume)) { _ in resumeStoryAudioIfNeeded() }
     .onDisappear {
       stopStoryAudio()
-      thoughtPlaybackTask?.cancel()
-      visibleThoughts.removeAll()
     }
   }
-  private var storyMediaLayer: some View {
-    ZStack {
-      if let mediaURL = currentStory?.mediaURL {
-        RemoteMediaView(
-          url: mediaURL,
-          isVideo: currentStory?.mediaType?.lowercased() == "video" || mediaURL.isVideoURL,
-          placeholderURL: storyPosterURL(for: mediaURL),
-          // Stories reproduce the creator-approved frame. Landscape, square,
-          // and portrait media all remain visible instead of filling by crop.
-          contentMode: .fit,
-          shouldPlay: shouldPlayCurrentStory,
-          videoMuted: currentStory?.hasAudio == true,
-          maxPixelSize: 1920,
-          placeholderColor: .white,
-          placeholderTint: .gray,
-          plainBackground: true
-        )
-        .id(storyPlaybackIdentity(for: mediaURL))
-      } else {
-        Rectangle()
-          .fill(Color.white)
-          .overlay {
-            Text(currentStory?.content?.isEmpty == false ? currentStory!.content! : "Story")
-              .font(.system(size: 26, weight: .semibold))
-              .foregroundStyle(Color.black)
-              .multilineTextAlignment(.center)
-              .padding(28)
-          }
-      }
-    }
+  private var stamp: CaptroStoryStampPresentation? { CaptroStoryStampPresentation.make(story: currentStory) }
 
+  private func video(_ story: MIRAStatusPreview) -> Bool {
+    story.mediaType?.lowercased() == "video" || story.mediaURL?.isVideoURL == true
   }
 
-  private var storyThoughtOverlay: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      ForEach(visibleThoughts.suffix(3)) { item in
-        StoryThoughtBubbleView(thought: item.thought)
-          .transition(.asymmetric(
-            insertion: .opacity.combined(with: .move(edge: .bottom)).combined(with: .scale(scale: 0.98)),
-            removal: .opacity.combined(with: .move(edge: .top))
-          ))
-      }
+  private var photoClockID: String? {
+    guard shouldPlayCurrentStory, let story = currentStory, !video(story),
+          progressID == story.id, story.mediaURL == nil || readyID == story.id else { return nil }
+    return story.id
+  }
+
+  private func resetClock(for id: String?) {
+    guard progressID != id else { return }
+    progressID = id
+    readyID = nil
+    progress = 0
+  }
+
+  @ViewBuilder private var storyMediaLayer: some View {
+    if let story = currentStory, let url = story.mediaURL {
+      ZStack {
+        RemoteMediaView(url: url, isVideo: video(story), placeholderURL: storyPosterURL(for: url),
+          contentMode: .fit, shouldPlay: shouldPlayCurrentStory, videoMuted: story.hasAudio,
+          maxPixelSize: 1920, placeholderColor: .white, placeholderTint: .gray, plainBackground: true,
+          onDecodedPreview: { _ in if currentStory?.id == story.id { readyID = story.id } },
+          onMediaFailure: { skipUnavailable(story.id) },
+          onVideoProgress: { value in
+            guard currentStory?.id == story.id, shouldPlayCurrentStory else { return }
+            readyID = story.id
+            progress = value
+          }, onVideoEnded: {
+            if currentStory?.id == story.id, shouldPlayCurrentStory { goToNextStory() }
+          })
+        if readyID != story.id { ProgressView().allowsHitTesting(false) }
+      }.id(story.id)
+    } else if let content = currentStory?.content {
+      Text(content).font(.system(size: 26, weight: .semibold))
+        .multilineTextAlignment(.center).padding(28)
     }
   }
 
-  private var storyProfileCarousel: some View {
-    HStack(alignment: .bottom, spacing: 18) {
-      storyRailBubble(storyRailNeighbor(offset: -1), isSelected: false)
-        .frame(width: 76, height: 112)
-        .opacity(storyRailNeighbor(offset: -1) == nil ? 0 : 1)
-
-      storyRailBubble(activeGroup, isSelected: true)
-        .frame(width: 116, height: 116)
-        .zIndex(1)
-
-      storyRailBubble(storyRailNeighbor(offset: 1), isSelected: false)
-        .frame(width: 76, height: 112)
-        .opacity(storyRailNeighbor(offset: 1) == nil ? 0 : 1)
-    }
-    .frame(maxWidth: .infinity)
-    .frame(height: 128)
-    .padding(.top, 6)
-    .offset(x: clampedStoryRailDrag)
-    .animation(storyRailAnimation, value: activeGroup.userId)
-    .animation(.interactiveSpring(response: 0.18, dampingFraction: 0.92, blendDuration: 0.02), value: storyRailDragTranslation)
-    .highPriorityGesture(
-      DragGesture(minimumDistance: 28, coordinateSpace: .local)
-        .updating($storyRailDragTranslation) { value, state, _ in
-          let horizontal = value.translation.width
-          let vertical = value.translation.height
-          guard abs(horizontal) > abs(vertical) * 1.15 else { return }
-          state = horizontal
-        }
-        .onEnded(handleStoryGroupSwipe)
-    )
+  private func skipUnavailable(_ id: String) {
+    guard !isClosing, currentStory?.id == id else { return }
+    excluded.insert(id)
+    recheckStoryExpiry()
   }
 
   private var storyPrewarmTaskID: String {
@@ -1482,16 +1450,12 @@ struct StoryViewerNativeView: View {
   }
 
   private var storyPresentationPaused: Bool {
-    showCaptureDetails || showPrivateReply || showStoryMenu || queuedMenuDestination != nil || showViewers || isReplyFocused || openingLinkForStory != nil || linkFailed
+    showCaptureDetails || showStoryMenu || queuedMenuDestination != nil || showViewers || openingLinkForStory != nil || linkedDetail != nil || linkFailed
   }
 
   private var shouldPlayCurrentStory: Bool {
     isStoryPlaybackArmed && !isClosing && !isStoryPaused
       && !storyPresentationPaused && scenePhase == .active
-  }
-
-  private func storyPlaybackIdentity(for mediaURL: String) -> String {
-    "\(activeGroup.userId)|\(currentStory?.id ?? "story")|\(mediaURL)"
   }
 
   @MainActor
@@ -1501,48 +1465,6 @@ struct StoryViewerNativeView: View {
     guard isStoryPlaybackArmed else { return }
     MIRAPlaybackCoordinator.resumeVisible(reason: reason)
     MIRAApplePerformanceLogger.event("story_playback_armed", detail: reason)
-  }
-
-  private func storyMediaTopInset(safeTop: CGFloat) -> CGFloat {
-    safeTop > 0 ? 18 : 14
-  }
-
-  private var clampedStoryRailDrag: CGFloat {
-    let limit: CGFloat = 104
-    return min(max(storyRailDragTranslation, -limit), limit)
-  }
-
-  private var storyRailAnimation: Animation {
-    reduceMotion
-      ? .easeOut(duration: CaptroMotion.Duration.reduced)
-      : .interactiveSpring(response: 0.24, dampingFraction: 0.86, blendDuration: 0.04)
-  }
-
-  @ViewBuilder
-  private func storyRailBubble(_ railGroup: MIRAStoryGroup?, isSelected: Bool) -> some View {
-    if let railGroup {
-      Button {
-        selectStoryGroup(railGroup)
-      } label: {
-        StoryViewerCarouselBubble(
-          group: railGroup,
-          label: storyHandleLabel(for: railGroup),
-          isSelected: isSelected
-        )
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(isSelected ? "Current story" : "Switch story")
-    } else {
-      Color.clear
-    }
-  }
-
-  private func storyRailNeighbor(offset: Int) -> MIRAStoryGroup? {
-    let groups = storyRailGroups
-    guard let index = groups.firstIndex(where: { $0.id == activeGroup.id }) else { return nil }
-    let neighborIndex = index + offset
-    guard groups.indices.contains(neighborIndex) else { return nil }
-    return groups[neighborIndex]
   }
 
   @MainActor
@@ -1625,60 +1547,6 @@ struct StoryViewerNativeView: View {
     return uid
   }
 
-  private func storyHandleLabel(for railGroup: MIRAStoryGroup) -> String {
-    if MIRAUsernameRules.isValidPublicUsername(railGroup.userUsername) {
-      return "@\(MIRAUsernameRules.normalized(railGroup.userUsername))"
-    }
-    return railGroup.displayName
-  }
-
-  private func selectStoryGroup(_ railGroup: MIRAStoryGroup) {
-    guard let railGroup = CaptroStoryExpiry.groups([railGroup], at: Date()).first else { recheckStoryExpiry(); return }
-    let urls = orderedUniqueStoryURLs((railGroup.statuses ?? []).prefix(2).compactMap(\.mediaURL))
-    if !urls.isEmpty {
-      MIRAVideoPrewarmManager.shared.prewarm(urls: urls, keepOnly: Set(urls.filter(\.isVideoURL).prefix(1)))
-      Task.detached(priority: .utility) {
-        await MIRAImagePrefetcher.prefetch(urls: urls, maxPixelSize: 1920, limit: 2)
-      }
-    }
-    withAnimation(storyRailAnimation) {
-      activeGroupOverride = railGroup
-      localStories = railGroup.statuses ?? []
-      selectedIndex = 0
-      visibleThoughts.removeAll()
-      thoughtErrorText = nil
-    }
-  }
-
-  private func handleStoryGroupSwipe(_ value: DragGesture.Value) {
-    let horizontal = value.translation.width
-    let vertical = value.translation.height
-    if vertical > 90, abs(vertical) > abs(horizontal) * 1.3 { closeStoryViewer(); return }
-    guard abs(horizontal) > 44, abs(horizontal) > abs(vertical) * 1.35 else { return }
-    if horizontal < 0 {
-      goToNextStory()
-    } else {
-      goToPreviousStory()
-    }
-  }
-
-  private func goToNextStoryGroup() {
-    switchStoryGroup(offset: 1)
-  }
-
-  private func goToPreviousStoryGroup() {
-    switchStoryGroup(offset: -1)
-  }
-
-  private func switchStoryGroup(offset: Int) {
-    let groups = storyRailGroups
-    guard let currentIndex = groups.firstIndex(where: { $0.id == activeGroup.id }) else { return }
-    let nextIndex = currentIndex + offset
-    guard groups.indices.contains(nextIndex) else { return }
-    selectStoryGroup(groups[nextIndex])
-    if offset < 0 { selectedIndex = max(0, (groups[nextIndex].statuses?.count ?? 1) - 1) }
-  }
-
   private var captureStamp: String {
     CaptroStoryStampPresentation.make(story: currentStory)?.label ?? "CAPTURED"
   }
@@ -1699,7 +1567,7 @@ struct StoryViewerNativeView: View {
       do {
         let post: MIRAPost = try await api.get("/posts/\(postID)")
         guard !isClosing, currentStory?.id == id else { return }
-        onOpenLinkedPost(post)
+        linkedDetail = post
       } catch {
         if !isClosing, currentStory?.id == id { linkFailed = true }
       }
@@ -1709,13 +1577,19 @@ struct StoryViewerNativeView: View {
   private var storyHeader: some View {
     VStack(spacing: 6) {
       HStack(spacing: 3) {
-        ForEach(stories.indices, id: \.self) { index in
-          Capsule().fill(index <= selectedIndex ? Color(white: 0.16) : Color(white: 0.8))
-            .frame(height: 3)
+        ForEach(Array(order.owners.enumerated()), id: \.element) { index, owner in
+          let fill = CaptroStoryOrder.fill(owner: index, active: order.owners.firstIndex(of: activeGroup.id) ?? 0,
+            story: selectedIndex, count: stories.count, progress: progressID == currentStory?.id ? progress : 0)
+          GeometryReader { proxy in
+            Capsule().fill(Color(white: 0.8)).overlay(alignment: .leading) {
+              Capsule().fill(Color(white: 0.12)).frame(width: proxy.size.width * fill)
+            }
+          }.frame(height: 2)
         }
       }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel("Story \(selectedIndex + 1) of \(stories.count)")
+      .accessibilityIdentifier("story.accountProgress")
+      .accessibilityLabel("\(activeGroup.displayName), Story \(selectedIndex + 1) of \(stories.count)")
       HStack(spacing: 8) {
         RemoteAvatar(url: activeGroup.userProfileImage, size: 40)
         VStack(alignment: .leading, spacing: 2) {
@@ -1735,161 +1609,17 @@ struct StoryViewerNativeView: View {
   }
 
   private var storyQuickActions: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Divider()
-      HStack(spacing: 8) {
-        if isOwnStory {
-          Button { showViewers = true } label: {
-            Label("Viewers", systemImage: "eye").frame(minHeight: 44)
-          }
-          Spacer()
-        } else {
-          Button { showPrivateReply = true } label: {
-            Text("Reply privately…").foregroundStyle(.secondary)
-              .font(.subheadline).padding(.horizontal, 12)
-              .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-              .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(white: 0.72), lineWidth: 0.7))
-              .frame(minHeight: 44).contentShape(Rectangle())
-          }.accessibilityLabel("Reply privately")
-          Button(action: toggleStoryLike) {
-            Image(systemName: currentStory?.viewerLiked == true ? "heart.fill" : "heart")
-              .font(.title3).frame(width: 44, height: 44)
-          }
-          .disabled(isSubmittingStoryLike)
+    Group {
+      if isOwnStory {
+        Button { showViewers = true } label: { Label("Viewers", systemImage: "eye").frame(minHeight: 44) }
+      } else {
+        Button(action: toggleStoryLike) {
+          Image(systemName: currentStory?.viewerLiked == true ? "heart.fill" : "heart")
+            .font(.title3).frame(width: 44, height: 44)
+        }.disabled(isSubmittingStoryLike)
           .accessibilityLabel(currentStory?.viewerLiked == true ? "Unlike story" : "Like story")
-        }
       }
-      .padding(.vertical, 5)
-    }
-    .padding(.horizontal, 16).buttonStyle(.plain)
-  }
-
-  private var storyBottomActions: some View {
-    HStack(spacing: 8) {
-      TextField("Reply to \(activeGroup.displayName)...", text: $replyText)
-        .font(.system(size: 15))
-        .foregroundStyle(.black)
-        .tint(.black)
-        .focused($isReplyFocused)
-        .submitLabel(.send)
-        .onSubmit(sendStoryThought)
-        .padding(.horizontal, 16)
-        .frame(height: 48)
-        .overlay(Capsule().stroke(.gray.opacity(0.65), lineWidth: 1))
-      Button(action: sendStoryThought) {
-        if isSendingThought {
-          ProgressView().tint(.black)
-        } else {
-          Image(systemName: "paperplane")
-            .font(.system(size: 20, weight: .regular))
-            .foregroundStyle(.black)
-        }
-      }
-      .frame(width: 48, height: 48)
-      .disabled(replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSendingThought)
-      .accessibilityLabel("Send private story reply")
-    }
-    .overlay(alignment: .topLeading) {
-      if let thoughtErrorText {
-        Text(thoughtErrorText)
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(.black)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .background(.white)
-          .offset(y: -34)
-      }
-    }
-  }
-  @MainActor
-  private func loadStoryThoughtsForCurrentStory() async {
-    thoughtPlaybackTask?.cancel()
-    visibleThoughts.removeAll()
-    thoughtErrorText = nil
-    guard let storyId = currentStory?.id else {
-      storyThoughts = []
-      return
-    }
-
-    do {
-      let loaded: [StoryThought] = try await api.get("/statuses/\(storyId)/thoughts")
-      storyThoughts = loaded.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-      startStoryThoughtPlayback()
-    } catch {
-      storyThoughts = []
-    }
-  }
-
-  @MainActor
-  private func startStoryThoughtPlayback() {
-    thoughtPlaybackTask?.cancel()
-    let queuedThoughts = Array(storyThoughts.suffix(10))
-    guard !queuedThoughts.isEmpty else { return }
-
-    thoughtPlaybackTask = Task {
-      try? await Task.sleep(nanoseconds: 500_000_000)
-      for thought in queuedThoughts {
-        if Task.isCancelled { return }
-        await MainActor.run { showStoryThought(thought) }
-        try? await Task.sleep(nanoseconds: 1_650_000_000)
-      }
-    }
-  }
-
-  @MainActor
-  private func showStoryThought(_ thought: StoryThought) {
-    let bubble = StoryThoughtBubbleState(thought: thought)
-    withAnimation(CaptroMotion.bottomSheetAnimation(reduceMotion: reduceMotion)) {
-      visibleThoughts.append(bubble)
-      if visibleThoughts.count > 3 {
-        visibleThoughts.removeFirst(visibleThoughts.count - 3)
-      }
-    }
-
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
-      Task { @MainActor in
-        withAnimation(CaptroMotion.mediaFadeAnimation(reduceMotion: reduceMotion)) {
-          visibleThoughts.removeAll { $0.id == bubble.id }
-        }
-      }
-    }
-  }
-
-  @MainActor
-  private func sendStoryThought() {
-    let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, !isSendingThought, let storyId = currentStory?.id else { return }
-    isSendingThought = true
-    thoughtErrorText = nil
-
-    Task {
-      do {
-        let _: EmptyResponse = try await api.post(
-          "/statuses/\(storyId)/reply",
-          body: StoryThoughtSubmitBody(body: text)
-        )
-        await MainActor.run {
-          replyText = ""
-          isReplyFocused = false
-          isSendingThought = false
-          thoughtErrorText = "Reply sent"
-          CaptroHaptics.light()
-        }
-      } catch {
-        await MainActor.run {
-          isSendingThought = false
-          thoughtErrorText = "Could not send reply."
-          CaptroHaptics.warning()
-          DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-            Task { @MainActor in
-              withAnimation(CaptroMotion.mediaFadeAnimation(reduceMotion: reduceMotion)) {
-                thoughtErrorText = nil
-              }
-            }
-          }
-        }
-      }
-    }
+    }.buttonStyle(.plain)
   }
 
   @MainActor
@@ -1923,10 +1653,10 @@ struct StoryViewerNativeView: View {
 
   @MainActor
   private func updateStory(id: String, liked: Bool, likesCount: Int) {
-    guard let index = stories.firstIndex(where: { $0.id == id }) else { return }
-    var updatedStories = stories
-    updatedStories[index] = updatedStories[index].updating(liked: liked, likesCount: likesCount)
-    localStories = updatedStories
+    likeChanges[id] = (liked, likesCount)
+    if let index = stories.firstIndex(where: { $0.id == id }) {
+      localStories?[index] = stories[index].updating(liked: liked, likesCount: likesCount)
+    }
   }
 
   @MainActor
@@ -2003,16 +1733,8 @@ struct StoryViewerNativeView: View {
     guard let id = currentStory?.id else { return }
     do {
       let _: EmptyResponse = try await api.delete("/statuses/\(id)")
-      var nextStories = stories
-      nextStories.removeAll { $0.id == id }
-      localStories = nextStories
-      if nextStories.isEmpty {
-        closeStoryViewer()
-      } else {
-        withAnimation(CaptroMotion.mediaFadeAnimation(reduceMotion: reduceMotion)) {
-          selectedIndex = min(selectedIndex, max(0, nextStories.count - 1))
-        }
-      }
+      excluded.insert(id)
+      recheckStoryExpiry()
     } catch {
       // Keep the story visible if the backend rejects the delete.
     }
@@ -2048,53 +1770,69 @@ struct StoryViewerNativeView: View {
     onClose()
   }
 
-  private func goToPreviousStory() {
-    if recheckStoryExpiry() { return }
-    if selectedIndex == 0 { goToPreviousStoryGroup(); return }
-    if selectedIndex > 0 {
-      prewarmStoriesStarting(at: selectedIndex - 1)
-      withAnimation(CaptroMotion.mediaFadeAnimation(reduceMotion: reduceMotion)) {
-        selectedIndex -= 1
+  private func goToPreviousStory() { move(forward: false) }
+  private func goToNextStory() { move(forward: true) }
+
+  private func move(forward: Bool) {
+    guard !isClosing, !recheckStoryExpiry(), let id = currentStory?.id else { return }
+    if let next = order.adjacent(to: id, forward: forward) { select(next) }
+    else if forward { closeStoryViewer() }
+  }
+
+  private func select(_ id: String) {
+    for account in localRailGroups ?? [] {
+      let items = account.statuses ?? []
+      guard let index = items.firstIndex(where: { $0.id == id }) else { continue }
+      activeGroupOverride = account
+      localStories = items.map { story in
+        guard let change = likeChanges[story.id] else { return story }
+        return story.updating(liked: change.liked, likesCount: change.count)
       }
+      selectedIndex = index
+      resetClock(for: id)
+      return
     }
   }
 
   @discardableResult private func recheckStoryExpiry() -> Bool {
-    let previous = stories
-    let previousID = currentStory?.id
+    guard !isClosing else { return true }
+    let priorID = currentStory?.id ?? group.statuses?.first?.id
+    let oldOrder = order
     let now = Date()
-    let remaining = CaptroStoryExpiry.active(previous, at: now)
-    let nextID = previous.dropFirst(selectedIndex).first { story in remaining.contains { $0.id == story.id } }?.id
     expiryNow = now
-    localStories = remaining
-    localRailGroups = CaptroStoryExpiry.groups(allGroups.isEmpty ? [activeGroup] : allGroups, at: now)
-    nextStoryExpiry = CaptroStoryExpiry.next(localRailGroups ?? [])
-    if remaining.isEmpty {
-      let ownerIndex = allGroups.firstIndex { $0.id == activeGroup.id }
-      let following = ownerIndex.map { Array(allGroups.dropFirst($0 + 1)) } ?? []
-      if let next = CaptroStoryExpiry.groups(following, at: now).first { selectStoryGroup(next) }
-      else { closeStoryViewer() }
-      return true
-    }
-    selectedIndex = remaining.firstIndex { $0.id == previousID } ?? remaining.firstIndex { $0.id == nextID } ?? 0
-    return currentStory?.id != previousID
-  }
-
-  private func goToNextStory() {
-    if recheckStoryExpiry() { return }
-    guard selectedIndex < stories.count - 1 else {
-      let groups = storyRailGroups
-      if let index = groups.firstIndex(where: { $0.id == activeGroup.id }), index < groups.count - 1 {
-        goToNextStoryGroup()
-      } else {
-        closeStoryViewer()
+    var headers: [String: MIRAStoryGroup] = [:]
+    var items: [String: MIRAStatusPreview] = [:]
+    var entries: [CaptroStoryOrder.Entry] = []
+    for tray in allGroups {
+      let club = tray.clubId ?? tray.statuses?.first?.clubId
+      let owner = club.map { "club:" + $0 } ?? "account:" + tray.userId
+      for story in tray.statuses ?? [] {
+        entries.append(.init(owner: owner, story: story.id))
+        guard CaptroStoryExpiry.date(story.expiresAt).map({ $0 > now }) == true,
+              !excluded.contains(story.id),
+              story.mediaURL != nil || !(story.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+        headers[owner] = headers[owner] ?? tray
+        items[story.id] = story
       }
-      return
     }
-    prewarmStoriesStarting(at: selectedIndex + 1)
-    withAnimation(CaptroMotion.mediaFadeAnimation(reduceMotion: reduceMotion)) {
-      selectedIndex += 1
+    let live = CaptroStoryOrder(entries.filter { items[$0.story] != nil })
+    localRailGroups = live.owners.compactMap { key in
+      guard let header = headers[key] else { return nil }
+      return MIRAStoryGroup(userId: header.userId, userUsername: header.userUsername,
+        userFullName: header.userFullName, userProfileImage: header.userProfileImage,
+        hasUnviewed: header.hasUnviewed, ownerType: header.ownerType, clubId: header.clubId,
+        statuses: (live.stories[key] ?? []).compactMap { items[$0] }, cacheGroupID: key)
     }
+    order = live
+    nextStoryExpiry = CaptroStoryExpiry.next(localRailGroups ?? [])
+    if let priorID, items[priorID] != nil { select(priorID); return false }
+    let original = oldOrder.orderedIDs.isEmpty ? CaptroStoryOrder(entries).orderedIDs : oldOrder.orderedIDs
+    if let priorID, let index = original.firstIndex(of: priorID) {
+      if let next = original.dropFirst(index + 1).first(where: { items[$0] != nil }) { select(next) }
+      else { closeStoryViewer() }
+    } else if let first = live.orderedIDs.first { select(first) }
+    else { closeStoryViewer() }
+    return true
   }
 }
 

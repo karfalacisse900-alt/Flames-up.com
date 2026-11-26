@@ -1195,7 +1195,8 @@ public struct MainFeedView: View {
       .toolbar(.hidden, for: .navigationBar)
       .toolbar(feedTabBarVisibility, for: .tabBar)
       .navigationDestination(item: $detailPost) { post in
-        DiscoverPostDetailNativeView(post: post, api: model.api)
+        PostDetailNativeView(post: post, api: model.api,
+          initiallyMuted: rowStates.state(for: post.id).stampReading.mutedMediaIDs.contains("music:" + post.id))
           .miraHideTabBarOnAppear()
       }
       .miraActionModal(
@@ -1261,10 +1262,6 @@ public struct MainFeedView: View {
           onReportStory: { target in
             queuedStoryReport = target
             dismissStory()
-          },
-          onOpenLinkedPost: { post in
-            dismissStory()
-            detailPost = post
           },
           signedInUserID: model.currentUserId
         )

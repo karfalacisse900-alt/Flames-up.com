@@ -79,9 +79,15 @@ extension MIRAPost {
     }
   }
 
+  func repeatsCoverWriting(_ text: String) -> Bool {
+    guard isCoverPost, !text.isEmpty else { return false }
+    return mediaURLs.indices.contains { mediaWriting(at: $0)?.text.trimmingCharacters(in: .whitespacesAndNewlines) == text }
+  }
+
   var detailCaption: String {
     let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return cleanCaption.isEmpty ? (content ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : cleanCaption
+    let value = cleanCaption.isEmpty ? (content ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : cleanCaption
+    return repeatsCoverWriting(value) ? "" : value
   }
 
   var detailCreatorHandle: String {

@@ -51,7 +51,7 @@ final class PostPresentationReviewTests: XCTestCase {
       if state == "own" { flags.append("--review-own-story") }
       let app = launch(flags)
       app.buttons["Open Story"].tap()
-      let footer = app.buttons[state == "own" ? "Viewers" : "Reply privately"]
+      let footer = app.buttons[state == "own" ? "Viewers" : "Like story"]
       XCTAssertTrue(footer.waitForExistence(timeout: 15))
       XCTAssertTrue(app.buttons["Close story"].isHittable)
       XCTAssertTrue(app.buttons["Story options"].isHittable)
@@ -61,13 +61,14 @@ final class PostPresentationReviewTests: XCTestCase {
       capture(app, "story-" + state)
       if state == "linked" {
         app.buttons["story.openStamp"].tap()
-        XCTAssertTrue(app.buttons["Open Story"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["story.closeStamp"].waitForExistence(timeout: 10))
+      app.buttons["story.closeStamp"].tap()
+      XCTAssertTrue(app.buttons["story.openStamp"].waitForExistence(timeout: 5))
       } else if state == "own" {
         app.buttons["Story options"].tap()
         XCTAssertTrue(app.buttons["Delete story"].waitForExistence(timeout: 5))
       } else {
-        footer.tap()
-        XCTAssertTrue(app.staticTexts["Private reply"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Reply privately"].exists)
       }
       app.terminate()
     }
@@ -78,9 +79,11 @@ final class PostPresentationReviewTests: XCTestCase {
       app.buttons["Open Story"].tap()
       let link = app.buttons["story.openStamp"]
       XCTAssertTrue(link.waitForExistence(timeout: 10))
-      XCTAssertTrue(app.buttons["Reply privately"].isHittable)
+      XCTAssertTrue(app.buttons["Like story"].isHittable)
       link.tap()
-      XCTAssertTrue(app.buttons["Open Story"].waitForExistence(timeout: 10))
+      XCTAssertTrue(app.buttons["story.closeStamp"].waitForExistence(timeout: 10))
+      app.buttons["story.closeStamp"].tap()
+      XCTAssertTrue(app.buttons["story.openStamp"].waitForExistence(timeout: 5))
       app.terminate()
     }
   }
@@ -103,7 +106,7 @@ final class PostPresentationReviewTests: XCTestCase {
     XCTAssertTrue(app.buttons["story.openStamp"].isHittable)
     XCTAssertGreaterThanOrEqual(app.buttons["Close story"].frame.height, 44)
     XCTAssertGreaterThanOrEqual(app.buttons["story.openStamp"].frame.height, 44)
-    XCTAssertTrue(app.buttons["Reply privately"].isHittable)
+    XCTAssertTrue(app.buttons["Like story"].isHittable)
     capture(app, "story-club-large-text")
     app.buttons["Close story"].tap()
     app.buttons["Open Details"].tap()

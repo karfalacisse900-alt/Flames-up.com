@@ -348,11 +348,10 @@ final class HomeFullBleedTests: XCTestCase {
     XCTAssertTrue(detailMedia.waitForExistence(timeout: 5))
     XCTAssertEqual(detailMedia.frame.height / detailMedia.frame.width, 1.25, accuracy: 0.01,
       "Details must use the exact same selected framing as Home")
-    XCTAssertTrue(writing.waitForExistence(timeout: 5))
+    XCTAssertFalse(writing.exists)
     XCTAssertFalse(detailMedia.staticTexts["FIRST PHOTO"].exists,
       "Original media stays clear in Details")
-    XCTAssertGreaterThanOrEqual(writing.frame.minY, detailMedia.frame.maxY - 1,
-      "Details writing belongs below the clean original media")
+    XCTAssertFalse(app.staticTexts["FIRST PHOTO"].exists)
   }
 
   func testVideoFillsScreenWidth() {

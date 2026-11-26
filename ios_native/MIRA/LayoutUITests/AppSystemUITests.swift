@@ -73,8 +73,7 @@ final class AppSystemUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["No chats yet"].waitForExistence(timeout: 15))
     XCTAssertTrue(app.navigationBars["Messages"].exists)
     let compose = app.buttons["New conversation"]
-    let visible = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: compose)
-    wait(for: [visible], timeout: 15)
+    XCTAssertFalse(compose.exists)
     capture(app, "chat-empty-native")
   }
 }

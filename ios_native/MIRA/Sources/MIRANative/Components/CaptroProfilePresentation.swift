@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Profile-only presentation. Does not alter feed media geometry or app theme.
 enum CaptroProfileSection: String, CaseIterable, Identifiable {
-  case moments = "Moments", plans = "Plans", clubs = "Clubs"
+  case moments = "Moments"
   var id: String { rawValue }
 }
 

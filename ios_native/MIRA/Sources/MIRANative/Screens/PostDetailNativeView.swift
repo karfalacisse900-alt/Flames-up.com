@@ -574,7 +574,13 @@ public struct PostDetailNativeView: View {
   @State private var supportPresentation: CaptroSupportPresentation?
   @FocusState private var isCommentFocused: Bool
 
-  public init(post: MIRAPost, api: MIRAAPIClient) {
+  @State private var isMuted: Bool
+  @State private var isVideoPaused = false
+  @State private var isMediaViewerPresented = false
+  @State private var detailVisible = false
+
+  public init(post: MIRAPost, api: MIRAAPIClient, initiallyMuted: Bool = false) {
+    _isMuted = State(initialValue: initiallyMuted)
     _model = StateObject(wrappedValue: PostDetailModel(post: post, api: api))
   }
 
@@ -597,9 +603,9 @@ public struct PostDetailNativeView: View {
                   api: model.api,
                   post: model.post,
                   mediaSnapshot: model.mediaSnapshot,
-                  width: layout.size.width
+                  width: layout.size.width, isVideoPaused: $isVideoPaused, isMuted: $isMuted,
+                  isMediaViewerPresented: $isMediaViewerPresented
                 )
-                CaptroDetailMediaWriting(post: model.post)
               }
 
               CaptroPostDetailSections(model: model, onOpenOptions: { isPostOptionsPresented = true },
@@ -628,6 +634,11 @@ public struct PostDetailNativeView: View {
         }
       }
     }
+    .captroSoundtrack(track: CaptroPostSoundtrack(model.post), api: model.api,
+      active: detailVisible && !isMuted && !isVideoPaused && !isMediaViewerPresented,
+      isPostDetail: true)
+    .onAppear { detailVisible = true }
+    .onDisappear { detailVisible = false }
     .safeAreaInset(edge: .bottom, spacing: 0) { commentBar }
     .background(MIRATheme.Color.editorialCream)
     .foregroundStyle(CaptroDetailStyle.ink)
@@ -885,9 +896,9 @@ private struct PostDetailOptimizedMediaCarousel: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var selectedIndex = 0
   @State private var isVisible = false
-  @State private var isVideoPaused = false
-  @State private var isMuted = false
-  @State private var isMediaViewerPresented = false
+  @Binding var isVideoPaused: Bool
+  @Binding var isMuted: Bool
+  @Binding var isMediaViewerPresented: Bool
   private struct Slide: Identifiable {
     let id: String
     let index: Int
@@ -919,8 +930,6 @@ private struct PostDetailOptimizedMediaCarousel: View {
         .tabViewStyle(.page(indexDisplayMode: .never))
       }
     }
-    .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api,
-      active: isVisible && !isMediaViewerPresented && !isVideoPaused && !isMuted)
     .frame(height: currentHeight)
     .accessibilityIdentifier("post.detail.media")
 #if DEBUG

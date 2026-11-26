@@ -58,7 +58,7 @@ struct CaptroFullscreenMediaViewer: View {
           showsPlay: false, hasMusic: true).padding()
       }
     }
-    .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api, active: !muted)
+    .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api, active: !muted, isPostDetail: true)
     .accessibilityLabel("Full media viewer")
   }
 }

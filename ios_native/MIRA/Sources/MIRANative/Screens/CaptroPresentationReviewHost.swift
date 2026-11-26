@@ -122,8 +122,7 @@ struct CaptroPresentationReviewHost: View {
       .fullScreenCover(isPresented: $showsStory) {
         StoryViewerNativeView(group: CaptroPresentationReviewFixture.group,
           allGroups: [CaptroPresentationReviewFixture.group], api: api,
-          onClose: { showsStory = false }, onReportStory: { _ in },
-          onOpenLinkedPost: { _ in showsStory = false })
+          onClose: { showsStory = false }, onReportStory: { _ in })
           .environment(\.dynamicTypeSize, reviewTextSize)
       }
     }

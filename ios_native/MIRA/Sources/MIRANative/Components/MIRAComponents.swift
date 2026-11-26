@@ -541,6 +541,7 @@ public struct MIRACachedImage<Content: View, Placeholder: View>: View {
   let allowsRetry: Bool
   let showsLoadingStatus: Bool
   let statusRect: CGRect?
+  let onLoadFailure: (() -> Void)?
   let onImageLoaded: (UIImage) -> Void
   let content: (Image) -> Content
   let placeholder: () -> Placeholder
@@ -564,6 +565,7 @@ public struct MIRACachedImage<Content: View, Placeholder: View>: View {
     allowsRetry: Bool = false,
     showsLoadingStatus: Bool = true,
     statusRect: CGRect? = nil,
+    onLoadFailure: (() -> Void)? = nil,
     onImageLoaded: @escaping (UIImage) -> Void = { _ in },
     @ViewBuilder content: @escaping (Image) -> Content,
     @ViewBuilder placeholder: @escaping () -> Placeholder
@@ -576,6 +578,7 @@ public struct MIRACachedImage<Content: View, Placeholder: View>: View {
     self.allowsRetry = allowsRetry
     self.showsLoadingStatus = showsLoadingStatus
     self.statusRect = statusRect
+    self.onLoadFailure = onLoadFailure
     self.onImageLoaded = onImageLoaded
     self.content = content
     self.placeholder = placeholder
@@ -601,6 +604,7 @@ public struct MIRACachedImage<Content: View, Placeholder: View>: View {
           .offset(x: statusRect?.minX ?? 0, y: statusRect?.minY ?? 0)
       }
     }
+    .onChange(of: failure) { _, error in if error != nil { onLoadFailure?() } }
     .task(id: loadTaskID) { await loadImage() }
     .onReceive(NotificationCenter.default.publisher(for: MIRAMediaNetworkPolicy.didChange)) { _ in
       let connected = MIRAMediaNetworkPolicy.shared.current.connected
@@ -867,6 +871,8 @@ public struct RemoteMediaView: View {
   let preparedPreview: UIImage?
   let onDecodedPreview: ((UIImage) -> Void)?
   let imageStatusRect: CGRect?
+  let onMediaFailure: (() -> Void)?
+  let onVideoProgress: ((Double) -> Void)?
   let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
 
@@ -888,6 +894,8 @@ public struct RemoteMediaView: View {
     preparedPreview: UIImage? = nil,
     onDecodedPreview: ((UIImage) -> Void)? = nil,
     imageStatusRect: CGRect? = nil,
+    onMediaFailure: (() -> Void)? = nil,
+    onVideoProgress: ((Double) -> Void)? = nil,
     onVideoEnded: (() -> Void)? = nil,
     onMeasuredRatio: @escaping (CGFloat) -> Void = { _ in }
   ) {
@@ -908,6 +916,8 @@ public struct RemoteMediaView: View {
     self.plainBackground = plainBackground
     self.prefersPreviewForDataSaver = prefersPreviewForDataSaver
     self.imageStatusRect = imageStatusRect
+    self.onMediaFailure = onMediaFailure
+    self.onVideoProgress = onVideoProgress
     self.onVideoEnded = onVideoEnded
     self.onMeasuredRatio = onMeasuredRatio
   }
@@ -927,6 +937,7 @@ public struct RemoteMediaView: View {
           placeholderColor: placeholderColor,
           placeholderTint: placeholderTint,
           plainBackground: plainBackground,
+          onMediaFailure: onMediaFailure, onVideoProgress: onVideoProgress,
           onVideoEnded: onVideoEnded,
           onMeasuredRatio: onMeasuredRatio
         )
@@ -950,7 +961,7 @@ public struct RemoteMediaView: View {
           MIRACachedImage(url: networkBudget.reducesData && prefersPreviewForDataSaver ? (resolvedPlaceholderURL ?? url) : url,
             fallbackURLs: [url] + resolvedFallbackURLs + [resolvedPlaceholderURL].compactMap { $0 },
             maxPixelSize: min(maxPixelSize, networkBudget.imagePixelLimit),
-            allowsRetry: true, showsLoadingStatus: !plainBackground, statusRect: imageStatusRect, onImageLoaded: reportRatio) { image in
+            allowsRetry: true, showsLoadingStatus: !plainBackground, statusRect: imageStatusRect, onLoadFailure: onMediaFailure, onImageLoaded: reportRatio) { image in
             image.resizable().aspectRatio(contentMode: contentMode)
           } placeholder: {
             Color.clear
@@ -1017,6 +1028,8 @@ struct MIRAResolvedVideoPlayer: View {
   let placeholderColor: Color
   let placeholderTint: Color
   let plainBackground: Bool
+  let onMediaFailure: (() -> Void)?
+  let onVideoProgress: ((Double) -> Void)?
   let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1084,6 +1097,18 @@ struct MIRAResolvedVideoPlayer: View {
         .padding(12)
         .background(.ultraThinMaterial)
         .clipShape(Capsule())
+      }
+    }
+    .onChange(of: failed) { _, failed in if failed { onMediaFailure?() } }
+    .task(id: hasPresentedFrame && shouldPlay && onVideoProgress != nil) {
+      guard hasPresentedFrame, shouldPlay, let onVideoProgress, let player else { return }
+      while !Task.isCancelled {
+        let duration = player.currentItem?.duration.seconds ?? 0
+        let elapsed = player.currentTime().seconds
+        if elapsed.isFinite {
+          onVideoProgress(duration.isFinite && duration > 0 ? min(1, max(0, elapsed / duration)) : 0)
+        }
+        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
       }
     }
     .task(id: playbackTaskID) { await configurePlayer() }

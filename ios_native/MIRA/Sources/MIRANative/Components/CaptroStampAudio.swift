@@ -78,8 +78,8 @@ struct CaptroPostSoundtrack: Equatable {
 }
 
 extension View {
-  func captroSoundtrack(track: CaptroPostSoundtrack?, api: MIRAAPIClient, active: Bool) -> some View {
-    modifier(CaptroSoundtrackModifier(track: track, api: api, active: active))
+  func captroSoundtrack(track: CaptroPostSoundtrack?, api: MIRAAPIClient, active: Bool, isPostDetail: Bool = false) -> some View {
+    modifier(CaptroSoundtrackModifier(track: track, api: api, active: active, isPostDetail: isPostDetail))
   }
 }
 
@@ -87,6 +87,7 @@ private struct CaptroSoundtrackModifier: ViewModifier {
   let track: CaptroPostSoundtrack?
   let api: MIRAAPIClient
   let active: Bool
+  let isPostDetail: Bool
   @Environment(\.scenePhase) private var scenePhase
   @StateObject private var music = CaptroStampMusicPlayback()
   @State private var retry = 0
@@ -104,7 +105,12 @@ private struct CaptroSoundtrackModifier: ViewModifier {
         if let requested, !Task.isCancelled { await music.start(requested, api: api) }
       }
       .onDisappear { music.stop() }
-      .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackShouldPause)) { _ in music.stop() }
+      .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackShouldPause)) { note in
+        // Home can finish disappearing after the pushed detail has started.
+        if isPostDetail, let reason = note.object as? String,
+           ["home_feed_disappeared", "home_feed_overlay", "full_media_viewer_open"].contains(reason) { return }
+        music.stop()
+      }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in music.stop() }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
         if let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,

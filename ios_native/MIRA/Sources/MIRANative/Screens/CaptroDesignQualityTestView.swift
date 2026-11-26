@@ -113,7 +113,7 @@ private struct CaptroStoryPresentationTestHost: View {
     Button("Open test Story") { open = true }
       .fullScreenCover(isPresented: $open) {
         StoryViewerNativeView(group: group, allGroups: [group], api: api,
-          onClose: { open = false }, onReportStory: { _ in }, onOpenLinkedPost: { _ in })
+          onClose: { open = false }, onReportStory: { _ in })
       }
   }
 }

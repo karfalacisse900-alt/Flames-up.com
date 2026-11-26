@@ -10,7 +10,7 @@ final class CaptroScreenLoadingTests: XCTestCase {
     config.protocolClasses = [PolishLoadingProtocol.self]
     return MIRAAPIClient(baseURL: URL(string: "https://localhost")!, session: URLSession(configuration: config))
   }
-  func testVisitorSectionsOnlyCollapseAfterConfirmedEmptyLoad() async {
+  func testVisitorProfileKeepsOnlyMomentsAcrossLoadingStates() async {
     let model = UserProfileNativeModel(userId: "polish-visitor", api: api())
     XCTAssertEqual(model.visibleSections, CaptroProfileSection.allCases)
     await model.load()
@@ -18,7 +18,7 @@ final class CaptroScreenLoadingTests: XCTestCase {
     XCTAssertEqual(model.visibleSections, [.moments])
     PolishLoadingProtocol.fullProfilePage = true
     await model.load()
-    XCTAssertTrue(model.visibleSections.contains(.plans), "Later pages may contain plans")
+    XCTAssertEqual(model.visibleSections, [.moments])
     PolishLoadingProtocol.fail = true
     await model.load()
     XCTAssertEqual(model.visibleSections, CaptroProfileSection.allCases)
