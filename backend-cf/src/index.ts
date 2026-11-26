@@ -12637,6 +12637,9 @@ async function resolveSupabaseSessionUser(c: any, token: string) {
       supabase_sub: String(supabasePayload.sub || ''),
       iat: supabasePayload.iat,
       exp: supabasePayload.exp,
+      // Only the token verified above supplies the assurance level and factor times.
+      aal: supabasePayload.aal,
+      amr: supabasePayload.amr,
     },
     user,
   };

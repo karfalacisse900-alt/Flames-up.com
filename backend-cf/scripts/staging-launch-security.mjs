@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
-import {randomUUID,randomBytes} from 'node:crypto';
+import {randomUUID,randomBytes,createHmac} from 'node:crypto';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -225,6 +225,32 @@ try {
   const result=await call('/account/delete',a.token,'POST',{confirmation:'DELETE',password:a.password});assert.equal(result.deletion_pending,true);
   await call('/tea/conversations/'+note,b.token,'GET',null,[403,404]);
   await call('/conversations',a.token,'GET',null,[401,403]);
+ });
+ await check('fresh Supabase TOTP reaches finance validation; revoked staff lose access even at AAL2',async()=>{
+  // Enrol an authenticator only for this disposable identity, then use its verified session.
+  const auth=(path,body)=>req(base+'/auth/v1/'+path,{method:'POST',headers:headers(b.token),body:JSON.stringify(body)},[200,201]);
+  const factor=await auth('factors',{factor_type:'totp',friendly_name:'Staging authenticator'});
+  const challenge=await auth('factors/'+factor.id+'/challenge',{});
+  const bits=Array.from(factor.totp.secret.replace(/=+$/,'').toUpperCase(),ch=>{
+    const digit='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch);
+    assert.ok(digit>=0,'Expected base32 authenticator secret');
+    return digit.toString(2).padStart(5,'0');
+  }).join('');
+  const key=Buffer.from(bits.match(/.{8}/g).map(byte=>parseInt(byte,2)));
+  const tick=Buffer.alloc(8);tick.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));
+  const mac=createHmac('sha1',key).update(tick).digest();
+  const code=String((mac.readUInt32BE(mac.at(-1)&15)&0x7fffffff)%1000000).padStart(6,'0');
+  const verified=await auth('factors/'+factor.id+'/verify',{challenge_id:challenge.id,code});
+  assert.ok(verified.access_token);
+  await insert('app_admin_roles',{user_id:b.id,role:'admin'});
+  const path='/admin/commerce/purchases/'+randomUUID()+'/release';
+  try {
+    const result=await call(path,verified.access_token,'POST',{},[400]);
+    assert.equal(result.code,'CAPTRO_RELEASE_REVIEW_REQUIRED');
+  } finally {
+    await req(base+'/rest/v1/app_admin_roles?user_id=eq.'+b.id,{method:'DELETE',headers:admin()},[200,204]);
+  }
+  await call(path,verified.access_token,'POST',{},[403]);
  });
  console.log(JSON.stringify({passed:evidence,notVerified:['physical iPhone','permanent scheduled cleanup (production gate remains blocked)','external CDN delivery','live payments','new Stream upload']}));
 } finally {
