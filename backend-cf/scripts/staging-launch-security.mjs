@@ -254,7 +254,7 @@ try {
       assert.ok(audio.ok && audio.headers.get('content-type')?.startsWith('audio/'), 'Audius stream returns audio');
       await audio.body.cancel();
       const selection = {audio_provider:'audius',audio_track_id:track.track_id,audio_title:track.title,
-        audio_artist:track.artist,audio_stream_url:resolved.stream_url,audio_start_time:0,audio_duration:15};
+        audio_artist:track.artist,audio_stream_url:resolved.stream_url,audio_start_time:5,audio_duration:30};
       // The video fixture represents a previously uploaded and approved asset. This
       // exercises publishing and hydration without provisioning a live Stream asset.
       const video = {id:randomUUID(),url:'https://media.w3.org/2010/05/sintel/trailer.mp4'};
@@ -264,10 +264,16 @@ try {
       assert.ok(sample.includes(Buffer.from('ftyp')), 'Staging fixture has an MP4 file header');
       await insert('app_media_assets',{id:video.id,user_id:author.id,media_type:'video',storage_provider:'test',
         storage_key:video.id,public_url:video.url,upload_status:'uploaded',moderation_status:'approved'});
-      for (const [type,media,music] of [['image',assets[0],selection],['video',video,selection],['video',video,{}]]) {
+      const cases = [
+        [[assets[0],video,assets[1]],['image','video','image'],selection],
+        [[assets[0]],['image'],{...selection,audio_start_time:0,audio_duration:3}],
+        [[video],['video'],selection],
+        [[video],['video'],{}]
+      ];
+      for (const [slides,types,music] of cases) {
         const posted = await call('/posts',author.token,'POST',{post_type:'general',visibility:'public',
-          content:'Soundtrack fixture',client_request_id:randomUUID(),media_asset_ids:[media.id],
-          media_types:[type],images:[media.url],...music},[200,201]);
+          content:'Soundtrack fixture',client_request_id:randomUUID(),media_asset_ids:slides.map(media=>media.id),
+          media_types:types,images:slides.map(media=>media.url),...music},[200,201]);
         const detail = await call('/posts/'+posted.id,privateAuthor.token);
         const feed = await call('/posts/feed?pagination=v2&limit=50',privateAuthor.token);
         for (const saved of [detail.post ?? detail,feed.posts.find(item=>item.id===posted.id)]) {
@@ -275,8 +281,10 @@ try {
           assert.equal(saved.audio_track_id || '', music.audio_track_id || '');
           assert.equal(saved.audio_artist || '', music.audio_artist || '');
           assert.equal(saved.audio_title || '', music.audio_title || '');
-          assert.equal(saved.media_types[0],type);
-          assert.equal(saved.images[0],media.url);
+          assert.equal(saved.audio_start_time || 0,music.audio_start_time || 0);
+          assert.equal(saved.audio_duration || 0,music.audio_duration || 0);
+          assert.deepEqual(saved.media_types,types);
+          assert.deepEqual(saved.images,slides.map(media=>media.url));
         }
       }
     });

@@ -365,6 +365,14 @@ jobs:
           echo "keychain-path=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
           echo "profile-name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
 
+      - name: Verify Home soundtrack boundaries with AVFoundation
+        if: ${{ !inputs.configure_only }}
+        run: |
+          xcrun swiftc -target "$(uname -m)-apple-macos15.0" -parse-as-library \
+            ios_native/MIRA/Sources/MIRANative/Components/CaptroMusicLoop.swift \
+            scripts/app-store/check-home-music-loop.swift -o "$RUNNER_TEMP/home-music-check"
+          "$RUNNER_TEMP/home-music-check"
+
       - name: Archive native iOS app
         if: ${{ !inputs.configure_only }}
         working-directory: ${{ env.IOS_NATIVE_DIR }}

@@ -2100,8 +2100,8 @@ public struct CreatePostNativeView: View {
         audioArtist: music?.displayArtist,
         audioArtworkUrl: music?.artworkUrl,
         audioStreamUrl: music?.streamUrl,
-        audioStartTime: music == nil ? nil : 0,
-        audioDuration: music.map { min(max($0.duration ?? 15, 5), 30) },
+        audioStartTime: music.map { CaptroPostSoundtrack($0).start },
+        audioDuration: music.flatMap { CaptroPostSoundtrack($0).duration },
         voiceAudioId: nil,
         visibility: draft.audience.rawValue,
         clientRequestId: postRequestID,
@@ -2850,6 +2850,14 @@ private struct MIRAAudiusMusicPickerSheet: View {
   @Binding var selectedTrack: MIRAAudiusTrack?
   let onClose: (() -> Void)?
   var homePost = false
+  @State private var editedTrack: MIRAAudiusTrack?
+  @State private var playableSeconds: Int?
+  @State private var measuringFailed = false
+  @State private var measurementAttempt = 0
+  @State private var previewsSection = false
+  @State private var draggingMarker = false
+
+  private var pickerSelection: MIRAAudiusTrack? { homePost ? editedTrack : selectedTrack }
   @Environment(\.dismiss) private var dismiss
   @FocusState private var isSearchFocused: Bool
   @State private var query = ""
@@ -2893,14 +2901,14 @@ private struct MIRAAudiusMusicPickerSheet: View {
           .background(MIRATheme.Color.surfaceSoft.opacity(0.74))
           .clipShape(Capsule())
 
-          if let selectedTrack {
+          if let selectedTrack = pickerSelection {
             VStack(alignment: .leading, spacing: MIRATheme.Space.xs) {
               Text("Selected sound")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(MIRATheme.Color.textMuted)
                 .textCase(.uppercase)
               if homePost {
-                musicTrackRow(selectedTrack)
+                clipEditor(selectedTrack)
               } else {
                 MIRAAudioPreviewButton(api: api, trackId: selectedTrack.resolvedTrackId,
                   title: selectedTrack.displayTitle, artist: selectedTrack.displayArtist,
@@ -2983,21 +2991,88 @@ private struct MIRAAudiusMusicPickerSheet: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
           HStack(spacing: MIRATheme.Space.xs) {
-            if selectedTrack != nil {
+            if pickerSelection != nil {
               Button("Remove") {
-                selectedTrack = nil
+                if homePost { editedTrack = nil; previewsSection = false } else { selectedTrack = nil }
                 stopPreview()
               }
                 .foregroundStyle(.red.opacity(0.85))
             }
-            Button("Done") { close() }
-              .fontWeight(.semibold)
+            Button("Done") {
+              if homePost { selectedTrack = editedTrack }
+              close()
+            }
+            .disabled(homePost && editedTrack != nil && playableSeconds == nil)
+            .fontWeight(.semibold)
           }
         }
       }
+      .onAppear { if homePost { editedTrack = selectedTrack } }
+      .task(id: "\(editedTrack?.resolvedTrackId ?? ""):\(measurementAttempt)") { await measureSelection() }
       .task { await loadInitialMusic() }
       .onDisappear { stopPreview() }
     }
+  }
+
+  @MainActor private func measureSelection() async {
+    guard homePost, let track = editedTrack else { return }
+    playableSeconds = nil
+    measuringFailed = false
+    do {
+      guard let stream = await resolvePreviewURL(for: track), let url = URL(string: stream),
+            url.scheme == "https" else { throw MIRAAPIError.emptyResponse }
+      let seconds = try await AVURLAsset(url: url).load(.duration).seconds
+      guard seconds.isFinite, seconds > 0 else { throw MIRAAPIError.emptyResponse }
+      guard !Task.isCancelled, editedTrack?.resolvedTrackId == track.resolvedTrackId else { return }
+      let total = max(1, Int(seconds.rounded(seconds < 30 ? .up : .down)))
+      playableSeconds = total
+      editedTrack?.clipDuration = min(30, total)
+      editedTrack?.clipStart = min(track.clipStart ?? 0, max(0, total - 30))
+    } catch {
+      if !Task.isCancelled { measuringFailed = true }
+    }
+  }
+
+  private func clipEditor(_ track: MIRAAudiusTrack) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(track.displayTitle + " · " + track.displayArtist).font(.subheadline.weight(.medium))
+      if let total = playableSeconds {
+        let length = track.clipDuration ?? min(30, total)
+        let start = track.clipStart ?? 0
+        let limit = max(0, total - length)
+        Slider(value: Binding(get: { Double(start) }, set: { editedTrack?.clipStart = Int($0.rounded()) }),
+          in: 0...Double(max(1, limit)), step: 1, onEditingChanged: { draggingMarker = $0 })
+          .disabled(limit == 0)
+          .accessibilityLabel("Music start time")
+          .accessibilityValue(durationText(start) ?? "0:00")
+        GeometryReader { track in
+          let unit = track.size.width / CGFloat(max(1, total))
+          Capsule().fill(MIRATheme.Color.hairline)
+            .overlay(alignment: .leading) {
+              Capsule().fill(MIRATheme.Color.forest)
+                .frame(width: max(2, unit * CGFloat(length))).offset(x: unit * CGFloat(start))
+            }
+        }.frame(height: 3).accessibilityHidden(true)
+        HStack {
+          Text("\(clipTime(start)) – \(clipTime(start + length))")
+            .font(.footnote.monospacedDigit())
+          Spacer()
+          Button(previewsSection ? "Stop preview" : "Preview") {
+            stopPreview()
+            previewsSection.toggle()
+          }.frame(minHeight: 44)
+        }
+        .captroSoundtrack(track: CaptroPostSoundtrack(track), api: api, active: previewsSection && !draggingMarker)
+      } else if measuringFailed {
+        Button("Retry loading track length") { measurementAttempt += 1 }
+      } else {
+        ProgressView("Loading track length…").font(.footnote)
+      }
+    }
+  }
+
+  private func clipTime(_ seconds: Int) -> String {
+    String(format: "%d:%02d", seconds / 60, seconds % 60)
   }
 
   private var musicLibraryToggle: some View {
@@ -3130,7 +3205,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
 
   private func musicTrackRow(_ track: MIRAAudiusTrack) -> some View {
     let trackId = track.resolvedTrackId
-    let isSelected = selectedTrack?.resolvedTrackId == trackId
+    let isSelected = pickerSelection?.resolvedTrackId == trackId
     let isFavorite = favoriteTrackIds.contains(trackId)
     let isMutating = favoriteMutationIds.contains(trackId)
     let isPreviewing = previewingTrackId == trackId
@@ -3224,6 +3299,16 @@ private struct MIRAAudiusMusicPickerSheet: View {
   @MainActor
   private func selectTrackAndClose(_ track: MIRAAudiusTrack) {
     stopPreview()
+    if homePost {
+      if editedTrack?.resolvedTrackId != track.resolvedTrackId {
+        playableSeconds = nil
+        measuringFailed = false
+        editedTrack = track
+      }
+      previewsSection = false
+      isSearchFocused = false
+      return
+    }
     selectedTrack = track
     CaptroHaptics.light()
     close()
@@ -3231,6 +3316,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
 
   @MainActor
   private func togglePreview(_ track: MIRAAudiusTrack) async {
+    previewsSection = false
     let trackId = track.resolvedTrackId
     guard !trackId.isEmpty else { return }
     if previewingTrackId == trackId {

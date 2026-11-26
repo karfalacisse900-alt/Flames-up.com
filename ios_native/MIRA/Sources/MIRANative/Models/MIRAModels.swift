@@ -844,6 +844,9 @@ public struct MIRAMediaDimension: Codable, Hashable {
 }
 
 public struct MIRAAudiusTrack: Codable, Identifiable, Hashable {
+  // Optional for existing catalog responses and saved drafts.
+  public var clipStart: Int? = nil
+  public var clipDuration: Int? = nil
   public let id: String
   public let trackId: String?
   public let title: String?

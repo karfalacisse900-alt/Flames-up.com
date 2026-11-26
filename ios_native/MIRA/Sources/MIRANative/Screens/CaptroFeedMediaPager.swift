@@ -17,6 +17,10 @@ struct CaptroMediaPager: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ScaledMetric(relativeTo: .body) private var normalReadingBudget: CGFloat = 250
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var decodedSlides: Set<String> = []
+  @State private var dueSlide: String?
+  @State private var interacting = false
   @State private var isHoldingStamp = false
   @State private var suppressTapAfterStampPeek = false
   @State private var stampTapResetTask: Task<Void, Never>?
@@ -68,7 +72,7 @@ struct CaptroMediaPager: View {
     let work = CaptroScrollWorkMetrics.begin()
     defer { CaptroScrollWorkMetrics.end("pagerBody", start: work) }
 #endif
-    return sizedMedia
+    return advancingMedia
       .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api,
         active: isAudioActive && !isVideoMuted && !(currentMediaIsVideo && isVideoPaused))
 #if DEBUG
@@ -100,6 +104,54 @@ struct CaptroMediaPager: View {
         isHoldingStamp = false
         suppressTapAfterStampPeek = false
       }
+  }
+
+  private var autoEnabled: Bool {
+    isAudioActive && !showsCoverMediaOnly && !reduceMotion && scenePhase == .active
+      && selectedMediaIndex + 1 < mediaURLs.count
+  }
+
+  private var photoTimerKey: String? {
+    guard autoEnabled, !currentMediaIsVideo, !interacting, !isHoldingStamp,
+          decodedSlides.contains(currentMediaID) else { return nil }
+    return currentMediaID
+  }
+
+  private var advancingMedia: some View {
+    sizedMedia
+      .background {
+        if autoEnabled {
+          CaptroCarouselInteractionMonitor { busy in
+            interacting = busy
+            if busy && !currentMediaIsVideo { dueSlide = nil }
+          }
+        }
+      }
+      .task(id: photoTimerKey) {
+        guard let id = photoTimerKey else { return }
+        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+        guard !Task.isCancelled, photoTimerKey == id else { return }
+        dueSlide = id
+      }
+      .onChange(of: canAdvance) { _, ready in
+        guard ready, canAdvance else { return }
+        dueSlide = nil
+        withAnimation(.easeInOut(duration: 0.32)) { selectedMediaIndex += 1 }
+      }
+      .onChange(of: currentMediaID) { _, _ in dueSlide = nil }
+      .onChange(of: autoEnabled) { _, enabled in
+        if !enabled { dueSlide = nil; interacting = false }
+      }
+      .onChange(of: mediaURLs) { _, urls in
+        decodedSlides.formIntersection(urls.map { MIRAPost.mediaIdentity($0) })
+      }
+  }
+
+  private var canAdvance: Bool {
+    guard autoEnabled, !interacting, !isHoldingStamp, dueSlide == currentMediaID,
+          !(currentMediaIsVideo && isVideoPaused),
+          let next = post.mediaIdentity(at: selectedMediaIndex + 1) else { return false }
+    return decodedSlides.contains(next)
   }
 
   @ViewBuilder
@@ -209,7 +261,13 @@ struct CaptroMediaPager: View {
       isVideo: url.isVideoURL, placeholderURL: url.isVideoURL ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
       shouldPlay: isVideoActive && !isVideoPaused && (showsCoverMediaOnly ? index == 0 : (mediaURLs.count == 1 || selectedMediaIndex == index)),
       muted: post.suppressesOriginalAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
-      imageDelivery: post.imageDelivery(at: index, dataSaver: false)
+      imageDelivery: post.imageDelivery(at: index, dataSaver: false),
+      onPreviewReady: {
+        if mediaURLs.count > 1 { decodedSlides.insert(MIRAPost.mediaIdentity(url)) }
+      },
+      onVideoEnded: {
+        if autoEnabled && selectedMediaIndex == index { dueSlide = MIRAPost.mediaIdentity(url) }
+      }
     )
 #if DEBUG
     .background {
@@ -366,7 +424,20 @@ struct CaptroMediaPager: View {
     let imageURLs = orderedUniqueURLs(priorityImages)
     let previewURLs = orderedUniqueURLs(previews)
     guard !previewURLs.isEmpty || !imageURLs.isEmpty else { return }
-    carouselPrefetchTask = Task.detached(priority: .utility) {
+    let nextIndex = selected + 1
+    let nextURL = mediaURLs.indices.contains(nextIndex) ? mediaURLs[nextIndex] : nil
+    let delivery = nextURL.flatMap { _ in post.imageDelivery(at: nextIndex, dataSaver: false) }
+    let nextPreview = nextURL.flatMap { $0.isVideoURL ? mediaPlaceholderURL(for: nextIndex, mediaURL: $0) : (delivery?.preview ?? delivery?.display ?? $0) }
+    carouselPrefetchTask = Task {
+      if let nextURL, let nextPreview, let remote = URL(string: nextPreview) {
+        let pixels: CGFloat = nextURL.isVideoURL || delivery?.preview == delivery?.display
+          ? MIRAMediaSizing.feedTargetHeight : 520
+        if await MIRAImageLoadPipeline.shared.image(for: remote, maxPixelSize: pixels,
+          expectedScope: MIRALocalJSONCache.currentScopeIdentifier, priority: .prefetch) != nil,
+          !Task.isCancelled {
+          decodedSlides.insert(MIRAPost.mediaIdentity(nextURL))
+        }
+      }
       if !previewURLs.isEmpty {
         await MIRAImagePrefetcher.prefetch(urls: previewURLs, maxPixelSize: 560, limit: 16)
       }
@@ -604,5 +675,102 @@ private struct CaptroCarouselDots: View {
     }
     .animation(CaptroMotion.feedChromeAnimation(reduceMotion: reduceMotion), value: current)
     .accessibilityHidden(true)
+  }
+}
+
+
+// Listen to UIKit touches without recognizing a competing gesture. Observe the enclosing
+// feed as well as the native page scroll so a drag starting outside this row also pauses it.
+private struct CaptroCarouselInteractionMonitor: UIViewRepresentable {
+  let changed: (Bool) -> Void
+
+  func makeUIView(context: Context) -> Marker { Marker() }
+  func updateUIView(_ view: Marker, context: Context) {
+    view.changed = changed
+    view.install()
+  }
+  static func dismantleUIView(_ view: Marker, coordinator: ()) { view.detach() }
+
+  final class Marker: UIView {
+    var changed: ((Bool) -> Void)?
+    private weak var feed: UIScrollView?
+    private weak var page: UIScrollView?
+    private var settling: Task<Void, Never>?
+    private lazy var touches = Listener(target: nil, action: nil)
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if window != nil { install() } else { detach() }
+    }
+    func install() {
+      guard window != nil else { return }
+      var ancestor = superview
+      while let view = ancestor {
+        if let scroll = view as? UIScrollView {
+          guard feed !== scroll else { return }
+          detach()
+          feed = scroll
+          touches.cancelsTouchesInView = false
+          touches.delaysTouchesBegan = false
+          touches.delaysTouchesEnded = false
+          touches.update = { [weak self] down, target in self?.touchChanged(down, target: target) }
+          scroll.addGestureRecognizer(touches)
+          if scroll.isTracking || scroll.isDecelerating || scroll.isDragging {
+            Task { @MainActor [weak self] in self?.changed?(true); self?.waitForIdle() }
+          }
+          return
+        }
+        ancestor = view.superview
+      }
+    }
+    func detach() {
+      settling?.cancel()
+      feed?.removeGestureRecognizer(touches)
+      feed = nil
+      page = nil
+    }
+    private func touchChanged(_ down: Bool, target: UIView?) {
+      settling?.cancel()
+      if down {
+        var view = target
+        while let candidate = view, candidate !== feed {
+          if let scroll = candidate as? UIScrollView { page = scroll; break }
+          view = candidate.superview
+        }
+        changed?(true)
+      } else { waitForIdle() }
+    }
+    private func waitForIdle() {
+      settling = Task { @MainActor [weak self] in
+        repeat {
+          do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+          guard let self, self.window != nil else { return }
+          if ![self.feed, self.page].compactMap({ $0 }).contains(where: { $0.isTracking || $0.isDragging || $0.isDecelerating }) {
+            self.page = nil
+            self.changed?(false)
+            return
+          }
+        } while !Task.isCancelled
+      }
+    }
+  }
+
+  final class Listener: UIGestureRecognizer {
+    var update: ((Bool, UIView?) -> Void)?
+    private var fingers = Set<UITouch>()
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+      fingers.formUnion(touches)
+      update?(true, touches.first?.view)
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+      fingers.subtract(touches)
+      if fingers.isEmpty { update?(false, nil); state = .failed }
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+      touchesEnded(touches, with: event)
+    }
+    override func reset() { super.reset(); fingers.removeAll() }
   }
 }

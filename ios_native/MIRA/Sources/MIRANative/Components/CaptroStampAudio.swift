@@ -69,8 +69,8 @@ struct CaptroPostSoundtrack: Equatable {
   init(_ track: MIRAAudiusTrack) {
     id = track.resolvedTrackId
     stream = track.streamUrl
-    start = 0
-    duration = min(max(track.duration ?? 15, 5), 30)
+    start = max(0, track.clipStart ?? 0)
+    duration = min(max(track.clipDuration ?? track.duration ?? 30, 1), 30)
   }
 }
 
@@ -121,6 +121,7 @@ private struct CaptroSoundtrackModifier: ViewModifier {
   private var player: AVPlayer?
   private var observation: NSKeyValueObservation?
   private var statusObservation: NSKeyValueObservation?
+  private let loop = CaptroMusicLoop()
   private var generation = 0
   private static weak var activeOwner: CaptroStampMusicPlayback?
 
@@ -170,13 +171,8 @@ private struct CaptroSoundtrackModifier: ViewModifier {
           self?.loading = state == .waitingToPlayAtSpecifiedRate
         }
       }
-      if track.start > 0 {
-        await next.seek(to: CMTime(seconds: Double(track.start), preferredTimescale: 600))
-        guard current == generation, !Task.isCancelled else { return }
-      }
-      if let duration = track.duration, duration > 0 {
-        next.currentItem?.forwardPlaybackEndTime = CMTime(seconds: Double(track.start + duration), preferredTimescale: 600)
-      }
+      try await loop.prepare(next, start: track.start, duration: track.duration ?? 30)
+      guard current == generation, !Task.isCancelled else { return }
       next.play(); loading = false
     } catch {
       guard current == generation else { return }
@@ -187,6 +183,7 @@ private struct CaptroSoundtrackModifier: ViewModifier {
     if Self.activeOwner === self { Self.activeOwner = nil }
     error = nil
     generation += 1
+    loop.stop()
     observation?.invalidate(); observation = nil
     statusObservation?.invalidate(); statusObservation = nil
     player?.pause(); player = nil; playing = false; loading = false

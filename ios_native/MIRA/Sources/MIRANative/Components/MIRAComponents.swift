@@ -865,6 +865,7 @@ public struct RemoteMediaView: View {
   let plainBackground: Bool
   let prefersPreviewForDataSaver: Bool
   let imageStatusRect: CGRect?
+  let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
 
   public init(
@@ -883,6 +884,7 @@ public struct RemoteMediaView: View {
     plainBackground: Bool = false,
     prefersPreviewForDataSaver: Bool = false,
     imageStatusRect: CGRect? = nil,
+    onVideoEnded: (() -> Void)? = nil,
     onMeasuredRatio: @escaping (CGFloat) -> Void = { _ in }
   ) {
     self.url = url
@@ -900,6 +902,7 @@ public struct RemoteMediaView: View {
     self.plainBackground = plainBackground
     self.prefersPreviewForDataSaver = prefersPreviewForDataSaver
     self.imageStatusRect = imageStatusRect
+    self.onVideoEnded = onVideoEnded
     self.onMeasuredRatio = onMeasuredRatio
   }
 
@@ -916,6 +919,7 @@ public struct RemoteMediaView: View {
           placeholderColor: placeholderColor,
           placeholderTint: placeholderTint,
           plainBackground: plainBackground,
+          onVideoEnded: onVideoEnded,
           onMeasuredRatio: onMeasuredRatio
         )
           .background(Color.clear)
@@ -1001,6 +1005,7 @@ private struct MIRAResolvedVideoPlayer: View {
   let placeholderColor: Color
   let placeholderTint: Color
   let plainBackground: Bool
+  let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var player: AVPlayer?
@@ -1118,6 +1123,7 @@ private struct MIRAResolvedVideoPlayer: View {
       guard let player, let item = notification.object as? AVPlayerItem,
             item === player.currentItem, wantsPlayback, isOnScreen, !globallyPaused,
             MIRAPlaybackCoordinator.ownsVideo(player) else { return }
+      onVideoEnded?()
       player.seek(to: .zero)
       syncPlayback(player)
     }

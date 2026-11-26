@@ -17280,7 +17280,7 @@ api.post('/posts', authMiddleware, async (c) => {
   const audioArtworkUrl = audioProvider ? cleanText(b.audio_artwork_url, 1000) : '';
   const audioStreamUrl = audioProvider ? cleanText(b.audio_stream_url, 2200) : '';
   const audioStartTime = audioProvider ? clampNumber(b.audio_start_time, 0, 60 * 60 * 6, 0) : 0;
-  const audioDuration = audioProvider ? clampNumber(b.audio_duration, 5, 30, 15) : 0;
+  const audioDuration = audioProvider ? clampNumber(b.audio_duration, 1, 30, 15) : 0;
   const voiceAudioId = cleanText(b.voice_audio_id || b.voiceAudioId, 160);
 
   if (voiceAudioId) {
