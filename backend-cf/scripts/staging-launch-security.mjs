@@ -82,6 +82,35 @@ try {
     assert.deepEqual(fixtures.filter(s=>ids.includes(s.id)).map(s=>s.id),[fixtures[0].id]);
     await req(api+'/statuses',{},[401]);
   });
+  await check('Story viewer actions use the linked post, private reply, heart and owner viewers', async () => {
+    const post = randomUUID(), story = randomUUID(), link = randomUUID();
+    await insert('app_posts',{id:post,legacy_post_id:post,app_user_id:author.id,user_id:author.id,
+      post_type:'club',status:'active',visibility:'public',title:'Staging club'});
+    await insert('app_stories',{id:story,user_id:author.id,visibility:'public',status:'active',content:'Club update',
+      media_type:'text',metadata:{linked_item:{type:'club',id:link,post_id:post,title:'Staging club'}},
+      expires_at:new Date(Date.now()+3600000).toISOString()});
+    const peer = privateAuthor.token, path = '/statuses/'+story;
+    const groups = await call('/statuses',peer);
+    const item = groups.flatMap(group=>group.statuses).find(item=>item.id===story);
+    assert.equal(item?.linked_item?.post_id,post);
+    const linked = await call('/posts/'+item.linked_item.post_id,peer);
+    assert.equal((linked.post ?? linked).id,post);
+    await call(path+'/view',peer,'POST',{});
+    const seen = await call(path+'/viewers',author.token);
+    assert.ok(seen.viewers.some(row=>row.id===privateAuthor.id));
+    await call(path+'/viewers',peer,'GET',null,[404]);
+    for (const liked of [true,false]) {
+      assert.equal((await call(path+'/like',peer,'POST',{liked})).liked,liked);
+    }
+    const sent = await call(path+'/reply',peer,'POST',{body:'Staging private reply'});
+    assert.ok(sent.sent && sent.message_id);
+    const messages = await call('/messages/'+privateAuthor.id,author.token);
+    assert.ok((messages.messages ?? messages).some(row=>row.id===sent.message_id));
+    await req(api+path+'/reply',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},[401]);
+    await call(path,peer,'DELETE',null,[403]);
+    await call(path,author.token,'DELETE');
+    await call(path+'/view',peer,'POST',{},[404]);
+  });
   await check('paid activities decline before reserving inventory and tip links cannot initiate checkout',async()=>{
     for (const commerceClass of ['digital','outside_app']) {
       const post=randomUUID(), item=randomUUID(), price=randomUUID();
