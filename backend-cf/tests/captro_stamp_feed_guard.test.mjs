@@ -174,7 +174,7 @@ test('Home and Details share a stable crop transform; fullscreen preserves origi
   assert.match(sharedMedia, /\.offset\(x: source\.minX, y: source\.minY\)/);
   const details = readIOS('Screens/PostDetailNativeView.swift');
   assert.match(details, /CaptroPostMediaView\(url: url, geometry: mediaSnapshot\.geometry\(post: post, index: index\)/);
-  assert.match(details, /CaptroFullscreenMediaViewer\(urls: urls, post: post, initialIndex: selectedIndex\)/);
+  assert.match(details, /CaptroFullscreenMediaViewer\(urls: urls, post: post, initialIndex: selectedIndex, api: api, muted: \$isMuted\)/);
   assert.match(readIOS('Screens/CaptroFullscreenMediaViewer.swift'), /contentMode: \.fit/);
   assert.doesNotMatch(mediaPager, /min\(max\(ratio/);
   const mediaBranchStart = postView.indexOf('if !post.feedMediaURLs.isEmpty');

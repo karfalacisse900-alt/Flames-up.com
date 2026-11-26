@@ -339,8 +339,12 @@ public struct MIRAPost: Codable, Identifiable, Hashable {
     return clean.isEmpty ? "Audius" : clean
   }
 
+  public var audioHidden: FlexibleBool? = nil
+
+  public var suppressesOriginalAudio: Bool { hasAudio || audioHidden?.value == true }
+
   public var hasAudio: Bool {
-    (audioProvider?.lowercased() == "audius") &&
+    audioHidden?.value != true && (audioProvider?.lowercased() == "audius") &&
       !(audioTrackId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
   }
 

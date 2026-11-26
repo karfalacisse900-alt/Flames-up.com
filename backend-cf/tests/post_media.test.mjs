@@ -130,7 +130,11 @@ test('post creation accepts both kinds; Home scrolls vertically with in-media ca
   assert.match(ios('Screens/CaptroFeedPostView.swift'), /showsCoverMediaOnly: false/);
   assert.match(home, /scenePhase != \.active \|\| detailPost != nil/);
   const pager = ios('Screens/CaptroFeedMediaPager.swift');
-  assert.match(pager, /stampReading\.mutedMediaIDs\.contains\(currentMediaID\)/);
+  assert.match(pager, /stampReading\.mutedMediaIDs\.contains\(muteKey\)/);
+  assert.match(pager, /post.hasAudio \? "music:" \+ post.id : currentMediaID/);
+  assert.match(pager, /muted: post.suppressesOriginalAudio \|\| isVideoMuted/);
+  assert.match(ios('Screens/PostDetailNativeView.swift'), /muted: post.suppressesOriginalAudio \|\| isMuted/);
+  assert.match(ios('Screens/CaptroFullscreenMediaViewer.swift'), /muted: post.suppressesOriginalAudio/);
   assert.doesNotMatch(pager, /isVideoMuted = true/);
   assert.match(pager, /shouldPlay: isVideoActive && !isVideoPaused/);
   assert.match(pager, /mediaURLs.count > 1 && !showsCoverMediaOnly/);

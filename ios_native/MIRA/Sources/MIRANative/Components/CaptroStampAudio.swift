@@ -60,7 +60,8 @@ struct CaptroPostSoundtrack: Equatable {
   init?(_ post: MIRAPost) {
     guard post.hasAudio, let id = post.audioTrackId else { return nil }
     self.id = id
-    stream = post.audioStreamUrl
+    // Resolve on playback so a saved or expired CDN URL cannot bypass track removal.
+    stream = nil
     start = post.audioStartTime ?? 0
     duration = post.audioDuration
   }

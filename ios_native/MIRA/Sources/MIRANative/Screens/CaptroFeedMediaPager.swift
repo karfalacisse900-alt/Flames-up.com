@@ -208,7 +208,7 @@ struct CaptroMediaPager: View {
     CaptroPostMediaView(url: url, geometry: post.mediaGeometry(at: index), size: geometry.size,
       isVideo: url.isVideoURL, placeholderURL: url.isVideoURL ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
       shouldPlay: isVideoActive && !isVideoPaused && (showsCoverMediaOnly ? index == 0 : (mediaURLs.count == 1 || selectedMediaIndex == index)),
-      muted: post.hasAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
+      muted: post.suppressesOriginalAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
       imageDelivery: post.imageDelivery(at: index, dataSaver: false)
     )
 #if DEBUG
