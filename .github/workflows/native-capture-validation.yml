@@ -1,102 +1,95 @@
-name: Validate Native Capture
+name: Validate camera and carousel
+run-name: Camera/carousel review - ${{ inputs.baseline && 'released baseline' || 'implementation' }}
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      contract_only:
-        description: Verify deployed composer using disposable accounts and private posts only
+      baseline:
         type: boolean
         default: false
-  push:
-    branches: [feature/recorded-voice-moderation]
-    paths:
-      - 'ios_native/MIRA/**'
-      - '.github/workflows/native-capture-validation.yml'
+      small_phone:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      baseline:
+        type: boolean
+        default: false
+        description: Released 619.1 source with passive carousel instrumentation only
+      small_phone:
+        type: boolean
+        default: false
+        description: Use iPhone 13 mini instead of iPhone 17 simulator
 permissions:
   contents: read
 jobs:
-  capture:
-    if: ${{ inputs.contract_only != true }}
+  validate:
     runs-on: macos-26
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v6
+      - name: Prepare instrumented released baseline
+        if: inputs.baseline
+        run: |
+          git fetch origin d615f9096d7a35266198fb36077722096454fbb7
+          git checkout --detach d615f9096d7a35266198fb36077722096454fbb7
+          git checkout "$GITHUB_SHA" -- ios_native/MIRA/Sources/MIRANative/Components/CaptroCarouselDiagnostics.swift ios_native/MIRA/LayoutUITests/HomeFullBleedTests.swift scripts/captro-carousel-baseline.patch
+          git apply scripts/captro-carousel-baseline.patch
+      - name: Record tested source
+        run: |
+          git rev-parse HEAD > "$RUNNER_TEMP/source.txt"
+          git diff --stat >> "$RUNNER_TEMP/source.txt"
+          printf '\nDriver: %s\nBaseline: %s\n' "$GITHUB_SHA" '${{ inputs.baseline }}' >> "$RUNNER_TEMP/source.txt"
+          xcodebuild -version
       - run: brew install xcodegen
       - run: xcodegen generate --spec project.yml
         working-directory: ios_native/MIRA
-      - name: Build and test Capture and creation
+      - name: Select simulator
+        run: |
+          runtime=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(r for r in json.load(sys.stdin)["devices"] if r.startswith("com.apple.CoreSimulator.SimRuntime.iOS-26")))')
+          kind=com.apple.CoreSimulator.SimDeviceType.iPhone-17
+          if [ '${{ inputs.small_phone }}' = 'true' ]; then kind=com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini; fi
+          device=$(xcrun simctl create 'Captro camera carousel review' "$kind" "$runtime")
+          echo "CAPTRO_SIM=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+      - name: Build without signing or distribution
+        id: native_build
         working-directory: ios_native/MIRA
         run: |
           set -o pipefail
           xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -derivedDataPath "$RUNNER_TEMP/CaptureBuild" -resultBundlePath "$RUNNER_TEMP/Capture.xcresult" \
-            -only-testing:CaptroLayoutUITests/DesignQualityTests/testCaptureHubHasThreeClearModes \
-            -only-testing:CaptroLayoutUITests/ComposerCreationTests \
-            -only-testing:CaptroLayoutUITests/AppSystemUITests \
-            -only-testing:CaptroLayoutUITests/DesignQualityTests/testControlsAndSheetScrolling \
-            -only-testing:CaptroStampTests/CaptroCompositionTests \
-            CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/capture-build.log"
-      - name: Test creation on a smaller iPhone
+            -destination "platform=iOS Simulator,id=$CAPTRO_SIM" \
+            -derivedDataPath "$RUNNER_TEMP/CameraBuild" CODE_SIGNING_ALLOWED=NO build-for-testing \
+            2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Record identical gestures and camera review
         working-directory: ios_native/MIRA
         run: |
           set -o pipefail
-          runtime="$(xcrun simctl list runtimes --json | python3 -c 'import sys,json; print(next(r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("name", "").startswith("iOS")))')"
-          device="$(xcrun simctl create 'Captro Small iPhone' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")"
-          echo "CAPTRO_SMALL_SIMULATOR=$device" >> "$GITHUB_ENV"
+          tests=(-only-testing:CaptroLayoutUITests/HomeFullBleedTests/testLocalMixedCarouselAutomaticallyAdvancesWhileMuted
+            -only-testing:CaptroLayoutUITests/HomeFullBleedTests/testManualSoundOnMixedCarousel)
+          xcrun simctl io "$CAPTRO_SIM" recordVideo --codec=h264 "$RUNNER_TEMP/interaction.mp4" > "$RUNNER_TEMP/recording.log" 2>&1 &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true' EXIT
           xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-            -destination "platform=iOS Simulator,id=$device" \
-            -derivedDataPath "$RUNNER_TEMP/CaptureBuild" -resultBundlePath "$RUNNER_TEMP/SmallComposer.xcresult" \
-            -only-testing:CaptroLayoutUITests/ComposerCreationTests \
-            -only-testing:CaptroLayoutUITests/AppSystemUITests \
-            -only-testing:CaptroLayoutUITests/DesignQualityTests/testControlsAndSheetScrolling \
-            CODE_SIGNING_ALLOWED=NO test-without-building 2>&1 | tee "$RUNNER_TEMP/small-composer-test.log"
-      - name: Record native composer interactions
-        working-directory: ios_native/MIRA
-        run: |
-          set -o pipefail
-          xcrun simctl bootstatus "$CAPTRO_SMALL_SIMULATOR" -b
-          xcrun simctl io "$CAPTRO_SMALL_SIMULATOR" recordVideo --codec=h264 "$RUNNER_TEMP/composer-interactions.mp4" > "$RUNNER_TEMP/composer-recording.log" 2>&1 &
-          capture_pid=$!
-          trap 'kill -INT "$capture_pid" 2>/dev/null || true; wait "$capture_pid" || true' EXIT
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-            -destination "platform=iOS Simulator,id=$CAPTRO_SMALL_SIMULATOR" \
-            -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/CaptureBuild" -resultBundlePath "$RUNNER_TEMP/ComposerRecording.xcresult" \
-            -only-testing:CaptroLayoutUITests/ComposerCreationTests/testCompactSelectorsAndDirectTimeEditorPreserveDraft \
-            -only-testing:CaptroLayoutUITests/ComposerCreationTests/testLocationUsesLiveMapsSearchAndKeyboard \
-            CODE_SIGNING_ALLOWED=NO test-without-building 2>&1 | tee "$RUNNER_TEMP/composer-recording-test.log"
-      - name: Export screenshots
+            -destination "platform=iOS Simulator,id=$CAPTRO_SIM" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/CameraBuild" -resultBundlePath "$RUNNER_TEMP/Interaction.xcresult" \
+            "${tests[@]}" CODE_SIGNING_ALLOWED=NO test-without-building 2>&1 | tee "$RUNNER_TEMP/interaction.log"
+      - name: Export runtime evidence
         if: always()
         run: |
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Capture.xcresult" --output-path "$RUNNER_TEMP/capture-screenshots"
-          if [ -d "$RUNNER_TEMP/SmallComposer.xcresult" ]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/SmallComposer.xcresult" --output-path "$RUNNER_TEMP/small-composer-screenshots"
-          fi
+          for result in Interaction Regression; do
+            if [ -d "$RUNNER_TEMP/$result.xcresult" ]; then
+              xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$result.xcresult" --output-path "$RUNNER_TEMP/$result-evidence"
+              xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/$result.xcresult" > "$RUNNER_TEMP/$result-summary.json"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: captro-capture-validation
+          name: camera-carousel-${{ inputs.baseline && 'baseline' || 'implementation' }}
           path: |
-            ${{ runner.temp }}/capture-build.log
-            ${{ runner.temp }}/small-composer-test.log
-            ${{ runner.temp }}/capture-screenshots/
-            ${{ runner.temp }}/small-composer-screenshots/
-            ${{ runner.temp }}/composer-interactions.mp4
-            ${{ runner.temp }}/composer-recording.log
-            ${{ runner.temp }}/composer-recording-test.log
-  composer-contract:
-    if: ${{ inputs.contract_only == true }}
-    runs-on: ubuntu-latest
-    environment: captro-payments-live
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - name: Verify real private creation, intent, audience, responses and retry
-        env:
-          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: node backend-cf/scripts/verify-composition.mjs
+            ${{ runner.temp }}/source.txt
+            ${{ runner.temp }}/*.log
+            ${{ runner.temp }}/interaction.mp4
+            ${{ runner.temp }}/*-summary.json
+            ${{ runner.temp }}/*-evidence/
