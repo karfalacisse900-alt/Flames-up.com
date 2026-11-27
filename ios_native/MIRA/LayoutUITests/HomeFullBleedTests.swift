@@ -320,6 +320,35 @@ final class HomeFullBleedTests: XCTestCase {
     }
   }
 
+  func testLocalMixedCarouselAutomaticallyAdvancesWhileMuted() {
+    let app = launch(["--captro-visual-mixed-carousel", "--qa-muted-carousel"])
+    let page = app.otherElements["home.post.page.mixed-carousel"]
+    let first = page.staticTexts["Photo 1 of 4"]
+    guard first.waitForExistence(timeout: 20) else { return XCTFail("Home did not show the first photo") }
+    let height = page.frame.height
+    let y = page.frame.minY
+    capture(app, "carousel-auto-first")
+    guard page.staticTexts["Photo 2 of 4"].waitForExistence(timeout: 13) else {
+      return XCTFail("The focused first photo did not advance without a gesture")
+    }
+    capture(app, "carousel-auto-second")
+    guard page.staticTexts["Photo 3 of 4"].waitForExistence(timeout: 13) else {
+      return XCTFail("The second photo did not advance into the posterless video")
+    }
+    let mute = page.buttons["home.video.mute"]
+    guard mute.waitForExistence(timeout: 3) else { return XCTFail("Missing video sound control") }
+    if mute.label == "Mute video" { mute.tap() }
+    XCTAssertEqual(mute.label, "Unmute video")
+    capture(app, "carousel-auto-muted-video")
+    let last = page.staticTexts["Photo 4 of 4"]
+    guard last.waitForExistence(timeout: 22) else { return XCTFail("The muted video did not advance at its end") }
+    XCTAssertEqual(page.frame.height, height, accuracy: 1)
+    XCTAssertEqual(page.frame.minY, y, accuracy: 1)
+    capture(app, "carousel-auto-final")
+    let looped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: last)
+    XCTAssertEqual(XCTWaiter.wait(for: [looped], timeout: 6), .timedOut, "The final slide should stay visible")
+  }
+
   func testMixedCarouselKeepsOneFeedFrame() {
     let app = launch(["--captro-visual-mixed-carousel"])
     let page = app.otherElements["home.post.page.mixed-carousel"]
