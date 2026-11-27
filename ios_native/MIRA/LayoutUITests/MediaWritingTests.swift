@@ -1,6 +1,44 @@
 import XCTest
 
 final class MediaWritingTests: XCTestCase {
+  func testDirectDragPortraitLandscapeAndVideoSurvivesReopen() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--captro-media-writing-test", "--captro-framing-test", "--qa-free-writing"]
+    app.launch()
+    let done = app.buttons["post.crop.done"]
+    let canvas = app.descendants(matching: .any)["post.crop.preview"].firstMatch
+    let placements: [(String, Double, Double)] = [("Item 1, photo", 0.09, 0.13),
+      ("Item 2, photo", 0.86, 0.80), ("Item 3, video", 0.84, 0.18)]
+    for (label, x, y) in placements {
+      XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 25))
+      app.buttons[label].tap()
+      XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+      canvas.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.14,
+        thenDragTo: canvas.coordinate(withNormalizedOffset: .init(dx: x, dy: y)))
+      capture(app, "direct-drag-" + label)
+    }
+    done.tap()
+    var saved: [String] = []
+    for (index, target) in placements.enumerated() {
+      let position = app.staticTexts["qa.placement.\(index)"]
+      XCTAssertTrue(position.waitForExistence(timeout: 10))
+      let parts = position.label.split(separator: ",").compactMap { Double($0) }
+      XCTAssertEqual(parts.count, 2)
+      guard parts.count == 2 else { return }
+      XCTAssertTrue(target.1 < 0.5 ? parts[0] < 0.4 : parts[0] > 0.6)
+      XCTAssertTrue(target.2 < 0.5 ? parts[1] < 0.4 : parts[1] > 0.6)
+      saved.append(position.label)
+    }
+    app.buttons["Edit text on media"].tap()
+    for (label, _, _) in placements {
+      app.buttons[label].tap()
+      capture(app, "direct-reopen-" + label)
+    }
+    done.tap()
+    for (index, value) in saved.enumerated() {
+      XCTAssertEqual(app.staticTexts["qa.placement.\(index)"].label, value)
+    }
+  }
   func testPostFramingPreviewCommitAndCancel() {
     let app = XCUIApplication()
     app.launchArguments = ["--captro-media-writing-test", "--captro-framing-test"]
