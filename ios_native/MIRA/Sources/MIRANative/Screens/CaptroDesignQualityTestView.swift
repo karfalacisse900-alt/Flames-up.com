@@ -135,6 +135,10 @@ private struct SettingsNavigationTestHost: View {
           .task { openSettings = true }
       }.tag(MIRATab.profile).tabItem { Label("Me", systemImage: "person.fill") }
     }
+    .tint(MIRATheme.Color.textPrimary)
+    .toolbarBackground(MIRATheme.Color.surface, for: .tabBar)
+    .toolbarBackground(.visible, for: .tabBar)
+    .background(MIRATheme.Color.appBackground)
   }
 }
 #endif

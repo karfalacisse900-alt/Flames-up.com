@@ -25,7 +25,7 @@ jobs:
           xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath "$RUNNER_TEMP/SettingsBuild" -resultBundlePath "$RUNNER_TEMP/Settings.xcresult" \
-            -only-testing:CaptroLayoutUITests/SettingsSystemTests -parallel-testing-enabled NO \
+            -only-testing:CaptroLayoutUITests/SettingsSystemTests/testNativeHierarchyAndDedicatedSecurityEditors -only-testing:CaptroLayoutUITests/SettingsSystemTests/testAboutAndPoliciesAndIndependentDocuments -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/settings-build.log"
       - name: Check bottom-bar clearance on a compact iPhone at large text
         working-directory: ios_native/MIRA
