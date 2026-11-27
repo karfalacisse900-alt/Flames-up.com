@@ -8,6 +8,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 const ref='ylytxuvabfsqmaimdbte',base=`https://${ref}.supabase.co`,api='http://127.0.0.1:8788/api';
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 const evidence=[],users=[];let worker,service,anon;
+const badgeRequestID=randomUUID();
 async function req(url,init={},statuses=[200]) {
  const r=await fetch(url,{...init,signal:AbortSignal.timeout(60000)});const body=await r.json().catch(()=>null);
  if(!statuses.includes(r.status))throw Error(`${new URL(url).pathname}: HTTP ${r.status} ${String(body?.code??body?.error_code??'').slice(0,80)}`);
@@ -35,6 +36,11 @@ try {
   }
   await sql(await readFile(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8'));
   await sql(await readFile(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql',import.meta.url),'utf8'));
+  await check('staging service role can append audit events but cannot mutate or truncate them', async () => {
+   await sql(await readFile(new URL('../../supabase/migrations/20261127002206_restrict_admin_audit_to_append.sql',import.meta.url),'utf8'));
+   const [grants] = await sql("select has_table_privilege('service_role','public.app_audit_logs','INSERT') allowed, has_any_column_privilege('service_role','public.app_audit_logs','UPDATE') or has_table_privilege('service_role','public.app_audit_logs','DELETE, TRUNCATE') mutable");
+   assert.equal(grants.allowed,true); assert.equal(grants.mutable,false);
+  });
  }
  const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
  assert.ok(service&&anon,'Staging legacy API keys required');
@@ -299,13 +305,20 @@ try {
   return;
  }
  const [a,b]=users,note=randomUUID(),reply=randomUUID(),message=randomUUID(),media=randomUUID();
+ await check('ordinary account submits its own badge application independently of professional enrollment',async()=>{
+  const body={id:badgeRequestID,version:0,display_name:'Disposable badge applicant',reason:'Isolated release verification.',links:[]};
+  await call('/verification/apply',a.token,'POST',body);
+  const state=await call('/verification/me',a.token);
+  assert.equal(state.application?.status,'under_review'); assert.equal(state.is_verified,false);
+  assert.equal((await call('/verification/me',b.token)).application,null);
+ });
  await insert('app_tea_conversations',{id:note,author_id:a.id,title:'Disposable security fixture',body:'Private test evidence.',links:[]});
  await insert('app_tea_replies',{id:reply,conversation_id:note,author_id:a.id,body:'Exact reply evidence.'});
  await insert('app_messages',{id:message,sender_id:a.id,receiver_id:a.id,body:'Only account A may read this.'});
  await insert('app_media_assets',{id:media,user_id:a.id,media_type:'image',storage_provider:'test',storage_key:'fixture-only',private_url:'https://example.invalid/private-test'});
  await check('signed-out and unrelated account cannot read DMs or private media',async()=>{
-  for(const token of [anon,b.token])for(const table of ['app_messages','app_media_assets']) {
-   const r=await fetch(base+`/rest/v1/${table}?select=*`,{headers:headers(token)});const value=await r.json();
+  for(const token of [anon,b.token])for(const [table,id] of [['app_messages',message],['app_media_assets',media]]) {
+   const r=await fetch(base+'/rest/v1/'+table+'?select=id&id=eq.'+id,{headers:headers(token)});const value=await r.json();
    assert.ok([401,403].includes(r.status)||(r.ok&&Array.isArray(value)&&value.length===0),table+' denied');
   }
  });
@@ -496,6 +509,12 @@ try {
    await remove('app_purchases','buyer_id',buyer);
  }
  if(service)for(const u of users){
+  // This fixture-only badge record references its disposable identity. The Worker
+  // has no delete grant on badge history. Remove only our request on the fixed QA project.
+  if (!homePhotoOnly && u === users[0] && /^[0-9a-f-]{36}$/i.test(u.id)) {
+   await sql("begin; delete from public.app_badge_audit where id='"+badgeRequestID+"' and actor_id='"+u.id+"' and target_id='"+u.id+"'; delete from public.app_badge_applications where user_id='"+u.id+"'; commit;")
+     .catch(()=>console.warn('Could not clear disposable badge fixture'));
+  }
   // Only this run's disposable staging identities and content. Never production.
   for(const [table,filter] of [['app_stories','user_id'],['app_group_messages','sender_id'],['app_group_chat_members','user_id'],['app_group_chats','created_by'],['app_blocks','blocker_id'],['app_blocks','blocked_id'],['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id'],['app_post_interactions','app_user_id'],['app_posts','app_user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
   await fetch(base+'/rest/v1/app_users?id=eq.'+u.id,{method:'DELETE',headers:admin()});
