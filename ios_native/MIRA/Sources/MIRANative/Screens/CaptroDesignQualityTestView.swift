@@ -12,6 +12,7 @@ public struct CaptroDesignQualityTestView: View {
 
   public init() {
     if ProcessInfo.processInfo.arguments.contains("--captro-polish-chat")
+      || ProcessInfo.processInfo.arguments.contains("--captro-quality-settings")
       || ProcessInfo.processInfo.arguments.contains("--captro-quality-profile")
       || ProcessInfo.processInfo.arguments.contains("--captro-quality-visitor-profile") {
       // Each UI run gets a separate local namespace; production caches are untouched.
@@ -34,7 +35,7 @@ public struct CaptroDesignQualityTestView: View {
       } else if ProcessInfo.processInfo.arguments.contains("--captro-quality-auth") {
         AuthNativeView(session: session, api: api)
       } else if ProcessInfo.processInfo.arguments.contains("--captro-quality-settings") {
-        SettingsNavigationTestHost(api: api)
+        SettingsNavigationTestHost(api: CaptroComposerTestAPI.make())
       } else if ProcessInfo.processInfo.arguments.contains("--captro-quality-appearance") {
         NavigationStack { PreferenceSettingsNativeView() }
       } else if ProcessInfo.processInfo.arguments.contains("--captro-quality-search") {
@@ -122,15 +123,17 @@ private struct CaptroStoryPresentationTestHost: View {
 private struct SettingsNavigationTestHost: View {
   let api: MIRAAPIClient
   @State private var openSettings = false
+  @State private var tab = MIRATab.profile
   var body: some View {
-    TabView {
+    TabView(selection: $tab) {
+      Text("Home").tag(MIRATab.main).tabItem { Label("Home", systemImage: "house.fill") }
+      Text("Notes").tag(MIRATab.notes).tabItem { Label("Notes", systemImage: "note.text") }
       NavigationStack {
         Button("Open Settings") { openSettings = true }
           .navigationTitle("Me")
-          .navigationDestination(isPresented: $openSettings) { SettingsNativeView(api: api) }
+          .navigationDestination(isPresented: $openSettings) { SettingsNativeView(api: api, profileModel: ProfileNativeModel(api: api), paymentsModel: nil) }
           .task { openSettings = true }
-      }.tabItem { Label("Me", systemImage: "person") }
-      Text("Home").tabItem { Label("Home", systemImage: "house") }
+      }.tag(MIRATab.profile).tabItem { Label("Me", systemImage: "person.fill") }
     }
   }
 }
