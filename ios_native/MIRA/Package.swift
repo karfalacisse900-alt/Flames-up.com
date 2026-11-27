@@ -27,7 +27,6 @@ let package = Package(
         .product(name: "GoogleSignIn", package: "GoogleSignIn-iOS"),
         .product(name: "StripeConnect", package: "stripe-ios"),
         .product(name: "StripeIdentity", package: "stripe-ios"),
-        .product(name: "StripePaymentSheet", package: "stripe-ios"),
         .product(name: "StripePayments", package: "stripe-ios"),
         .product(name: "Realtime", package: "supabase-swift")
       ],

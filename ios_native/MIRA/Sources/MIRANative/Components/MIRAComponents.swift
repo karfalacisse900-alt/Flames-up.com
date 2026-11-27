@@ -1247,7 +1247,7 @@ struct MIRAResolvedVideoPlayer: View {
     // player and prefetch budget. Never start one for every mounted idle slide.
     // Stream videos use their supplied poster; local captures can extract safely.
     if let directURL, directURL.isFileURL, directURL.isPlayableFileOrRemoteVideo,
-       generatedThumbnail == nil, currentPosterURL == nil {
+       preparedPreview == nil, generatedThumbnail == nil, currentPosterURL == nil {
       Task { await loadGeneratedThumbnail(for: directURL, expectedURL: url) }
     }
 
@@ -1507,8 +1507,10 @@ struct MIRAResolvedVideoPlayer: View {
     if wantsPlayback && isOnScreen && !globallyPaused {
       let alreadyOwnsAudio = MIRAPlaybackCoordinator.ownsVideo(player)
       MIRAPlaybackCoordinator.activateVideo(player, id: url)
-      if !alreadyOwnsAudio { configureAudioSession() }
-      if !wantsMuted { CaptroStampMusicPlayback.stopActive() }
+      if !wantsMuted {
+        if !alreadyOwnsAudio || player.isMuted { configureAudioSession() }
+        CaptroStampMusicPlayback.stopActive()
+      }
       player.isMuted = wantsMuted
       player.volume = wantsMuted ? 0 : 1
       player.play()

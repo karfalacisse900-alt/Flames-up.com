@@ -18,7 +18,7 @@ final class StampRefinementTests: XCTestCase {
       XCTAssertTrue(page.exists)
       if !baseline {
         let stamp = page.otherElements["home.post.stamp"].firstMatch
-        let media = page.otherElements["home.post.media"].firstMatch
+        let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
         XCTAssertTrue(stamp.exists)
         XCTAssertEqual(stamp.frame.width / media.frame.width, 0.70, accuracy: 0.01)
         XCTAssertEqual(stamp.frame.minX, min(22, media.frame.width * 0.054), accuracy: 1)
@@ -29,7 +29,7 @@ final class StampRefinementTests: XCTestCase {
       }
       capture(app, "\(baseline ? "before" : "after")-stamp-\(index)")
       if !baseline && index == 2 {
-        let media = page.otherElements["home.post.media"].firstMatch
+        let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
         let height = page.frame.height
         media.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.12))
           .press(forDuration: 0.05, thenDragTo: media.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.12)))
@@ -45,7 +45,7 @@ final class StampRefinementTests: XCTestCase {
     let stream = app.scrollViews["home.post.stream"]
     XCTAssertTrue(stream.waitForExistence(timeout: 60))
     let page = app.otherElements["home.post.page.full-bleed-threefour-0"]
-    let media = page.otherElements["home.post.media"].firstMatch
+    let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     let stamp = page.otherElements["home.post.stamp"].firstMatch
     XCTAssertTrue(stamp.waitForExistence(timeout: 10))
     let beforeMedia = media.frame
@@ -86,7 +86,7 @@ final class StampRefinementTests: XCTestCase {
       let page = app.otherElements["home.post.page.stamp-budget-\(index)"]
       reveal(page, stream: stream, app: app)
       let stamp = page.otherElements["home.post.stamp"].firstMatch
-      let media = page.otherElements["home.post.media"].firstMatch
+      let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
       XCTAssertTrue(stamp.exists)
       XCTAssertEqual(stamp.frame.width / media.frame.width, 0.70, accuracy: 0.01)
       XCTAssertLessThanOrEqual(stamp.frame.height, 252)
@@ -104,7 +104,7 @@ final class StampRefinementTests: XCTestCase {
 
   func testLargeTextStampAndShortCaption() {
     let app = launch(["--captro-visual-size=fourfive", "--captro-quality-large-text", "--captro-quality-dark"])
-    let media = app.otherElements["home.post.media"].firstMatch
+    let media = app.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     XCTAssertTrue(media.waitForExistence(timeout: 15))
     let stamp = app.otherElements["home.post.stamp"].firstMatch
     XCTAssertGreaterThan(stamp.frame.width / media.frame.width, 0.85)
