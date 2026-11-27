@@ -685,6 +685,12 @@ private enum CaptroHomeFeedVisualFixtures {
   // Real decodable local video used only by DEBUG layout tests; no network,
   // production account, or fabricated playback success is involved.
   static func video() async throws -> URL {
+    if ProcessInfo.processInfo.arguments.contains("--qa-muted-carousel") {
+      guard let movie = Bundle.main.url(forResource: "qa-carousel-mute-clip", withExtension: "mp4") else {
+        throw CocoaError(.fileNoSuchFile)
+      }
+      return movie
+    }
     recordStartup("writer-begin")
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("viewport-\(UUID().uuidString).mp4")
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
