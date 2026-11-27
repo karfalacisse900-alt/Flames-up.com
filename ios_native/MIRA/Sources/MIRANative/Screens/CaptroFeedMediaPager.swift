@@ -29,6 +29,7 @@ struct CaptroMediaPager: View {
   @State private var stampTapResetTask: Task<Void, Never>?
   @State private var failedCandidates: Set<Int> = []
   @State private var connected = MIRAMediaNetworkPolicy.shared.current.connected
+  private var pagerSpace: String { "home.carousel." + post.id }
   private var currentMediaID: String {
     post.mediaIdentity(at: selectedMediaIndex) ?? ""
   }
@@ -302,14 +303,21 @@ struct CaptroMediaPager: View {
           }), anchor: .center)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: automaticPageTurns)
       }
+      .coordinateSpace(name: pagerSpace)
     }
   }
 
   private func mediaView(url: String, index: Int) -> some View {
     GeometryReader { geometry in
+    let isVideo = post.homeSlideIsVideo(at: index)
+    // Render the prepared frame throughout the swipe. Activating AVPlayer and
+    // the audio session mid-pan can consume the entire horizontal animation.
+    let shouldPlay = isVideo && isVideoActive && !isVideoPaused && !showsSound &&
+      (showsCoverMediaOnly || mediaURLs.count == 1 ||
+        (selectedMediaIndex == index && abs(geometry.frame(in: .named(pagerSpace)).minX) <= 1))
     CaptroPostMediaView(url: url, geometry: post.mediaGeometry(at: index), size: geometry.size,
-      isVideo: post.homeSlideIsVideo(at: index), placeholderURL: post.homeSlideIsVideo(at: index) ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
-      shouldPlay: isVideoActive && !isVideoPaused && !showsSound && (showsCoverMediaOnly ? index == 0 : (mediaURLs.count == 1 || selectedMediaIndex == index)),
+      isVideo: isVideo, placeholderURL: isVideo ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
+      shouldPlay: shouldPlay,
       muted: post.suppressesOriginalAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
       imageDelivery: post.imageDelivery(at: index, dataSaver: false),
       preparedPreview: previews[MIRAPost.mediaIdentity(url)],

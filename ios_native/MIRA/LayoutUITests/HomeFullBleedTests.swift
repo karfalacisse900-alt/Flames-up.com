@@ -10,7 +10,7 @@ final class HomeFullBleedTests: XCTestCase {
       XCTAssertFalse(app.otherElements["home.post.page.text-\(type)"].exists)
       XCTAssertFalse(app.staticTexts["Text-only \(type)"].exists)
     }
-    let media = photo.otherElements["home.post.media"].firstMatch
+    let media = photo.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     XCTAssertTrue(media.exists)
     XCTAssertEqual(media.frame.minX, 0, accuracy: 1)
     XCTAssertEqual(media.frame.width, app.frame.width, accuracy: 1)
@@ -34,7 +34,7 @@ final class HomeFullBleedTests: XCTestCase {
     let app = launch(["--captro-visual-mixed-carousel", "--captro-restore-audit", "--captro-carousel-diagnostics"])
     let page = app.otherElements["home.post.page.mixed-carousel"]
     XCTAssertTrue(page.waitForExistence(timeout: 30))
-    let home = page.otherElements["home.post.media"].firstMatch
+    let home = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     let homeFrame = home.frame
     capture(app, "comparison-home-first")
     compareGestureSequence(app, media: home, surface: "home", assertStable: !baseline, counter: { "Photo \($0) of 4" })
@@ -156,7 +156,7 @@ final class HomeFullBleedTests: XCTestCase {
     let stream = app.scrollViews["home.post.stream"]
     let page = app.otherElements["home.post.page.mixed-carousel"]
     XCTAssertTrue(page.waitForExistence(timeout: 20))
-    let media = page.otherElements["home.post.media"].firstMatch
+    let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     let original = page.frame
     // Slightly diagonal horizontal drags must remain carousel gestures.
     for _ in 0..<3 {
@@ -213,7 +213,7 @@ final class HomeFullBleedTests: XCTestCase {
     for index in 0...1 {
       let page = app.otherElements["home.post.page.full-bleed-threefour-\(index)"]
       reveal(page, in: stream, app: app)
-      let media = page.otherElements["home.post.media"].firstMatch
+      let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
       let home = media.frame
       let readingY = page.frame.minY
       XCTAssertEqual(home.height / home.width, 4.0 / 3, accuracy: 0.01)
@@ -235,7 +235,7 @@ final class HomeFullBleedTests: XCTestCase {
 
   func testLiveNYPLHomeAndDetailsShareStoredPortraitFrame() {
     let app = launch(["--captro-public-feed-test", "--captro-public-posts=7ff613af-f80a-474a-85cc-b159bbcf6a79"])
-    let media = app.otherElements["home.post.media"].firstMatch
+    let media = app.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     XCTAssertTrue(media.waitForExistence(timeout: 45))
     XCTAssertEqual(media.frame.height / media.frame.width, 4.0 / 3, accuracy: 0.01)
     capture(app, "live-NYPL-home-shared-framing")
@@ -277,7 +277,7 @@ final class HomeFullBleedTests: XCTestCase {
     let app = launch(["--captro-visual-mixed-carousel", "--captro-stability-updates"])
     let page = app.otherElements["home.post.page.mixed-carousel"]
     XCTAssertTrue(page.waitForExistence(timeout: 20))
-    let media = page.otherElements["home.post.media"].firstMatch
+    let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     media.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.14))
       .press(forDuration: 0.05, thenDragTo: media.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.14)))
     XCTAssertTrue(page.staticTexts["Photo 2 of 4"].waitForExistence(timeout: 5))
@@ -299,7 +299,7 @@ final class HomeFullBleedTests: XCTestCase {
       ("portrait", 5.0 / 4), ("fourfive", 5.0 / 4), ("threefour", 4.0 / 3), ("square", 1)]
     for (name, expectedRatio) in ratios {
       let app = launch(["--captro-visual-size=\(name)"])
-      let media = app.otherElements["home.post.media"].firstMatch
+      let media = app.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
       XCTAssertTrue(media.waitForExistence(timeout: 15))
       XCTAssertEqual(media.frame.minX, 0, accuracy: 1)
       XCTAssertEqual(media.frame.width, app.frame.width, accuracy: 1)
@@ -377,7 +377,7 @@ final class HomeFullBleedTests: XCTestCase {
     let app = launch(["--captro-visual-mixed-carousel"])
     let page = app.otherElements["home.post.page.mixed-carousel"]
     XCTAssertTrue(page.waitForExistence(timeout: 20))
-    let media = page.otherElements["home.post.media"].firstMatch
+    let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     XCTAssertTrue(media.exists)
     let fixedHeight = page.frame.height
     XCTAssertEqual(media.frame.height / media.frame.width, 1.25, accuracy: 0.01)
@@ -409,7 +409,7 @@ final class HomeFullBleedTests: XCTestCase {
 
   func testVideoFillsScreenWidth() {
     let app = launch(["--captro-visual-size=threefour", "--captro-visual-video"])
-    let media = app.otherElements["home.post.media"].firstMatch
+    let media = app.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     XCTAssertTrue(media.waitForExistence(timeout: 15))
     let homeRatio = media.frame.height / media.frame.width
     let supportedRatios: [CGFloat] = [9.0 / 16, 1, 5.0 / 4, 4.0 / 3]
@@ -426,7 +426,7 @@ final class HomeFullBleedTests: XCTestCase {
 
   func testLongCaptionStaysInsideBoundedStamp() {
     let app = launch(["--captro-visual-size=fourfive", "--captro-visual-long-text"])
-    let media = app.otherElements["home.post.media"].firstMatch
+    let media = app.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     XCTAssertTrue(media.waitForExistence(timeout: 15))
     assertStamp(app, media: media)
     capture(app, "continuous-long-caption")
@@ -451,7 +451,7 @@ final class HomeFullBleedTests: XCTestCase {
       XCTAssertTrue(page.exists && page.frame.intersects(stream.frame),
         "Post \(index) must be reachable by normal vertical scrolling")
       if index < 6 {
-        let media = page.otherElements["home.post.media"].firstMatch
+        let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
         XCTAssertTrue(media.exists)
         XCTAssertEqual(page.frame.height, media.frame.height, accuracy: 1,
           "No per-post bottom filler or separate caption region")
@@ -473,7 +473,7 @@ final class HomeFullBleedTests: XCTestCase {
       }
       if index == 5 {
         let before = page.frame.height
-        let media = page.otherElements["home.post.media"].firstMatch
+        let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
         media.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.2))
           .press(forDuration: 0.05, thenDragTo: media.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.2)))
         XCTAssertTrue(page.staticTexts["Photo 2 of 3"].waitForExistence(timeout: 5))
@@ -490,7 +490,7 @@ final class HomeFullBleedTests: XCTestCase {
   func testTextOnlyAndAccessibilityDoNotReserveMediaHeight() {
     let app = launch(["--captro-visual-text", "--captro-quality-dark", "--captro-quality-large-text"])
     XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
-    XCTAssertFalse(app.otherElements["home.post.media"].exists)
+    XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch.exists)
     XCTAssertFalse(app.staticTexts["MOMENT"].exists)
     XCTAssertFalse(app.staticTexts["More"].exists)
     XCTAssertFalse(app.staticTexts["A walk around the neighborhood"].exists)
@@ -514,7 +514,7 @@ final class HomeFullBleedTests: XCTestCase {
       reveal(page, in: stream, app: app)
       XCTAssertGreaterThanOrEqual(page.frame.minY, stream.frame.minY - 12)
       XCTAssertLessThan(page.frame.minY, app.tabBars.firstMatch.frame.minY)
-      let media = page.otherElements["home.post.media"].firstMatch
+      let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
       XCTAssertTrue(media.exists)
       XCTAssertEqual(page.frame.height, media.frame.height, accuracy: 1)
       let regularStamp = page.buttons["captro.editorialCard"].firstMatch

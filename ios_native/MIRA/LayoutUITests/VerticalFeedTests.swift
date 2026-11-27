@@ -23,7 +23,7 @@ final class VerticalFeedTests: XCTestCase {
     let lower = app.otherElements["home.post.page.vertical-5"]
     reveal(lower, app: app, stream: stream, alignFraction: 0.55)
     XCTAssertTrue(lower.exists)
-    let lowerMedia = lower.otherElements["home.post.media"].firstMatch
+    let lowerMedia = lower.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     let beforeLower = lowerMedia.frame
     XCTAssertLessThan(beforeLower.minY, app.tabBars.firstMatch.frame.minY - 50)
     XCTAssertGreaterThan(beforeLower.minY, stream.frame.minY + 50)
