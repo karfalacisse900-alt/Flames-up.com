@@ -1,23 +1,54 @@
 import Foundation
 
+@MainActor final class PostThreadPresentation {
+  var draft = ""
+  var parentID: String?
+  let viewport = CaptroFeedViewport()
+
+  init(postID: String) {
+    viewport.select(postID)
+    viewport.updateOrder([postID])
+  }
+
+  func clear() {
+    draft = ""
+    parentID = nil
+    viewport.setActive(false)
+  }
+}
+
 /// Short-lived presentation reuse on the existing API client. It is never an
 /// authorization cache. Scope changes synchronously clear retained models and
 /// their drafts; every server result still passes the model's scope check.
 @MainActor final class CaptroPresentationModels {
   private unowned let api: MIRAAPIClient
   private var scope = ""
-  private var publicThreads: [String: [MIRAComment]] = [:]
+  private var postStates: [String: PostThreadPresentation] = [:]
+  private var postOrder: [String] = []
+  func postState(_ id: String) -> PostThreadPresentation {
+    synchronize()
+    postOrder.removeAll { $0 == id }
+    postOrder.append(id)
+    if let saved = postStates[id] { return saved }
+    let state = PostThreadPresentation(postID: id)
+    postStates[id] = state
+    while postOrder.count > 48 { postStates.removeValue(forKey: postOrder.removeFirst()) }
+    return state
+  }
+
+  private var publicThreads: [String: (rows: [MIRAComment], saved: Date)] = [:]
   private var threadOrder: [String] = []
 
   func cachedPublicThread(_ id: String) -> [MIRAComment]? {
     synchronize()
-    return publicThreads[id]
+    guard let thread = publicThreads[id], Date().timeIntervalSince(thread.saved) < 300 else { return nil }
+    return thread.rows
   }
 
   func setPublicThread(_ rows: [MIRAComment]?, for id: String) {
     synchronize()
     threadOrder.removeAll { $0 == id }
-    publicThreads[id] = rows
+    publicThreads[id] = rows.map { (rows: $0, saved: Date()) }
     if rows != nil { threadOrder.append(id) }
     while threadOrder.count > 24 { publicThreads.removeValue(forKey: threadOrder.removeFirst()) }
   }
@@ -62,6 +93,7 @@ import Foundation
     return model
   }
   func invalidate() {
+    postStates.values.forEach { $0.clear() }; postStates.removeAll(); postOrder.removeAll()
     publicThreads.removeAll(); threadOrder.removeAll()
     rooms.values.forEach { $0.clearPresentation() }
     profiles.values.forEach { $0.clearPresentation() }

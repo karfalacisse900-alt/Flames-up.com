@@ -710,18 +710,6 @@ public struct ProfileNativeView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func profileUtility(_ title: String, symbol: String) -> some View {
-    HStack(spacing: 12) {
-      Image(systemName: symbol).font(.subheadline).frame(width: 20).accessibilityHidden(true)
-      Text(title).font(.subheadline)
-      Spacer(minLength: 8)
-      Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-        .foregroundStyle(MIRATheme.Color.textMuted).accessibilityHidden(true)
-    }
-    .foregroundStyle(MIRATheme.Color.textPrimary)
-    .frame(minHeight: 48).contentShape(Rectangle())
-  }
-
   private var chatDestination: ChatNativeView {
     let userID = model.user?.id ?? authSession?.user?.id ?? ""
     if let chatModel {

@@ -231,7 +231,7 @@ struct CaptroBusinessStorefront: View {
       }
     }
     .navigationDestination(isPresented: $showsBag) {
-      CaptroBusinessBagView(api: api, business: business, bag: $bag, isGuest: isGuest) { showsBag = false }
+      CaptroBusinessBagView(api: api, business: business, bag: $bag, isGuest: isGuest)
     }
     .sheet(item: $editing, onDismiss: {
       if openBagAfterProduct {

@@ -109,7 +109,7 @@ test('Event, Meetup and Deal use one restrained listing hierarchy without changi
   assert.match(adapter, /redemptionRules/);
   assert.match(adapter, /Full qualifying conditions in details/);
 });
-test('Moment details keep full writing below clean media without duplicating Cover artwork', () => {
+test('Moment details use the saved media writing without duplicating it in the caption', () => {
   const detail = readIOS('Screens/CaptroPostDetailSections.swift');
   const commerce = readIOS('Screens/CaptroCommerceDetailViews.swift');
   const adapter = readIOS('Models/CaptroEditorialCardAdapter.swift');
@@ -122,7 +122,7 @@ test('Moment details keep full writing below clean media without duplicating Cov
   const postDetails = readIOS('Models/CaptroPostDetails.swift');
   assert.match(mediaPager, /writing: post\.mediaWriting\(at: index\)/);
   assert.match(detailsPager, /CaptroPostMediaView\(/);
-  assert.doesNotMatch(detailsPager, /\bwriting: post\.mediaWriting|CaptroMediaWritingLayer\(/);
+  assert.match(detailsPager, /writing: post\.mediaWriting\(at: index\)/);
   assert.match(postDetails, /guard isCoverPost, !text\.isEmpty else \{ return false \}/);
   assert.match(postDetails, /return repeatsCoverWriting\(value\) \? "" : value/);
   assert.match(momentDetail, /!post\.repeatsCoverWriting\(title\)/);

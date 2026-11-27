@@ -41,10 +41,10 @@ test('purchase recovery identifies ownership, inventory and seller setup without
   assert.match(purchaseFailureMessage('CAPTRO_PAYOUTS_NOT_READY'), /seller setup/);
   assert.doesNotMatch(purchaseFailureMessage('sk_live_private'), /sk_live_private/);
 });
-test('Profile restores payment access and invalid checkout has an explicit error', () => {
+test('Old links reach Settings without exposing buyer payment screens', () => {
   assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /accessibilityLabel: "Settings",\s*destination: settingsDestination/);
   assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /private var settingsDestination: some View\s*\{\s*SettingsNativeView\(/);
   assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /navigationDestination\(isPresented: \$openSettingsFromLink\) \{ settingsDestination \}/);
-  assert.match(native('Screens/SettingsNativeView.swift'), /title: "Payments & payouts"[\s\S]{0,100}destination: paymentsDestination/);
+  assert.doesNotMatch(native('Screens/SettingsNativeView.swift'), /Payments & payouts|Purchases & receipts|Add card/);
   assert.match(native('Screens/CaptroPaymentSheetView.swift'), /Secure checkout could not be verified/);
 });

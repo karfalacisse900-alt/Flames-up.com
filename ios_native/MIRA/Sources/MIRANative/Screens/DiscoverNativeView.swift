@@ -1557,7 +1557,7 @@ struct StoryViewerNativeView: View {
               let gap = min(3, group.size.width / CGFloat(count * 3))
               HStack(spacing: gap) {
                 ForEach(0..<count, id: \.self) { storyIndex in
-                  let fraction = min(1, max(0, fill * CGFloat(count) - CGFloat(storyIndex)))
+                  let fraction = min(1, max(0, CGFloat(fill) * CGFloat(count) - CGFloat(storyIndex)))
                   GeometryReader { segment in
                     Capsule().fill(Color(white: 0.78)).overlay(alignment: .leading) {
                       Capsule().fill(Color(white: 0.12)).frame(width: segment.size.width * fraction)

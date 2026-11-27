@@ -8,6 +8,14 @@ final class PostDetailModel: ObservableObject {
   @Published var post: MIRAPost
   @Published var comments: [MIRAComment] = []
   @Published private(set) var didResolveComments = false
+  let thread: PostThreadPresentation
+  @Published var draft: String {
+    didSet { if sameCommentViewer { thread.draft = draft } }
+  }
+  @Published var replyParentID: String? {
+    didSet { if sameCommentViewer { thread.parentID = replyParentID } }
+  }
+  var replyParent: MIRAComment? { comments.first { $0.id == replyParentID } }
   @Published var isLoadingComments = false
   @Published var currentUserId: String?
   @Published var didAttemptCurrentUserLoad = false
@@ -50,6 +58,10 @@ final class PostDetailModel: ObservableObject {
     self.api = api
     self.commentScope = api.presentationScope
     self.commentCacheScope = MIRALocalJSONCache.currentScopeIdentifier
+    let state = api.presentations.postState(post.id)
+    self.thread = state
+    self.draft = state.draft
+    self.replyParentID = state.parentID
     self.commerce = post.detail?.commerce
     if post.visibility == "public", let cached = api.presentations.cachedPublicThread(post.id) {
       comments = cached
@@ -273,6 +285,7 @@ final class PostDetailModel: ObservableObject {
        let cached = await MIRAAppCacheStore.shared.loadComments(postId: post.id, scope: commentCacheScope) {
       guard sameCommentViewer, !Task.isCancelled else { return }
       if comments.isEmpty { comments = cached }
+      api.presentations.setPublicThread(comments, for: post.id)
       didResolveComments = true
       prefetchCommentAvatars(comments)
     }
@@ -310,6 +323,7 @@ final class PostDetailModel: ObservableObject {
         commentsDenied = CaptroRefreshFailure.deniesFeedAccess(error)
       }
       if commentsDenied {
+        draft = ""; replyParentID = nil; thread.clear()
         comments = []
         didResolveComments = false
         commentsError = "These comments are unavailable."
@@ -634,9 +648,7 @@ private struct CaptroAttendanceResponse: Decodable {
 public struct PostDetailNativeView: View {
   @Environment(\.dismiss) private var dismiss
   @StateObject private var model: PostDetailModel
-  @State private var draft = ""
   @State private var isSendingComment = false
-  @State private var replyingTo: MIRAComment?
   @State private var reportTarget: MIRAReportTarget?
   @State private var reportComment: MIRAComment?
   @State private var isReportSheetPresented = false
@@ -698,6 +710,8 @@ public struct PostDetailNativeView: View {
                 .id("post-comments")
             }
             .padding(.bottom, 24)
+            .background(CaptroFeedViewportMarker(owner: model.thread.viewport, postID: model.post.id,
+              feed: model.post.id).allowsHitTesting(false))
           }
           .scrollIndicators(.hidden)
           .scrollDismissesKeyboard(.interactively)
@@ -707,8 +721,8 @@ public struct PostDetailNativeView: View {
     .captroSoundtrack(track: CaptroPostSoundtrack(model.post), api: model.api,
       active: detailVisible && !isMuted && !isMediaViewerPresented,
       isPostDetail: true, videoSource: model.post.homeSlideIsVideo(at: selectedSlide) && detailMediaURLs.indices.contains(selectedSlide) ? detailMediaURLs[selectedSlide] : nil)
-    .onAppear { detailVisible = true }
-    .onDisappear { detailVisible = false }
+    .onAppear { detailVisible = true; model.thread.viewport.setActive(true) }
+    .onDisappear { detailVisible = false; model.thread.viewport.setActive(false) }
     .safeAreaInset(edge: .bottom, spacing: 0) { commentBar }
     .background(MIRATheme.Color.editorialCream)
     .foregroundStyle(CaptroDetailStyle.ink)
@@ -832,7 +846,7 @@ public struct PostDetailNativeView: View {
             comment: comment,
             currentUserId: model.currentUserId,
             postOwnerId: model.post.userId,
-            onReply: { replyingTo = comment; isCommentFocused = true },
+            onReply: { model.replyParentID = comment.id; isCommentFocused = true },
             onLike: { Task { await model.toggleCommentLike(comment) } },
             onPin: { Task { await model.toggleCommentPin(comment) } },
             onReport: { presentReport(for: comment) },
@@ -849,13 +863,13 @@ public struct PostDetailNativeView: View {
 
   private var commentBar: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if let replyingTo {
+      if model.replyParentID != nil {
         HStack {
-          Text("Replying to \(replyingTo.user?.displayName ?? "comment")")
+          Text("Replying to \(model.replyParent?.user?.displayName ?? "comment")")
             .font(.system(size: 12, weight: .medium))
             .lineLimit(1)
           Spacer(minLength: 0)
-          Button { self.replyingTo = nil } label: {
+          Button { model.replyParentID = nil } label: {
             Image(systemName: "xmark").font(.system(size: 14)).frame(width: 44, height: 44)
           }
           .accessibilityLabel("Cancel reply")
@@ -863,7 +877,7 @@ public struct PostDetailNativeView: View {
         .foregroundStyle(CaptroDetailStyle.secondary)
       }
       HStack(alignment: .bottom, spacing: 8) {
-        TextField("Add a comment...", text: $draft, axis: .vertical)
+        TextField("Add a comment...", text: $model.draft, axis: .vertical)
           .font(.body)
           .textInputAutocapitalization(.sentences)
           .submitLabel(.send)
@@ -902,19 +916,19 @@ public struct PostDetailNativeView: View {
   }
 
   private var canSendComment: Bool {
-    !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSendingComment
+    !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSendingComment
   }
 
   private func sendDraftComment() {
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canSendComment else { return }
-    let parentId = replyingTo?.id
+    let parentId = model.replyParentID
     isSendingComment = true
     Task {
       let didSend = await model.sendComment(text, parentId: parentId)
       if didSend {
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
-        replyingTo = nil
+        if model.draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { model.draft = "" }
+        model.replyParentID = nil
       }
       isSendingComment = false
     }
@@ -1160,9 +1174,7 @@ struct PostCommentsRetry: View {
 
 struct DiscoverDetailCommentsSheet: View {
   @ObservedObject var model: PostDetailModel
-  @State private var draft = ""
   @State private var isSending = false
-  @State private var replyingTo: MIRAComment?
   @FocusState private var isReplyFocused: Bool
   @EnvironmentObject private var localization: MIRALocalization
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1194,7 +1206,7 @@ struct DiscoverDetailCommentsSheet: View {
                 currentUserId: model.currentUserId,
                 postOwnerId: model.post.userId,
                 onReply: {
-                  replyingTo = comment
+                  model.replyParentID = comment.id
                   isReplyFocused = true
                 },
                 onLike: {
@@ -1278,18 +1290,18 @@ struct DiscoverDetailCommentsSheet: View {
 
   private var commentComposer: some View {
     VStack(spacing: 0) {
-      if let replyingTo {
+      if model.replyParentID != nil {
         HStack(spacing: 8) {
           Image(systemName: "arrowshape.turn.up.left")
             .font(.system(size: 12, weight: .semibold))
-          Text("Replying to \(replyingTo.user?.displayName ?? "comment")")
+          Text("Replying to \(model.replyParent?.user?.displayName ?? "comment")")
             .font(.system(size: 12, weight: .semibold))
             .lineLimit(1)
             .truncationMode(.tail)
           Spacer(minLength: 0)
           Button {
             CaptroHaptics.light()
-            self.replyingTo = nil
+            model.replyParentID = nil
           } label: {
             Image(systemName: "xmark")
               .font(.system(size: 11, weight: .bold))
@@ -1303,7 +1315,7 @@ struct DiscoverDetailCommentsSheet: View {
       }
 
       HStack(alignment: .bottom, spacing: MIRATheme.Space.sm) {
-        TextField(replyingTo == nil ? localization.string("comments.add_placeholder") : localization.string("comments.reply_placeholder"), text: $draft, axis: .vertical)
+        TextField(model.replyParentID == nil ? localization.string("comments.add_placeholder") : localization.string("comments.reply_placeholder"), text: $model.draft, axis: .vertical)
           .font(.system(size: 15, weight: .regular))
           .textInputAutocapitalization(.sentences)
           .submitLabel(.send)
@@ -1350,22 +1362,20 @@ struct DiscoverDetailCommentsSheet: View {
   }
 
   private var canSend: Bool {
-    !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
+    !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
   }
 
   private func sendComment() {
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, !isSending else { return }
     CaptroHaptics.light()
     isSending = true
-    draft = ""
     Task {
-      let parentId = replyingTo?.id
+      let parentId = model.replyParentID
       let didSend = await model.sendComment(text, parentId: parentId)
-      if !didSend {
-        draft = text
-      } else {
-        replyingTo = nil
+      if didSend {
+        if model.draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { model.draft = "" }
+        model.replyParentID = nil
       }
       isSending = false
     }

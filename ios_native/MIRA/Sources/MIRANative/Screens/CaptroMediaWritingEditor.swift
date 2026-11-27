@@ -71,7 +71,7 @@ struct CaptroMediaWritingEditor: View {
       var value = stored
       if let error = value.validationMessage { return error }
       if ratios.indices.contains(index) { value.sourceAspectRatio = ratios[index] }
-      let size = CGSize(width: 1000, height: 1000 * homeRatio)
+      let size = item.postFraming?.size(width: 1000) ?? CGSize(width: 1000, height: 1000 * homeRatio)
       if let framing = item.postFraming { value = framing.applying(to: value) }
       let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5)
       if !bounds.contains(value.textRect(in: size, fill: true)) { return "Move the writing inside the selected frame or shorten it." }
@@ -80,7 +80,7 @@ struct CaptroMediaWritingEditor: View {
   }
   private var sourceRatio: CGFloat { ratios.indices.contains(selected) ? ratios[selected] : 1 }
   private var homeRatio: CGFloat {
-    1 / (items.first?.postFraming?.displayAspectRatio ?? CaptroPostMediaGeometry.selectedRatio(for: sourceRatio))
+    1 / ((items.indices.contains(selected) ? items[selected].postFraming?.displayAspectRatio : nil) ?? CaptroPostMediaGeometry.selectedRatio(for: sourceRatio))
   }
 
   var body: some View {
