@@ -323,7 +323,7 @@ final class HomeFullBleedTests: XCTestCase {
   func testManualSoundOnMixedCarousel() {
     let app = launch(["--captro-visual-mixed-carousel", "--qa-muted-carousel", "--qa-audible"])
     let page = app.otherElements["home.post.page.mixed-carousel"]
-    let media = page.otherElements["home.post.media"].firstMatch
+    let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     // The last page stays put while the runner synchronizes. Start manual
     // gestures there so accessibility queries cannot race the first auto turn.
     guard page.staticTexts["Photo 4 of 4"].waitForExistence(timeout: 70) else { return XCTFail("Carousel did not settle at its last page") }
