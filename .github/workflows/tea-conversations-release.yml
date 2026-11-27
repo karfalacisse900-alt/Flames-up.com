@@ -106,7 +106,7 @@ jobs:
           DEPLOY: 'true'
         run: |
           node scripts/verify-tea-release.mjs
-          npx wrangler deploy --env production --keep-vars --message "Home video and soundtrack $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
+          npx wrangler deploy --env production --keep-vars --message "Home fractional soundtrack limit $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
       - name: Verify preserved production bindings and record deployed version
         if: ${{ inputs.deploy }}
         env:

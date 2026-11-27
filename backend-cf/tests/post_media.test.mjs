@@ -147,6 +147,8 @@ test('only Home uploads receive the longer video window, and only an approved vi
   assert.equal(postSoundtrackLimit('general', [photo]), 30);
   assert.equal(postSoundtrackLimit('general', [movie(180)]), 180);
   assert.equal(postSoundtrackLimit('social', [photo, movie(80)]), 80);
+  assert.equal(postSoundtrackLimit('social', [movie(80.4)]), 80);
+  assert.equal(postSoundtrackLimit('general', [movie(0.6)]), 0);
   assert.equal(postSoundtrackLimit('general', [movie(8), movie(17)]), 17);
   assert.equal(postSoundtrackLimit('general', [movie(300)]), 180);
   assert.equal(postSoundtrackLimit('event', [movie(180)]), 30);

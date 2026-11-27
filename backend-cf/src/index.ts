@@ -17282,6 +17282,9 @@ api.post('/posts', authMiddleware, async (c) => {
   const audioStreamUrl = audioProvider ? cleanText(b.audio_stream_url, 2200) : '';
   const audioStartTime = audioProvider ? clampNumber(b.audio_start_time, 0, 60 * 60 * 6, 0) : 0;
   const soundtrackLimit = postSoundtrackLimit(postType, mediaApproval.assets);
+  if (audioProvider && soundtrackLimit < 1) {
+    return c.json({ detail: 'This video is shorter than one second. Remove the music or choose a longer edit.', code: 'VIDEO_TOO_SHORT_FOR_SOUNDTRACK' }, 400);
+  }
   const isVideoSoundtrack = ['general', 'social', 'moment'].includes(postType) && mediaApproval.assets.some(asset => asset.media_type === 'video' && Number(asset.duration_seconds) > 0);
   const audioDuration = audioProvider ? clampNumber(b.audio_duration, isVideoSoundtrack ? 1 : 5, soundtrackLimit, Math.min(15, soundtrackLimit)) : 0;
   const voiceAudioId = cleanText(b.voice_audio_id || b.voiceAudioId, 160);

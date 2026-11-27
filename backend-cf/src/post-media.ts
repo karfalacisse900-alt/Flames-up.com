@@ -15,7 +15,7 @@ export function postSoundtrackLimit(postType: string, approvedAssets: readonly {
     const duration = Number(asset.duration_seconds);
     if (asset.media_type === 'video' && Number.isFinite(duration) && duration > longest) longest = duration;
   }
-  return longest > 0 ? Math.min(HOME_VIDEO_MAX_SECONDS, Math.ceil(longest)) : 30;
+  return longest > 0 ? Math.min(HOME_VIDEO_MAX_SECONDS, Math.floor(longest)) : 30;
 }
 
 export function streamProcessingState(video: { readyToStream?: boolean; status?: { state?: string; errorReasonCode?: string } } | null | undefined): 'ready' | 'processing' | 'failed' {

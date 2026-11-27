@@ -58,9 +58,9 @@ try {
   // The real candidate Worker must bind that record and persist the clip via /posts.
   const owner = users[0];
   for (const [type, assetSeconds, requested, expected] of [
-    ['video',180,180,180], ['video',80,180,80], ['video',180,2,2], ['image',null,2,5], ['image',null,180,30]
+    ['video',180,180,180], ['video',80,180,80], ['video',80.4,81,80], ['video',0.6,1,0], ['video',180,2,2], ['image',null,2,5], ['image',null,180,30]
   ]) {
-   await check(type+' '+assetSeconds+'s, requested '+requested+'s, saved 45s + '+expected+'s', async () => {
+   await check(type+' '+assetSeconds+'s, requested '+requested+'s'+(expected ? ', saved 45s + '+expected+'s' : ', rejected music and published silently'), async () => {
     const mediaId=randomUUID(), key=randomUUID().replaceAll('-','');
     const url=type==='video'?'cfstream:'+key:'https://example.invalid/'+key+'.jpg';
     await insert('app_media_assets',{id:mediaId,user_id:owner.id,media_type:type,storage_provider:type==='video'?'stream':'images',
@@ -68,11 +68,17 @@ try {
     const body={post_type:'general',images:[url],media_types:[type],media_asset_ids:[mediaId],
       visibility:'private',client_request_id:randomUUID(),audio_provider:'audius',audio_track_id:'staging-sound',
       audio_title:'Staging clip',audio_start_time:45,audio_duration:requested};
+    if (expected === 0) {
+     const rejected=await call('/posts',owner.token,'POST',body,[400]);
+     assert.equal(rejected.code,'VIDEO_TOO_SHORT_FOR_SOUNDTRACK');
+     for (const field of Object.keys(body)) if (field.startsWith('audio_')) delete body[field];
+    }
     const published=await call('/posts',owner.token,'POST',body,[200,201]);
     assert.ok(published.id);
     const saved=await call('/posts/'+encodeURIComponent(published.id),owner.token);
-    assert.equal(saved.audio_start_time,45);
+    assert.equal(saved.audio_start_time,expected ? 45 : 0);
     assert.equal(saved.audio_duration,expected);
+    if (expected === 0) assert.equal(saved.audio_track_id,'');
    });
   }
   return;

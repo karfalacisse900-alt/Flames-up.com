@@ -2,18 +2,18 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Production source, configuration and version verified in read-only run 45917083337.
-export const baseline='9ef01622bb2105d31bcad73af29908e4811a1ea8';
-export const precedingVersion='8338e0b6-838c-441b-8233-cedc2a005796';
+// Production source, configuration and version verified in read-only run 45919303181.
+export const baseline='a82b3037ad63208d2dae3be1558a01f790cec4b0';
+export const precedingVersion='5bf55f21-04a7-42f8-ba12-e5871d1de029';
 export const teaRepairFiles=['backend-cf/src/index.ts','backend-cf/src/post-media.ts'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');
   if(after) {
     assert.match(candidate??'',/^[a-f0-9]{40}$/,'Missing candidate source.');
-    assert.equal(annotations?.['workers/message'],'Home video and soundtrack '+candidate,'Deployed source does not match candidate.');
+    assert.equal(annotations?.['workers/message'],'Home fractional soundtrack limit '+candidate,'Deployed source does not match candidate.');
   } else {
     assert.equal(version,precedingVersion,'Production changed since inspection.');
-    assert.equal(annotations?.['workers/message'],'Professional application retirement '+baseline,'Unexpected preceding source.');
+    assert.equal(annotations?.['workers/message'],'Home video and soundtrack '+baseline,'Unexpected preceding source.');
     if(expectedVersion) assert.equal(version,expectedVersion,'Production changed after inspection.');
   }
 }
