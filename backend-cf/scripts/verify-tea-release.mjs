@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-// Baseline verified in release 45714100483. Free actions must not need Stripe for diagnostics.
-export const baseline='a59b64ee0166d93f50eb44f095ee81144d57b3c9';
-export const precedingVersion='91f365e8-a99f-470d-a21e-da2123e89b1c';
-export const teaRepairFiles=['backend-cf/src/index.ts'];
+// Production source, configuration and version verified in read-only run 45916506814.
+export const baseline='9b1f5794fb5f7c9a7ac8ea2b760bcc2981ff54a6';
+export const precedingVersion='40cffcb1-407e-4f73-b3b9-bc2abb85f542';
+export const teaRepairFiles=['backend-cf/src/index.ts','backend-cf/src/professional-accounts.ts'];
 export function verifyTeaSource({changed,version,annotations,after=false,candidate,expectedVersion}) {
   assert.deepEqual(changed,teaRepairFiles,'Tea deployment scope changed.');
   if(after) {
     assert.match(candidate??'',/^[a-f0-9]{40}$/,'Missing candidate source.');
-    assert.equal(annotations?.['workers/message'],'Tea Conversations '+candidate,'Deployed source does not match candidate.');
+    assert.equal(annotations?.['workers/message'],'Professional application retirement '+candidate,'Deployed source does not match candidate.');
   } else {
     assert.equal(version,precedingVersion,'Production changed since inspection.');
     assert.equal(annotations?.['workers/message'],'Tea Conversations '+baseline,'Unexpected preceding source.');

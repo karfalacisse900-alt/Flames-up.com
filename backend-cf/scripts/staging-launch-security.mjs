@@ -19,7 +19,10 @@ const admin=()=>({...headers(service),apikey:service,Prefer:'return=representati
 const insert=(table,body)=>req(base+'/rest/v1/'+table,{method:'POST',headers:admin(),body:JSON.stringify(body)},[201]);
 const call=(path,token,method='GET',body,statuses=[200])=>req(api+path,{method,headers:headers(token??anon),...(body?{body:JSON.stringify(body)}:{})},statuses);
 async function check(name,fn){await fn();evidence.push(name);console.log('PASS '+name);}
+const retirementOnly = process.argv.includes('--professional-retirement');
+async function run() {
 try {
+ if (!retirementOnly) {
  const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
  if(state.n===0){
   let schema=await readFile(join(process.env.RUNNER_TEMP,'captro-schema.sql'),'utf8');
@@ -30,6 +33,7 @@ try {
  }
  await sql(await readFile(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8'));
  await sql(await readFile(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql',import.meta.url),'utf8'));
+ }
  const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
@@ -47,6 +51,41 @@ try {
   const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
   users.at(-1).token=session.access_token;
   await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
+ }
+ if (retirementOnly) {
+  const [visitor, owner] = users;
+  const fields = { displayName: 'Staging workspace', category: 'artist', description: 'Private test fixture', links: [], area: '', pickup: false, portfolioPostIds: [] };
+  await insert('app_professional_roles', {user_id:owner.id, role:'creator', status:'active', public_data:fields});
+  await insert('app_professional_applications', {user_id:owner.id, role:'business', status:'needs_changes', public_data:fields, version:2});
+  await check('existing approved access and retained application records survive refused submissions', async () => {
+   const read = () => call('/professional/me', owner.token);
+   const before = await read();
+   assert.ok(before.roles.some(r => r.role === 'creator' && r.status === 'active'));
+   assert.ok(before.applications.some(r => r.role === 'business' && r.status === 'needs_changes'));
+   for (const role of ['creator','business']) for (const action of ['save','submit']) {
+    const path = '/professional/'+role+'/'+action;
+    await call(path,null,'POST',{},[401]);
+    for (const [account,version] of [[visitor,0],[owner,2]]) {
+     const response = await call(path,account.token,'POST',{id:randomUUID(),version,public:fields},[410]);
+     assert.equal(response.code,'PROFESSIONAL_APPLICATIONS_CLOSED');
+    }
+   }
+   const after = await read();
+   assert.deepEqual(after.roles,before.roles);
+   assert.deepEqual(after.applications,before.applications);
+   const ordinary = await call('/professional/me',visitor.token);
+   assert.deepEqual(ordinary.roles,[]);
+   assert.deepEqual(ordinary.applications,[]);
+  });
+  await check('verification badge remains independently submittable and account-scoped', async () => {
+   const body = {id:randomUUID(),version:0,display_name:'Staging review fixture',reason:'Disposable badge submission verification',links:[]};
+   const result = await call('/verification/apply',visitor.token,'POST',body);
+   assert.equal(result.ok,true);
+   const badge = await call('/verification/me',visitor.token);
+   assert.equal(badge.application.status,'under_review');
+   assert.equal((await call('/verification/me',owner.token)).application,null);
+  });
+  return;
  }
  const [a,b]=users,note=randomUUID(),reply=randomUUID(),message=randomUUID(),media=randomUUID();
  await insert('app_tea_conversations',{id:note,author_id:a.id,title:'Disposable security fixture',body:'Private test evidence.',links:[]});
@@ -136,9 +175,20 @@ try {
 } finally {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){
+  if (retirementOnly) {
+   // Remove only the synthetic role and revision created by this process. Preserve
+   // the badge submission's append-only audit and its synthetic subject on staging.
+   assert.match(u.id,/^[0-9a-f-]{36}$/i);
+   await sql("delete from public.app_professional_roles where user_id='"+u.id+"'; delete from public.app_professional_applications where user_id='"+u.id+"';");
+   if (u !== users[0]) await req(base+'/rest/v1/app_users?id=eq.'+u.id,{method:'DELETE',headers:admin()},[200,204]);
+   await req(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()},[200,204]);
+   continue;
+  }
   // Only this run's disposable staging identities and content. Never production.
   for(const [table,filter] of [['app_group_messages','sender_id'],['app_group_chat_members','user_id'],['app_group_chats','created_by'],['app_blocks','blocker_id'],['app_blocks','blocked_id'],['app_admin_roles','user_id'],['app_reports','reporter_id'],['app_reports','target_owner_user_id'],['app_tea_replies','author_id'],['app_tea_conversations','author_id'],['app_messages','sender_id'],['app_media_assets','user_id'],['app_post_interactions','app_user_id'],['app_posts','app_user_id']])await fetch(base+`/rest/v1/${table}?${filter}=eq.${u.id}`,{method:'DELETE',headers:admin()});
   await fetch(base+'/rest/v1/app_users?id=eq.'+u.id,{method:'DELETE',headers:admin()});
   await fetch(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()});
  }
 }
+}
+await run();

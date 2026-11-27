@@ -98,6 +98,13 @@ test("isolated Postgres applications, decisions, independent roles, revocation a
       "utf8",
     ),
   );
+  for (const role of ["anon", "authenticated"]) {
+    const { rows: [grants] } = await db.query(`
+      select has_function_privilege($1, 'captro_professional_mutate(text,text,text,text,jsonb,uuid)', 'execute') as can_mutate,
+             has_table_privilege($1, 'app_professional_applications', 'insert,update') as can_apply
+    `, [role]);
+    assert.deepEqual(grants, { can_mutate: false, can_apply: false });
+  }
   const q = async (sql, args = []) => (await db.query(sql, args)).rows;
   const mutate = async (
     actor,
@@ -325,15 +332,19 @@ test("actual HTTP routes deny forged owner/admin operations and keep reviewer no
     (await send("/professional/creator/approve", "alice", {})).status,
     400,
   );
-  assert.equal(
-    (
-      await send("/professional/creator/submit", "alice", {
-        id: randomUUID(),
-        version: 0,
-        public: { ...creator, user_id: "victim" },
-      })
-    ).status,
-    400,
-  );
+  for (const role of ["creator", "business"]) {
+    for (const action of ["save", "submit"]) {
+      const path = "/professional/" + role + "/" + action;
+      assert.equal((await send(path, undefined, {})).status, 401);
+      for (const version of [0, 2]) {
+        const closed = await send(path, "alice", { id: randomUUID(), version, public: role === "creator" ? creator : business });
+        assert.equal(closed.status, 410);
+        assert.equal((await closed.json()).code, "PROFESSIONAL_APPLICATIONS_CLOSED");
+      }
+    }
+  }
+  assert.equal((await send("/professional/creator/edit_public", "alice", {
+    id: randomUUID(), version: 1, public: { ...creator, user_id: "victim" },
+  })).status, 400);
   assert.equal(rpcCalls, 0);
 });
