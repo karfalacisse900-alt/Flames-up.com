@@ -6,6 +6,22 @@ import Foundation
 @MainActor final class CaptroPresentationModels {
   private unowned let api: MIRAAPIClient
   private var scope = ""
+  private var publicThreads: [String: [MIRAComment]] = [:]
+  private var threadOrder: [String] = []
+
+  func cachedPublicThread(_ id: String) -> [MIRAComment]? {
+    synchronize()
+    return publicThreads[id]
+  }
+
+  func setPublicThread(_ rows: [MIRAComment]?, for id: String) {
+    synchronize()
+    threadOrder.removeAll { $0 == id }
+    publicThreads[id] = rows
+    if rows != nil { threadOrder.append(id) }
+    while threadOrder.count > 24 { publicThreads.removeValue(forKey: threadOrder.removeFirst()) }
+  }
+
   private var rooms: [ConversationNativeKind: ConversationNativeModel] = [:]
   private var roomOrder: [ConversationNativeKind] = []
   private var retainedDrafts: [ConversationNativeKind: String] = [:]
@@ -46,6 +62,7 @@ import Foundation
     return model
   }
   func invalidate() {
+    publicThreads.removeAll(); threadOrder.removeAll()
     rooms.values.forEach { $0.clearPresentation() }
     profiles.values.forEach { $0.clearPresentation() }
     rooms = [:]; roomOrder = []; profiles = [:]; profileOrder = []

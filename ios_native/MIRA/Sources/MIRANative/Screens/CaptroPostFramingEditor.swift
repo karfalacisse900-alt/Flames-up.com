@@ -6,6 +6,7 @@ struct CaptroPostFramingEditor: View {
   @Environment(\.dismiss) private var dismiss
   @State private var items: [MIRAPickedMedia]
   @State private var selected: Int
+  @State private var writingOrigin: CGPoint?
   @State private var origin: CaptroPostMediaGeometry?
   @State private var ready = false
   @State private var failure: String?
@@ -36,10 +37,32 @@ struct CaptroPostFramingEditor: View {
       guard let framing = items[index].postFraming, let text = items[index].mediaWriting,
         !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
       let size = framing.size(width: 390)
-      let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8)
+      let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5)
       return !bounds.contains(framing.applying(to: text).textRect(in: size, fill: true))
     }
   }
+  @ViewBuilder private func writingHandle(in size: CGSize) -> some View {
+    if let stored = items[selected].mediaWriting, !stored.text.isEmpty {
+      let viewport = geometry.viewport(in: size, isVideo: items[selected].kind == .video)
+      let writing = geometry.applying(to: stored)
+      let rect = writing.textRect(in: viewport, fill: true)
+      Color.clear
+        .frame(width: max(44, rect.width + writing.backingInset * 2),
+               height: max(44, rect.height + writing.backingInset * 2))
+        .contentShape(Rectangle())
+        .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+          .onChanged { gesture in
+            let start = writingOrigin ?? CGPoint(x: writing.x, y: writing.y)
+            writingOrigin = start
+            items[selected].mediaWriting = writing.moved(from: start, by: gesture.translation, in: viewport)
+          }.onEnded { _ in writingOrigin = nil })
+        .onTapGesture { tool = writing.schemaVersion == 2 ? .cover : .text }
+        .accessibilityLabel("Edit or move writing")
+        .position(x: (size.width - viewport.width) / 2 + rect.midX,
+                  y: (size.height - viewport.height) / 2 + rect.midY)
+    }
+  }
+
   var body: some View {
     NavigationStack {
       GeometryReader { page in
@@ -62,6 +85,7 @@ struct CaptroPostFramingEditor: View {
                 .accessibilityLabel("Crop preview")
                 .accessibilityHint("Use the vertical or horizontal position adjustment below to reposition the media")
                 .accessibilityIdentifier("post.crop.preview")
+                .overlay { writingHandle(in: size) }
               HStack(spacing: 18) {
                 Button { showingCrop.toggle() } label: { Label("Crop", systemImage: "crop") }
                 if allowsCover && selected == 0 {
@@ -148,7 +172,7 @@ struct CaptroPostFramingEditor: View {
           CaptroMediaWritingEditor(items: [source], coverMode: tool == .cover || (coverMode && index == 0)) { changed in
             if let result = changed.first {
               items[index] = result
-              if tool == .cover { coverMode = true }
+              if tool == .cover && index == 0 { coverMode = true }
             }
           }
         case .adjustments:

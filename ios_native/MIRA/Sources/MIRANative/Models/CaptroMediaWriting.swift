@@ -104,6 +104,24 @@ public struct CaptroMediaWriting: Codable, Hashable {
     return CGRect(x: (container.width - size.width) * (fill ? (cropX ?? 0.5) : 0.5),
       y: (container.height - size.height) * (fill ? (cropY ?? 0.5) : 0.5), width: size.width, height: size.height)
   }
+  var backingInset: CGFloat { readability ? (schemaVersion == 2 ? 7 : 5) : 0 }
+
+  func moved(from origin: CGPoint, by delta: CGSize, in viewport: CGSize) -> Self {
+    var moved = self
+    let source = sourceRect(in: viewport, fill: true)
+    guard source.width > 0, source.height > 0 else { return self }
+    let bounds = textRect(in: viewport, fill: true).insetBy(dx: -backingInset, dy: -backingInset)
+    func center(_ proposed: CGFloat, length: CGFloat, available: CGFloat) -> CGFloat {
+      let inset = min(length / 2, available / 2)
+      return min(available - inset, max(inset, proposed))
+    }
+    let x = center(source.minX + origin.x * source.width + delta.width, length: bounds.width, available: viewport.width)
+    let y = center(source.minY + origin.y * source.height + delta.height, length: bounds.height, available: viewport.height)
+    moved.x = (x - source.minX) / source.width
+    moved.y = (y - source.minY) / source.height
+    return moved
+  }
+
   public func textRect(in container: CGSize, fill: Bool) -> CGRect {
     let source = sourceRect(in: container, fill: fill)
     let size = measuredSize(mediaWidth: source.width, visibleWidth: container.width)

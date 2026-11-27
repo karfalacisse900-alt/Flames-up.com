@@ -51,6 +51,10 @@ final class PostDetailModel: ObservableObject {
     self.commentScope = api.presentationScope
     self.commentCacheScope = MIRALocalJSONCache.currentScopeIdentifier
     self.commerce = post.detail?.commerce
+    if post.visibility == "public", let cached = api.presentations.cachedPublicThread(post.id) {
+      comments = cached
+      didResolveComments = true
+    }
 #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--captro-delayed-detail-framing-test") {
       currentUserId = "framing-test-viewer"
@@ -212,7 +216,7 @@ final class PostDetailModel: ObservableObject {
   }
 
   func loadPrivateObject() async {
-    guard [.event, .travel, .receipt, .invoice].contains(post.detailKind) else { return }
+    guard [.event, .travel].contains(post.detailKind) else { return }
     isLoadingObject = true
     objectError = nil
     defer { isLoadingObject = false }
@@ -265,7 +269,7 @@ final class PostDetailModel: ObservableObject {
     isLoadingComments = true
     commentsError = nil
     defer { isLoadingComments = false }
-    if !didResolveComments, comments.isEmpty,
+    if post.visibility == "public", !didResolveComments, comments.isEmpty,
        let cached = await MIRAAppCacheStore.shared.loadComments(postId: post.id, scope: commentCacheScope) {
       guard sameCommentViewer, !Task.isCancelled else { return }
       if comments.isEmpty { comments = cached }
@@ -309,6 +313,7 @@ final class PostDetailModel: ObservableObject {
         comments = []
         didResolveComments = false
         commentsError = "These comments are unavailable."
+        api.presentations.setPublicThread(nil, for: post.id)
         await MIRAAppCacheStore.shared.discardComments(postId: post.id, scope: commentCacheScope)
       } else {
         commentsError = CaptroRefreshFailure.message(error, content: "comments", cached: !comments.isEmpty)
@@ -317,7 +322,8 @@ final class PostDetailModel: ObservableObject {
   }
 
   private func saveVisibleComments() async {
-    guard canMutateComments else { return }
+    guard canMutateComments, post.visibility == "public" else { return }
+    api.presentations.setPublicThread(comments, for: post.id)
     await MIRAAppCacheStore.shared.saveComments(comments, postId: post.id, scope: commentCacheScope)
   }
 
@@ -661,9 +667,7 @@ public struct PostDetailNativeView: View {
         ScrollViewReader { scroll in
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-              if let document = model.privateObject?.document {
-                CaptroPrivateReceiptOriginal(receiptID: document.receiptId, api: model.api)
-              } else if !detailMediaURLs.isEmpty {
+              if ![.receipt, .invoice].contains(model.post.detailKind), !detailMediaURLs.isEmpty {
                 PostDetailOptimizedMediaCarousel(
                   urls: detailMediaURLs,
                   api: model.api,
@@ -1074,7 +1078,7 @@ private struct PostDetailOptimizedMediaCarousel: View {
       size: CGSize(width: width, height: currentHeight), isVideo: isVideo(at: index, url: url),
       placeholderURL: isVideo(at: index, url: url) ? placeholderURL(at: index, mediaURL: url) : nil,
       shouldPlay: isVisible && scenePhase == .active && selectedIndex == index && !isVideoPaused,
-      muted: post.suppressesOriginalAudio || isMuted, imageDelivery: post.imageDelivery(at: index, dataSaver: false)
+      muted: post.suppressesOriginalAudio || isMuted, writing: post.mediaWriting(at: index), imageDelivery: post.imageDelivery(at: index, dataSaver: false)
     )
     .frame(maxWidth: .infinity, maxHeight: .infinity)
 #if DEBUG

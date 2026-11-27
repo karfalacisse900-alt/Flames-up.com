@@ -164,20 +164,11 @@ final class SettingsSystemTests: XCTestCase {
     XCTAssertTrue(app.buttons["welcome.guest"].waitForExistence(timeout: 5))
   }
 
-  func testBuyerMethodsRemainSeparateAndLogoutCanCancel() {
+  func testRetiredBuyerRoutesAreAbsentAndLogoutCanCancel() {
     let app = launch(["--captro-quality-settings"])
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15))
-    tapRow("Purchases & receipts", app: app)
-    tapRow("Payments & payouts", app: app)
-    XCTAssertTrue(app.navigationBars["Payments & payouts"].waitForExistence(timeout: 5))
-    tapRow("Payment methods", app: app)
-    XCTAssertTrue(app.navigationBars["Payment methods"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Add payment method"].waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["Continue setup"].exists)
-    capture(app, "buyer-payment-methods")
-    app.navigationBars.buttons.firstMatch.tap()
-    app.navigationBars.buttons.firstMatch.tap()
-    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertFalse(app.staticTexts["Purchases & receipts"].exists)
+    XCTAssertFalse(app.buttons["Add payment method"].exists)
     tapRow("Log out", app: app)
     XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
     capture(app, "logout-confirmation")

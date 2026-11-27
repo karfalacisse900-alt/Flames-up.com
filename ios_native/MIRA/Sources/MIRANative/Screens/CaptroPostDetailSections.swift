@@ -42,14 +42,7 @@ struct CaptroPostDetailSections: View {
           case .travel:
             CaptroTravelDetailSection(post: post, ticket: model.privateObject?.ticket, api: model.api)
           case .receipt, .invoice:
-            if let document = model.privateObject?.document {
-              CaptroDocumentFacts(review: document).padding(16)
-            } else if !model.isLoadingObject && model.objectError == nil {
-              VStack(alignment: .leading, spacing: 12) {
-                Text(post.detail?.document?.merchantName ?? post.titleText).font(.system(size: 24, weight: .bold))
-                Label("Document details are private", systemImage: "lock").font(.system(size: 14))
-              }.padding(16)
-            }
+            EmptyView()
           }
         }
       }

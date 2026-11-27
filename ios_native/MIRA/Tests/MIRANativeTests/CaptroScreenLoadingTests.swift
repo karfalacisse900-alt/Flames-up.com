@@ -87,7 +87,7 @@ final class CaptroScreenLoadingTests: XCTestCase {
   func testCommentsKeepCachedRepliesOnFailureAndClearRevokedAccess() async throws {
     MIRALocalJSONCache.setAccountScope(userId: "comment-viewer-\(UUID())")
     defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
-    let post = try JSONDecoder().decode(MIRAPost.self, from: Data(#"{"id":"comments-fixture","commentsCount":94}"#.utf8))
+    let post = try JSONDecoder().decode(MIRAPost.self, from: Data(#"{"id":"comments-fixture","visibility":"public","commentsCount":94}"#.utf8))
     let reply = try JSONDecoder().decode(MIRAComment.self, from: Data(#"{"id":"reply","parentId":"parent","content":"Fixture reply"}"#.utf8))
     let client = api()
     let scope = MIRALocalJSONCache.currentScopeIdentifier
@@ -113,6 +113,21 @@ final class CaptroScreenLoadingTests: XCTestCase {
     await detail.loadComments()
     XCTAssertEqual(PolishLoadingProtocol.count("/posts/comments-fixture/comments"), requests)
     XCTAssertEqual(PolishLoadingProtocol.count("/auth/me"), 0, "Comments should not wait for the viewer profile")
+  }
+
+  func testReopeningPublicThreadHasRowsBeforeFirstTaskAndPrivateThreadWaits() throws {
+    let client = api()
+    let row = try JSONDecoder().decode(MIRAComment.self, from: Data(#"{"id":"c","content":"Seen"}"#.utf8))
+    client.presentations.setPublicThread([row], for: "p")
+    for visibility in ["public", "private"] {
+      let data = try JSONSerialization.data(withJSONObject: ["id": "p", "visibility": visibility])
+      let post = try JSONDecoder().decode(MIRAPost.self, from: data)
+      let detail = PostDetailModel(post: post, api: client)
+      XCTAssertEqual(detail.didResolveComments, visibility == "public")
+      XCTAssertEqual(detail.comments.count, visibility == "public" ? 1 : 0)
+    }
+    client.presentations.invalidate()
+    XCTAssertNil(client.presentations.cachedPublicThread("p"))
   }
 
   func testSelectingAndRemovingChatMediaDoesNotUploadOrSend() async throws {

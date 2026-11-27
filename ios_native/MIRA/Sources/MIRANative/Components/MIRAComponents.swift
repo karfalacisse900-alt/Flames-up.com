@@ -1058,8 +1058,9 @@ struct MIRAResolvedVideoPlayer: View {
     ZStack {
       placeholder
 
-      if let preparedPreview { Image(uiImage: preparedPreview).resizable().aspectRatio(contentMode: contentMode) }
-      if let previewURL = currentPosterURL {
+      if let preparedPreview {
+        Image(uiImage: preparedPreview).resizable().aspectRatio(contentMode: contentMode)
+      } else if let previewURL = currentPosterURL {
         MIRACachedImage(url: previewURL, maxPixelSize: MIRAMediaSizing.feedTargetHeight, onImageLoaded: reportRatio) { image in
           image.resizable().aspectRatio(contentMode: contentMode)
         } placeholder: {
@@ -1078,7 +1079,7 @@ struct MIRAResolvedVideoPlayer: View {
           if ready { MIRAPerformanceTimeline.markOnce("time_to_first_video_frame", detail: "layer_presented") }
         }
           .opacity(hasPresentedFrame ? 1 : 0)
-          .animation(CaptroMotion.mediaFadeAnimation(reduceMotion: reduceMotion), value: hasPresentedFrame)
+          .animation(preparedPreview == nil ? CaptroMotion.mediaFadeAnimation(reduceMotion: reduceMotion) : nil, value: hasPresentedFrame)
           .onChange(of: matchingSound, initial: true) { old, new in
             old?.music.detachVideo(player, source: url)
             new?.music.attachVideo(player, source: url)
@@ -1158,6 +1159,7 @@ struct MIRAResolvedVideoPlayer: View {
         MIRAPlaybackCoordinator.releaseVideo(player)
         player.replaceCurrentItem(with: nil)
       }
+      hasPresentedFrame = false
       player = nil
       isPlayerReady = false
     }
@@ -1223,6 +1225,7 @@ struct MIRAResolvedVideoPlayer: View {
       readinessTask?.cancel()
       if let player { MIRAPlaybackCoordinator.releaseVideo(player) }
       stopVideoMetric(status: "url_changed")
+      hasPresentedFrame = false
       player = nil
       thumbnailURL = nil
       generatedThumbnail = nil
@@ -1233,6 +1236,7 @@ struct MIRAResolvedVideoPlayer: View {
       loadedVideoURL = url
     } else if failed && shouldPlay {
       player?.pause()
+      hasPresentedFrame = false
       player = nil
       isPlayerReady = false
       failed = false
@@ -1450,6 +1454,7 @@ struct MIRAResolvedVideoPlayer: View {
       await MainActor.run {
         guard shouldPlay, loadedVideoURL == expectedURL, videoRetryAttempt == attempt else { return }
         if let player { MIRAPlaybackCoordinator.releaseVideo(player) }
+        hasPresentedFrame = false
         player = nil
         isPlayerReady = false
         failed = false

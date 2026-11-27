@@ -54,7 +54,6 @@ final class MIRAStartupCoordinator: ObservableObject {
   let feedModel: MainFeedModel
   let chatModel: ChatNativeModel
   let profileModel: ProfileNativeModel
-  let paymentsModel: CaptroPaymentsModel
 
   fileprivate let api: MIRAAPIClient
   private var didStart = false
@@ -66,7 +65,6 @@ final class MIRAStartupCoordinator: ObservableObject {
     self.feedModel = MainFeedModel(api: api)
     self.chatModel = ChatNativeModel(api: api)
     self.profileModel = ProfileNativeModel(api: api)
-    self.paymentsModel = CaptroPaymentsModel(api: api)
   }
 
   func start(authSession: MIRAAuthSession) async {
@@ -102,7 +100,6 @@ final class MIRAStartupCoordinator: ObservableObject {
 
     profileModel.primeUser(authSession.user)
     chatModel.configure(currentUserId: authSession.user?.id ?? "")
-    paymentsModel.configure(currentUserId: authSession.user?.id ?? "")
     phase = .preparingFeed
     // Home may hydrate its scoped snapshot while the brief splash is visible.
     // Profile, chat and payment requests belong to their own screens.
@@ -125,8 +122,6 @@ final class MIRAStartupCoordinator: ObservableObject {
       self.profileModel.resetForAccountChange()
       self.chatModel.configure(currentUserId: "")
       self.chatModel.configure(currentUserId: accountID ?? "")
-      self.paymentsModel.configure(currentUserId: "")
-      self.paymentsModel.configure(currentUserId: accountID ?? "")
       self.profileModel.primeUser(authSession.user)
       await self.feedModel.load(forceRefresh: true)
     }
@@ -227,8 +222,6 @@ public struct MIRANativeRootView: View {
     .background((startup.isSplashMounted ? MIRATheme.Color.launchBackground : MIRATheme.Color.appBackground).ignoresSafeArea())
     .background(CaptroRecoveryPresenter(session: authSession, api: api,
       ready: startup.isRoutingReady && !startup.isSplashMounted).frame(width: 0, height: 0))
-    .background(CaptroSupportReturnPresenter(store: supportReturns, session: authSession, api: api,
-      ready: startup.isRoutingReady && !startup.isSplashMounted).frame(width: 0, height: 0))
     .sheet(item: Binding(get: { startup.isRoutingReady && !startup.isSplashMounted ? profileLink : nil },
       set: { profileLink = $0 })) { route in
       NavigationStack {
@@ -250,11 +243,6 @@ public struct MIRANativeRootView: View {
     }
     .environmentObject(localization)
     .environmentObject(supportReturns)
-    .onReceive(NotificationCenter.default.publisher(for: .captroSupportReturned)) { notification in
-      if CaptroSupportPolicy.enabled, let id = notification.object as? String, UUID(uuidString: id) != nil {
-        supportReturns.pendingPurchaseID = id
-      }
-    }
     .environment(\.captroSupportViewerID, authSession.user?.id)
     // The system launch screen uses the device appearance. Apply the user's
     // in-app preference only after its matching first-frame overlay has left.
@@ -297,7 +285,6 @@ public struct MIRANativeRootView: View {
         }
         startup.profileModel.resetForAccountChange()
         startup.chatModel.configure(currentUserId: userID ?? "")
-        startup.paymentsModel.configure(currentUserId: userID ?? "")
         if userID != nil {
           startup.profileModel.primeUser(authSession.user)
           startup.feedModel.configureGuestMode(false)
@@ -357,7 +344,7 @@ public struct MIRANativeRootView: View {
       registerPushToken(token)
     }
     .onOpenURL { url in
-      if CaptroSettingsLink.matches(url) {
+      if CaptroSettingsLink.matches(url) || CaptroSupportPolicy.returnPurchase(url) != nil {
         profileLink = nil
         teaInvite = nil
         openSettingsFromLink = true
@@ -365,11 +352,6 @@ public struct MIRANativeRootView: View {
         return
       }
       if let invite = CaptroTeaInviteRoute.parse(url) { teaInvite = invite; return }
-      if CaptroSupportPolicy.enabled, let purchaseID = CaptroSupportPolicy.returnPurchase(url) {
-        supportReturns.pendingPurchaseID = purchaseID
-        NotificationCenter.default.post(name: .captroSupportReturned, object: purchaseID)
-        return
-      }
       if let route = CaptroProfileLink.parse(url) { profileLink = route; return }
       if StripeAPI.handleURLCallback(with: url) { return }
       let googleHandled = GIDSignIn.sharedInstance.handle(url)
@@ -462,7 +444,6 @@ public struct MIRANativeRootView: View {
             authSession: authSession,
             model: startup.profileModel,
             chatModel: startup.chatModel,
-            paymentsModel: startup.paymentsModel,
             openSettingsFromLink: $openSettingsFromLink
           )
         }

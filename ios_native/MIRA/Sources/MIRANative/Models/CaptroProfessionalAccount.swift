@@ -8,7 +8,7 @@ enum CaptroSettingsLink {
     let parts = [host] + url.path.split(separator: "/").map { $0.lowercased() }
     let route = (parts.first == "settings" ? Array(parts.dropFirst()) : parts)
     if route.isEmpty { return true }
-    if let first = route.first, ["professional", "professional-account", "professional-accounts"].contains(first) {
+    if let first = route.first, ["professional", "professional-account", "professional-accounts", "payments", "purchases", "receipts", "receipt", "payment-methods", "add-card", "saved-cards"].contains(first) {
       return true
     }
     return [["creator","apply"], ["gig","apply"], ["business","apply"]].contains(route)

@@ -70,6 +70,7 @@ final class SettingsNativeModel: ObservableObject {
   init(api: MIRAAPIClient, authSession: MIRAAuthSession?) {
     self.api = api
     self.authSession = authSession
+    loadScope = api.presentationScope
     apply(user: authSession?.user)
   }
 
@@ -235,25 +236,21 @@ final class SettingsNativeModel: ObservableObject {
 public struct SettingsNativeView: View {
   @StateObject private var model: SettingsNativeModel
   @StateObject private var profileModel: ProfileNativeModel
-  private let paymentsModel: CaptroPaymentsModel?
   @EnvironmentObject private var localization: MIRALocalization
   @State private var showLogoutConfirm = false
 
   public init(api: MIRAAPIClient, authSession: MIRAAuthSession? = nil) {
     _model = StateObject(wrappedValue: SettingsNativeModel(api: api, authSession: authSession))
     _profileModel = StateObject(wrappedValue: ProfileNativeModel(api: api))
-    paymentsModel = nil
   }
 
   init(
     api: MIRAAPIClient,
     authSession: MIRAAuthSession? = nil,
-    profileModel: ProfileNativeModel,
-    paymentsModel: CaptroPaymentsModel?
+    profileModel: ProfileNativeModel
   ) {
     _model = StateObject(wrappedValue: SettingsNativeModel(api: api, authSession: authSession))
     _profileModel = StateObject(wrappedValue: profileModel)
-    self.paymentsModel = paymentsModel
   }
 
   public var body: some View {
@@ -269,8 +266,6 @@ public struct SettingsNativeView: View {
         SettingsNavigationRow(title: "Verification badge", systemImage: "checkmark.seal",
           destination: CaptroVerificationView(api: model.api))
           .accessibilityIdentifier("verification.settings")
-        SettingsNavigationRow(title: "Purchases & receipts", systemImage: "doc.text",
-          destination: SettingsPurchasesView(model: profileModel, paymentsModel: paymentsModel))
       }
       SettingsCard(title: localization.string("settings.preferences")) {
         SettingsNavigationRow(title: "Appearance", systemImage: "circle.lefthalf.filled", destination: PreferenceSettingsNativeView())
@@ -787,128 +782,6 @@ private struct AccessibilitySettingsNativeView: View {
           .font(.subheadline).foregroundStyle(.secondary)
       }
     }
-  }
-}
-
-private struct SettingsPurchasesView: View {
-  @ObservedObject var model: ProfileNativeModel
-  let paymentsModel: CaptroPaymentsModel?
-
-  private var paymentsDestination: CaptroPaymentsView {
-    if let paymentsModel {
-      return CaptroPaymentsView(api: model.api, model: paymentsModel)
-    }
-    return CaptroPaymentsView(api: model.api)
-  }
-
-  var body: some View {
-    SettingsDetailScaffold(title: "Purchases & receipts") {
-      if let dashboard = model.commerceDashboard {
-        if dashboard.myStuff.isEmpty {
-          ContentUnavailableView("No purchases yet", systemImage: "doc.text", description: Text("Your purchases and access will appear here."))
-        } else {
-          Section {
-            ForEach(dashboard.myStuff) { purchase in
-              NavigationLink {
-                SettingsPurchaseDetailView(purchase: purchase, api: model.api)
-              } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(purchase.itemTitle).font(.body)
-                  Text("\(purchase.totalLabel) · \(purchase.status.replacingOccurrences(of: "_", with: " ").capitalized)")
-                    .font(.footnote).foregroundStyle(.secondary)
-                  if let date = CaptroStampAdapter.date(purchase.purchasedAt) {
-                    Text(date, style: .date).font(.caption).foregroundStyle(.secondary)
-                  }
-                }.frame(minHeight: 44)
-              }
-            }
-          }
-        }
-      } else if model.isLoadingActivity { ProgressView("Loading purchases…") }
-      if let error = model.activityError {
-        Section {
-          Text(error).foregroundStyle(.red)
-          Button("Try again") { Task { await model.loadActivity(forceRefresh: true) } }
-            .disabled(model.isLoadingActivity)
-        }
-      }
-      Section {
-        SettingsNavigationRow(title: "Payments & payouts", systemImage: "creditcard", destination: paymentsDestination)
-        CaptroExistingWorkspaceLinks(api: model.api)
-      }
-    }
-    .task { await model.loadActivity() }.refreshable { await model.loadActivity(forceRefresh: true) }
-  }
-}
-
-private struct SettingsPurchaseDetailView: View {
-  let purchase: CaptroCommercePurchase
-  let api: MIRAAPIClient
-  @State private var pass: CaptroDashboardPassPresentation?
-  @State private var isLoadingPass = false
-  @State private var error: String?
-
-  var body: some View {
-    SettingsDetailScaffold(title: "Purchase") {
-      Section {
-        Text(purchase.itemTitle).font(.headline)
-        LabeledContent("Ticket / option", value: purchase.priceLabel)
-        LabeledContent("Quantity", value: String(purchase.quantity))
-        LabeledContent("Status", value: purchase.status.replacingOccurrences(of: "_", with: " ").capitalized)
-      }
-      Section("Receipt") {
-        if let subtotal = purchase.itemAmount { amountRow("Subtotal", subtotal) }
-        if let fee = purchase.serviceFeeAmount { amountRow("Service fee", fee) }
-        if let tax = purchase.taxAmount { amountRow("Tax", tax) }
-        amountRow("Total", purchase.totalAmount).fontWeight(.semibold)
-        if let method = purchase.receiptPaymentMethod {
-          LabeledContent("Payment method", value: "\(method.brand.capitalized) •••• \(method.last4)")
-        }
-        if let dateString = purchase.purchasedAt {
-          if let date = CaptroStampAdapter.date(dateString) {
-            LabeledContent("Date", value: date.formatted(date: .abbreviated, time: .shortened))
-          }
-        }
-        LabeledContent("Order") { Text(purchase.id).font(.footnote).textSelection(.enabled) }
-      }
-      if let entitlement = purchase.entitlement {
-        Section("Access") {
-          LabeledContent("Status", value: entitlement.status.replacingOccurrences(of: "_", with: " ").capitalized)
-          if entitlement.hasPass == true || ["ticket", "redemption"].contains(entitlement.kind) {
-            Button {
-              guard !isLoadingPass else { return }
-              isLoadingPass = true; error = nil
-              Task {
-                defer { isLoadingPass = false }
-                do {
-                  let response = try await api.loadCommercePass(entitlementId: entitlement.id)
-                  if let returned = response.pass {
-                    pass = CaptroDashboardPassPresentation(purchase: response.purchase, pass: returned)
-                  } else { error = "No scannable pass is available for this purchase." }
-                } catch { self.error = (error as? MIRAAPIError)?.errorDescription ?? "Could not load your pass. Try again." }
-              }
-            } label: {
-              HStack { Label("View ticket & QR", systemImage: "qrcode"); Spacer(); if isLoadingPass { ProgressView() } }
-            }.disabled(isLoadingPass)
-          }
-          if let destinationId = entitlement.destinationId, ["membership", "group_access"].contains(entitlement.kind) {
-            NavigationLink("Open access") {
-              ConversationNativeView(groupId: destinationId, title: purchase.itemTitle, api: api).miraHideTabBarOnAppear()
-            }
-          }
-        }
-      }
-      if let error { Text(error).foregroundStyle(.red).font(.subheadline) }
-      Section {
-        SettingsLinkRow(title: "Purchase & refund help", subtitle: "", systemImage: "questionmark.circle", url: captroSupportURL(subject: "Purchase help"))
-      }
-    }
-    .privacySensitive()
-    .sheet(item: $pass) { CaptroDashboardPassView(presentation: $0) }
-  }
-
-  private func amountRow(_ title: String, _ amount: Int) -> some View {
-    LabeledContent(title, value: CaptroMoney.format(minorUnits: amount, currency: purchase.currency))
   }
 }
 

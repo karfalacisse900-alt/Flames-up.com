@@ -260,23 +260,9 @@ final class CaptroCacheIsolationTests: XCTestCase {
     }
   }
 
-  func testPaymentDisplayStateIsClearedOnAccountSwitch() async throws {
-    let method = try JSONDecoder().decode(
-      CaptroSavedPaymentMethod.self,
-      from: Data(#"{"id":"pm_test","brand":"visa","last4":"1234","expirationMonth":12,"expirationYear":2028,"funding":"debit"}"#.utf8)
-    )
-    await MainActor.run {
-      let model = CaptroPaymentsModel(api: MIRAAPIClient(sessionProvider: StaticSessionProvider(token: "test")))
-      model.configure(currentUserId: "account-a")
-      model.methods = [method]
-      model.cardError = "Old account error"
-      model.earningsModel.errorMessage = "Old balance error"
-
-      model.configure(currentUserId: "account-b")
-      XCTAssertTrue(model.methods.isEmpty)
-      XCTAssertNil(model.cardError)
-      XCTAssertNil(model.earningsModel.errorMessage)
-      XCTAssertNil(model.earningsModel.response)
+  func testRetiredPaymentLinksOpenSettings() throws {
+    for path in ["settings/payment-methods", "receipts/old", "purchases", "settings/add-card"] {
+      XCTAssertTrue(CaptroSettingsLink.matches(try XCTUnwrap(URL(string: "captro://" + path))))
     }
   }
 

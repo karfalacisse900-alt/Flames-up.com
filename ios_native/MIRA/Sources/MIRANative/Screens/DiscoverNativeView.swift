@@ -1553,9 +1553,17 @@ struct StoryViewerNativeView: View {
             let count = max(1, order.stories[owner]?.count ?? 1)
             let fill = CaptroStoryOrder.fill(owner: index, active: order.owners.firstIndex(of: activeGroup.id) ?? 0,
               story: selectedIndex, count: count, progress: progressID == currentStory?.id ? progress : 0)
-            GeometryReader { segment in
-              Capsule().fill(Color(white: 0.8)).overlay(alignment: .leading) {
-                Capsule().fill(Color(white: 0.12)).frame(width: segment.size.width * fill)
+            GeometryReader { group in
+              let gap = min(3, group.size.width / CGFloat(count * 3))
+              HStack(spacing: gap) {
+                ForEach(0..<count, id: \.self) { storyIndex in
+                  let fraction = min(1, max(0, fill * CGFloat(count) - CGFloat(storyIndex)))
+                  GeometryReader { segment in
+                    Capsule().fill(Color(white: 0.78)).overlay(alignment: .leading) {
+                      Capsule().fill(Color(white: 0.12)).frame(width: segment.size.width * fraction)
+                    }
+                  }
+                }
               }
             }
           }
