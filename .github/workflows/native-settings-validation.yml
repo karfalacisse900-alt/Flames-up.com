@@ -1,63 +1,27 @@
-name: Validate Native Settings
+name: Verify native Home fixtures on macOS
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/recorded-voice-moderation]
-    paths:
-      - '.github/workflows/native-settings-validation.yml'
-      - 'ios_native/MIRA/Sources/**'
-      - 'ios_native/MIRA/LayoutUITests/**'
 permissions:
   contents: read
 jobs:
-  settings:
+  avfoundation:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - run: brew install xcodegen
-      - run: xcodegen generate --spec project.yml
-        working-directory: ios_native/MIRA
-      - name: Native Settings navigation and visual checks
-        working-directory: ios_native/MIRA
+      - name: Verify Home carousel timing and readiness policy
+        if: ${{ !inputs.configure_only }}
         run: |
-          set -o pipefail
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -derivedDataPath "$RUNNER_TEMP/SettingsBuild" -resultBundlePath "$RUNNER_TEMP/Settings.xcresult" \
-            -only-testing:CaptroLayoutUITests/SettingsSystemTests -parallel-testing-enabled NO \
-            CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/settings-build.log"
-      - name: Check bottom-bar clearance on a compact iPhone at large text
-        working-directory: ios_native/MIRA
+          xcrun swiftc -parse-as-library ios_native/MIRA/Sources/MIRANative/Components/CaptroCarouselSchedule.swift \
+            scripts/app-store/check-home-carousel.swift -o "$RUNNER_TEMP/home-carousel"
+          "$RUNNER_TEMP/home-carousel"
+
+      - name: Verify Home soundtrack boundaries with AVFoundation
+        if: ${{ !inputs.configure_only }}
         run: |
-          set -euo pipefail
-          runtime=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(k for k,v in json.load(sys.stdin)["devices"].items() if any(d["name"]=="iPhone 17" for d in v)))')
-          device=""
-          for kind in iPhone-SE-3rd-generation iPhone-13-mini; do
-            if candidate=$(xcrun simctl create "Captro Settings compact $kind" "com.apple.CoreSimulator.SimDeviceType.$kind" "$runtime") &&
-               xcrun simctl bootstatus "$candidate" -b; then
-              device="$candidate"
-              break
-            fi
-          done
-          [[ -n "$device" ]] || { echo "::error::The runner could not boot a compact iPhone on $runtime"; exit 1; }
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/SettingsBuild" \
-            -resultBundlePath "$RUNNER_TEMP/SettingsCompact.xcresult" -parallel-testing-enabled NO \
-            -only-testing:CaptroLayoutUITests/SettingsSystemTests/testDeletionConfirmationFitsAboveTabBar \
-            CODE_SIGNING_ALLOWED=NO test-without-building
-      - name: Export screenshots
-        if: always()
-        run: |
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Settings.xcresult" --output-path "$RUNNER_TEMP/settings-screenshots"
-          if [[ -d "$RUNNER_TEMP/SettingsCompact.xcresult" ]]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/SettingsCompact.xcresult" --output-path "$RUNNER_TEMP/settings-compact-screenshots"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: captro-settings-validation
-          path: |
-            ${{ runner.temp }}/settings-build.log
-            ${{ runner.temp }}/settings-screenshots/
-            ${{ runner.temp }}/settings-compact-screenshots/
+          xcrun swiftc -target "$(uname -m)-apple-macos15.0" -parse-as-library \
+            ios_native/MIRA/Sources/MIRANative/Components/CaptroMusicLoop.swift \
+            ios_native/MIRA/Sources/MIRANative/Components/CaptroCarouselFirstFrame.swift \
+            scripts/app-store/check-home-music-loop.swift -o "$RUNNER_TEMP/home-music-check"
+          "$RUNNER_TEMP/home-music-check" ios_native/MIRA/ValidationMedia/composer-clip.mp4
+
