@@ -342,6 +342,19 @@ final class TeaConversationTests: XCTestCase {
     shot("conversation-large-text",app)
   }
 
+  func testExpandedReplySurvivesReturningFromTheSameNote() {
+    let app = launch(["--tea-sentence-fixture"])
+    row(101, app).tap()
+    let sentence = app.textViews["tea.sentence.1:23:63"]
+    XCTAssertTrue(sentence.waitForExistence(timeout: 8))
+    sentence.tap()
+    let reply = app.staticTexts["Where did you end up shooting?"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 8))
+    back(app)
+    row(101, app).tap()
+    XCTAssertTrue(reply.waitForExistence(timeout: 4))
+  }
+
   func testSentenceRepliesCollapsedExpandedAndClearKeepsDraft() {
     let app=launch(["--tea-sentence-fixture"])
     row(101,app).tap()
