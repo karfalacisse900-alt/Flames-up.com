@@ -169,7 +169,7 @@ final class CaptroPostMediaTests: XCTestCase {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let movieURL = directory.appendingPathComponent("picture.mov")
-    try await writeTinyMovie(to: movieURL, seconds: 180)
+    try await repeatEncodedMovie(to: movieURL, seconds: 180)
 
     let input = MIRAPickedMedia(data: try Data(contentsOf: movieURL), kind: .video, fileName: "picture.mov",
       mimeType: "video/quicktime")
@@ -222,39 +222,34 @@ final class CaptroPostMediaTests: XCTestCase {
     XCTAssertTrue(audioTracks.isEmpty)
   }
 
-  private func writeTinyMovie(to url: URL, seconds: Int) async throws {
-    let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-      AVVideoCodecKey: AVVideoCodecType.jpeg, AVVideoWidthKey: 64, AVVideoHeightKey: 64
-    ])
-    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
-      sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-    guard writer.canAdd(input) else { throw MIRAAPIError.emptyResponse }
-    writer.add(input)
-    guard writer.startWriting() else { throw writer.error ?? MIRAAPIError.emptyResponse }
-    writer.startSession(atSourceTime: .zero)
-    var image: CVPixelBuffer?
-    guard CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &image) == kCVReturnSuccess,
-          let image else { throw MIRAAPIError.emptyResponse }
-    CVPixelBufferLockBaseAddress(image, [])
-    if let base = CVPixelBufferGetBaseAddress(image) {
-      memset(base, 100, CVPixelBufferGetBytesPerRow(image) * CVPixelBufferGetHeight(image))
+  private func repeatEncodedMovie(to url: URL, seconds: Int) async throws {
+    // Reuse Captro's actual H.264 picker fixture. Test setup needs no camera or simulator encoder.
+    let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("ValidationMedia/composer-clip.mp4")
+    let fixture = Bundle(for: CaptroPostMediaTests.self).url(forResource: "composer-clip", withExtension: "mp4") ?? checkout
+    let asset = AVURLAsset(url: fixture)
+    let tracks = try await asset.loadTracks(withMediaType: .video)
+    let source = try XCTUnwrap(tracks.first)
+    let range = try await source.load(.timeRange)
+    XCTAssertGreaterThan(range.duration, .zero)
+    guard range.duration > .zero else { throw MIRAAPIError.emptyResponse }
+    let movie = AVMutableComposition()
+    let picture = try XCTUnwrap(movie.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
+    picture.preferredTransform = try await source.load(.preferredTransform)
+    let end = CMTime(value: Int64(seconds), timescale: 1)
+    var cursor = CMTime.zero
+    while cursor < end {
+      let span = CMTimeMinimum(range.duration, end - cursor)
+      try picture.insertTimeRange(CMTimeRange(start: range.start, duration: span), of: source, at: cursor)
+      cursor = cursor + span
     }
-    CVPixelBufferUnlockBaseAddress(image, [])
-    let clock = ContinuousClock()
-    let deadline = clock.now.advanced(by: .seconds(30))
-    for second in 0..<seconds {
-      while !input.isReadyForMoreMediaData {
-        guard writer.status == .writing, clock.now < deadline else { throw writer.error ?? MIRAAPIError.emptyResponse }
-        try await Task.sleep(for: .milliseconds(2))
-      }
-      guard adaptor.append(image, withPresentationTime: CMTime(value: Int64(second), timescale: 1))
-      else { throw writer.error ?? MIRAAPIError.emptyResponse }
+    let export = try XCTUnwrap(AVAssetExportSession(asset: movie, presetName: AVAssetExportPresetPassthrough))
+    export.outputURL = url
+    export.outputFileType = .mov
+    await withCheckedContinuation { continuation in
+      export.exportAsynchronously { continuation.resume() }
     }
-    writer.endSession(atSourceTime: CMTime(value: Int64(seconds), timescale: 1))
-    input.markAsFinished()
-    await writer.finishWriting()
-    guard writer.status == .completed else { throw writer.error ?? MIRAAPIError.emptyResponse }
+    guard export.status == .completed else { throw export.error ?? MIRAAPIError.emptyResponse }
   }
 
   func testWaveformReflectsThePlayableAudio() async throws {

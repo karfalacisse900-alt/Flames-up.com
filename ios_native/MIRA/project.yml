@@ -83,6 +83,8 @@ targets:
       - path: Tests/MIRANativeTests/CaptroStampTests.swift
       - path: Tests/MIRANativeTests/CaptroPostDetailsTests.swift
       - path: Tests/MIRANativeTests/CaptroPostMediaTests.swift
+      - path: ValidationMedia/composer-clip.mp4
+        buildPhase: resources
       - path: Tests/MIRANativeTests/CaptroCacheIsolationTests.swift
       - path: Tests/MIRANativeTests/CaptroCompositionTests.swift
       - path: Tests/MIRANativeTests/CaptroFeedStabilityTests.swift
