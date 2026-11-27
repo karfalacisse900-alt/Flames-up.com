@@ -136,6 +136,12 @@ jobs:
             xcrun simctl addmedia "$device" AppTarget/Assets.xcassets/CaptroLaunchLogo.imageset/captro-lockup-black.png ValidationMedia/composer-clip.mp4
           fi
           destination="platform=iOS Simulator,id=$device"
+          if [[ "$TEST_FILTER" == *"FavoritesTests"* ]]; then
+            xcodebuild -quiet -project Captro.xcodeproj -scheme Captro -configuration Debug -jobs 2 \
+              -destination "$destination" -derivedDataPath "$RUNNER_TEMP/PolishBuild" \
+              'OTHER_SWIFT_FLAGS=$(inherited) -j1' CODE_SIGNING_ALLOWED=NO build
+            bash ../../scripts/native/install-saved-review-media.sh "$device"
+          fi
           xcodebuild -version
           xcrun simctl list runtimes
           git rev-parse HEAD
@@ -212,6 +218,10 @@ jobs:
           set -o pipefail
           runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(next(r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "iOS" in r["name"]))')
           device=$(xcrun simctl create 'Captro polish small' com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$runtime")
+          if [[ "$TEST_FILTER" == *"FavoritesTests"* ]]; then
+            xcrun simctl bootstatus "$device" -b
+            bash ../../scripts/native/install-saved-review-media.sh "$device"
+          fi
           small_tests=(-only-testing:CaptroLayoutUITests/NativePolishTests -only-testing:CaptroLayoutUITests/TeaTests)
           if [ "$CONVERSATIONS" = true ]; then small_tests=(-only-testing:CaptroLayoutUITests/TeaConversationTests -only-testing:CaptroLayoutUITests/TeaClubTests); fi
           if [ -n "$TEST_FILTER" ]; then
