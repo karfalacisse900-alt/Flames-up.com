@@ -46,5 +46,5 @@ test('Old links reach Settings without exposing buyer payment screens', () => {
   assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /private var settingsDestination: some View\s*\{\s*SettingsNativeView\(/);
   assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /navigationDestination\(isPresented: \$openSettingsFromLink\) \{ settingsDestination \}/);
   assert.doesNotMatch(native('Screens/SettingsNativeView.swift'), /Payments & payouts|Purchases & receipts|Add card/);
-  assert.match(native('Screens/CaptroPaymentSheetView.swift'), /Secure checkout could not be verified/);
+  assert.doesNotMatch(native('Screens/PostDetailNativeView.swift'), /CaptroPaymentSheetView|checkoutDestination/);
 });

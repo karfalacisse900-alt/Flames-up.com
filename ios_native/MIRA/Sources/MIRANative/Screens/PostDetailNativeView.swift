@@ -29,8 +29,6 @@ final class PostDetailModel: ObservableObject {
   @Published var commerce: CaptroCommerceDetails?
   @Published var commercePurchase: CaptroCommercePurchase?
   @Published var commercePass: CaptroCommercePass?
-  @Published var checkoutDestination: CaptroCheckoutDestination?
-  @Published var paymentConfiguration: CaptroPaymentConfiguration?
   @Published var isUpdatingCommerce = false
   @Published var commerceError: String?
 
@@ -200,18 +198,6 @@ final class PostDetailModel: ObservableObject {
       commerceLog.error("\(endpoint, privacy: .public) network_code=\(network.errorCode)")
     default:
       commerceLog.error("\(endpoint, privacy: .public) request_failed")
-    }
-  }
-
-  func refreshCommerceAfterCheckout() async {
-    for delay in [1, 2, 4] {
-      try? await Task.sleep(for: .seconds(delay))
-      await loadCommerce()
-      if commerce?.isActiveForViewer == true || commerce?.needsApproval == true {
-        if let paymentStorageKey { UserDefaults.standard.removeObject(forKey: paymentStorageKey) }
-        paymentRequestKey = nil
-        return
-      }
     }
   }
 
@@ -740,19 +726,6 @@ public struct PostDetailNativeView: View {
       Button("Cancel", role: .cancel) {}
     }
     .sheet(isPresented: $isEditingEvent) { CaptroEventEditSheet(model: model) }
-    .sheet(item: $model.paymentConfiguration, onDismiss: {
-      Task { await model.refreshCommerceAfterCheckout() }
-    }) { configuration in
-      if let purchase = model.commercePurchase {
-        CaptroPaymentSheetView(api: model.api, configuration: configuration, purchase: purchase)
-      }
-    }
-    .sheet(item: $model.checkoutDestination, onDismiss: {
-      Task { await model.refreshCommerceAfterCheckout() }
-    }) { destination in
-      CaptroCheckoutBrowser(url: destination.url)
-        .ignoresSafeArea()
-    }
     .sheet(item: $supportPresentation) { presentation in
       CaptroSupportSheet(creatorID: presentation.creatorID, name: presentation.name, username: presentation.username,
         avatar: presentation.avatar, api: presentation.api, originPostID: presentation.originPostID,

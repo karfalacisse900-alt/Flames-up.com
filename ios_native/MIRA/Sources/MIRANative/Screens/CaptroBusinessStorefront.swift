@@ -110,7 +110,7 @@ struct CaptroBusinessDirectory: View {
       ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
       if !isGuest {
         ToolbarItem(placement: .primaryAction) {
-          NavigationLink("Your Orders") { CaptroBusinessOrders(api: api) }
+          NavigationLink("Pickups") { CaptroPickupOrders(api: api) }
         }
       }
     }

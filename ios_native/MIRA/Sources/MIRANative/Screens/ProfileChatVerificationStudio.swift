@@ -412,7 +412,6 @@ public struct ProfileNativeView: View {
     _openSettingsFromLink = .constant(false)
     self.authSession = authSession
     self.chatModel = nil
-    self.paymentsModel = nil
     _model = StateObject(wrappedValue: ProfileNativeModel(api: api))
   }
 

@@ -1,12 +1,6 @@
 import CoreImage.CIFilterBuiltins
-import SafariServices
 import SwiftUI
 import UIKit
-
-struct CaptroCheckoutDestination: Identifiable, Equatable {
-  let url: URL
-  var id: String { url.absoluteString }
-}
 
 struct CaptroCommerceDetailSection: View {
   @ObservedObject var model: PostDetailModel
@@ -499,16 +493,4 @@ struct CaptroCommercePassView: View {
     }
   }
 
-}
-
-struct CaptroCheckoutBrowser: UIViewControllerRepresentable {
-  let url: URL
-
-  func makeUIViewController(context: Context) -> SFSafariViewController {
-    let controller = SFSafariViewController(url: url)
-    controller.preferredControlTintColor = UIColor(MIRATheme.Color.forest)
-    return controller
-  }
-
-  func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }

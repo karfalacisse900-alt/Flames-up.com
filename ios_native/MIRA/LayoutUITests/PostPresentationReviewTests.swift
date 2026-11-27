@@ -45,6 +45,30 @@ final class PostPresentationReviewTests: XCTestCase {
     XCTAssertFalse(app.buttons["Record voice reply"].exists)
     capture(app, "ordinary-caption-comments")
   }
+  func testMultipleStoriesFromOneAccountHaveAVisibleCut() throws {
+    let app = launch(["--captro-presentation-review", "--review-story-cuts"])
+    app.buttons["Open Story"].tap()
+    let bar = app.descendants(matching: .any).matching(identifier: "story.accountProgress").firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 8))
+    XCTAssertTrue(bar.label.contains("of 2"))
+    capture(app, "story-progress-two-from-one-account")
+    let shot = app.screenshot().image
+    let scale = CGFloat(try XCTUnwrap(shot.cgImage).width) / app.frame.width
+    let frame = bar.frame
+    func gray(_ x: CGFloat) throws -> UInt8 {
+      let pixel = CGRect(x: x * scale, y: frame.midY * scale, width: 1, height: 1)
+      let image = try XCTUnwrap(shot.cgImage?.cropping(to: pixel))
+      var value: UInt8 = 0
+      try withUnsafeMutablePointer(to: &value) { ptr in
+        let context = try XCTUnwrap(CGContext(data: ptr, width: 1, height: 1, bitsPerComponent: 8,
+          bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      }
+      return value
+    }
+    XCTAssertGreaterThan(try gray(frame.midX), try gray(frame.midX + 6))
+  }
+
   func testStoryViewerStates() {
     for state in ["regular", "linked", "own"] {
       var flags = ["--captro-presentation-review", "--review-kind=" + (state == "linked" ? "club" : "general")]

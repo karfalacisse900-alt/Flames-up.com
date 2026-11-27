@@ -125,12 +125,16 @@ private struct CaptroBusinessTotals: View {
   }
 }
 
-struct CaptroBusinessOrders: View {
+struct CaptroPickupOrders: View {
   let api: MIRAAPIClient
   @State private var orders: [CaptroBusinessOrder] = []
   @State private var error: String?
   @State private var loading = true
   @State private var more = false
+
+  private var pickups: [CaptroBusinessOrder] {
+    orders.filter { ["received", "accepted", "preparing", "ready"].contains($0.status) }
+  }
 
   var body: some View {
     List {
@@ -139,8 +143,8 @@ struct CaptroBusinessOrders: View {
         Text(error)
         Button("Retry") { Task { await load() } }
       }
-      if !loading && error == nil && orders.isEmpty { Text("You have no orders yet.").foregroundStyle(.secondary) }
-      ForEach(orders) { order in
+      if !loading && error == nil && !more && pickups.isEmpty { Text("No active pickups.").foregroundStyle(.secondary) }
+      ForEach(pickups) { order in
         NavigationLink { CaptroBusinessOrderDetail(api: api, order: order, vendor: false) } label: {
           VStack(alignment: .leading) {
             Text(order.businessName).font(.headline)
@@ -148,9 +152,9 @@ struct CaptroBusinessOrders: View {
           }
         }
       }
-      if more { Button("Load older orders") { Task { await load(next: true) } }.disabled(loading) }
+      if more { Button("Load more") { Task { await load(next: true) } }.disabled(loading) }
     }
-    .navigationTitle("Your Orders")
+    .navigationTitle("Pickups")
     .task { await load() }
     .refreshable { await load() }
   }
@@ -209,9 +213,11 @@ struct CaptroBusinessOrderDetail: View {
             if !line.options.isEmpty { Text(line.options.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary) }
           }
         }
-        CaptroBusinessTotals(quote: .init(subtotal: order.subtotal, tax: order.tax, fee: order.fee, total: order.total))
-        if let fee = order.processingFee { Text("Stripe processing: \(captroBusinessPrice(fee))").font(.footnote) }
-        if order.refundedAmount > 0 { Text("Refunded: \(captroBusinessPrice(order.refundedAmount))") }
+        if vendor {
+          CaptroBusinessTotals(quote: .init(subtotal: order.subtotal, tax: order.tax, fee: order.fee, total: order.total))
+          if let fee = order.processingFee { Text("Stripe processing: \(captroBusinessPrice(fee))").font(.footnote) }
+          if order.refundedAmount > 0 { Text("Refunded: \(captroBusinessPrice(order.refundedAmount))") }
+        }
       }
       Section {
         if vendor {
