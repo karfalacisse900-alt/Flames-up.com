@@ -117,6 +117,7 @@ final class MainFeedModel: ObservableObject {
 
   func resetForAccountChange() {
     accountGeneration += 1
+    previousSoundFocus = nil
     cancelMediaPrefetch()
     publicationGeneration += 1
     publicationNotice = nil
@@ -467,17 +468,31 @@ final class MainFeedModel: ObservableObject {
   }
 
   var homeSoundPrefetchEnabled = false
+  private var previousSoundFocus: Int?
+
+  // The viewport indexes visible Home posts. The backing API page can also
+  // contain legacy records that do not produce a row.
+  func soundCandidates(at index: Int, includeCurrent: Bool, movingUp: Bool) -> [MIRAPost] {
+    let step = movingUp ? -1 : 1
+    let first = includeCurrent ? index : index + step
+    return Array((0..<3).compactMap { offset -> MIRAPost? in
+      let i = first + offset * step
+      guard homePosts.indices.contains(i), homePosts[i].hasAudio else { return nil }
+      return homePosts[i]
+    }.prefix(2))
+  }
 
   func prepareSounds(from index: Int, includeCurrent: Bool) {
     guard homeSoundPrefetchEnabled, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch,
-          posts.indices.contains(index) else { return }
-    let start = includeCurrent ? index : index + 1
-    let candidates = Array(posts.dropFirst(start).prefix(3).filter(\.hasAudio).prefix(2))
-    CaptroNextSound.prepare(candidates, keeping: posts[index], api: api)
+          homePosts.indices.contains(index) else { return }
+    let movingUp = !includeCurrent && index < (previousSoundFocus ?? index)
+    previousSoundFocus = index
+    CaptroNextSound.prepare(soundCandidates(at: index, includeCurrent: includeCurrent, movingUp: movingUp),
+      keeping: homePosts[index], api: api)
   }
 
   private func prefetchInitialMediaWindow() {
-    guard let firstPost = posts.first else { return }
+    guard let firstPost = homePosts.first else { return }
     prepareSounds(from: 0, includeCurrent: true)
     prefetchMedia(around: firstPost)
   }

@@ -11,10 +11,7 @@ public enum MIRATheme {
       light: .white,
       dark: UIColor(red: 0.000, green: 0.000, blue: 0.000, alpha: 1)
     )
-    public static let launchBackground = adaptive(
-      light: .white,
-      dark: UIColor(red: 0.000, green: 0.000, blue: 0.000, alpha: 1)
-    )
+    public static let launchBackground = appBackground
     public static let surface = adaptive(
       light: UIColor.white,
       dark: UIColor(red: 0.043, green: 0.043, blue: 0.050, alpha: 1)
@@ -59,14 +56,8 @@ public enum MIRATheme {
       light: .white,
       dark: UIColor(red: 0.078, green: 0.078, blue: 0.086, alpha: 1)
     )
-    public static let editorialCream = adaptive(
-      light: .white,
-      dark: UIColor(red: 0.105, green: 0.105, blue: 0.115, alpha: 1)
-    )
-    public static let editorialInk = adaptive(
-      light: UIColor(white: 0.09, alpha: 1),
-      dark: UIColor(red: 0.955, green: 0.955, blue: 0.960, alpha: 1)
-    )
+    public static let editorialCream = surfaceRaised
+    public static let editorialInk = textPrimary
     public static let editorialMenuText = editorialInk
     public static let editorialBorder = adaptive(
       light: UIColor(white: 0.18, alpha: 0.20),

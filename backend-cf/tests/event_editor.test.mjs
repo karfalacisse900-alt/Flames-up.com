@@ -70,5 +70,6 @@ test('composer respects the keyboard and exposes editable stamps, not just hidde
   assert.match(composer, /CaptroCompositionTextView/);
   assert.match(composer, /TextField\(nameLabel, text: \$draft.title/);
   assert.doesNotMatch(composer, /CaptroEditorialOverlayCard\(content: CaptroEditorialCardContent\(draftStamp: composerStampContent\)/);
-  assert.match(source('Screens/PostDetailNativeView.swift'), /isMuted = false/);
+  assert.match(home, /initiallyMuted: rowStates\.state\(for: post\.id\)\.stampReading\.mutedMediaIDs\.contains/);
+  assert.match(source('Screens/PostDetailNativeView.swift'), /_isMuted = State\(initialValue: initiallyMuted\)/);
 });

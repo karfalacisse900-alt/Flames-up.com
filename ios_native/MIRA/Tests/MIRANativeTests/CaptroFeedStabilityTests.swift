@@ -24,6 +24,19 @@ final class CaptroFeedStabilityTests: XCTestCase {
     XCTAssertEqual(model.homePostIDs, shown)
     XCTAssertNil(model.refreshError)
   }
+  func testSoundPrewarmUsesVisibleRowsInScrollDirection() throws {
+    let model = MainFeedModel(api: MIRAAPIClient())
+    func sound(_ id: String, photo: Bool = true) throws -> MIRAPost {
+      var fields: [String: Any] = ["id": id, "audioProvider": "audius", "audioTrackId": "track-\(id)"]
+      if photo { fields["images"] = ["https://media.example/\(id).jpg"] }
+      return try JSONDecoder().decode(MIRAPost.self, from: JSONSerialization.data(withJSONObject: fields))
+    }
+    model.posts = try [sound("one"), sound("hidden", photo: false), sound("two"), sound("three"), sound("four")]
+    XCTAssertEqual(model.soundCandidates(at: 0, includeCurrent: true, movingUp: false).map(\.id), ["one", "two"])
+    XCTAssertEqual(model.soundCandidates(at: 1, includeCurrent: false, movingUp: false).map(\.id), ["three", "four"])
+    XCTAssertEqual(model.soundCandidates(at: 2, includeCurrent: false, movingUp: true).map(\.id), ["two", "one"])
+  }
+
   func testDerivedHomePresentationTracksMutationsWithoutDeletingStoredRecords() throws {
     let model = MainFeedModel(api: MIRAAPIClient())
     let text = try JSONDecoder().decode(MIRAPost.self, from: Data(#"{"id":"text","caption":"A legacy record"}"#.utf8))

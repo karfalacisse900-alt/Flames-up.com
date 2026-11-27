@@ -1161,36 +1161,6 @@ struct DiscoverSinglePhotoPreviewSheet: View {
   }
 }
 
-private struct StoryThought: Codable, Identifiable, Hashable {
-  let id: String
-  let statusId: String?
-  let userId: String?
-  let body: String
-  let createdAt: String?
-  let userUsername: String?
-  let userFullName: String?
-  let userProfileImage: String?
-
-  var displayName: String {
-    if let userFullName, !userFullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return userFullName.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if MIRAUsernameRules.isValidPublicUsername(userUsername) {
-      return MIRAUsernameRules.normalized(userUsername)
-    }
-    return "Someone"
-  }
-}
-
-private struct StoryThoughtSubmitBody: Encodable {
-  let body: String
-}
-
-private struct StoryThoughtBubbleState: Identifiable, Hashable {
-  let id = UUID()
-  let thought: StoryThought
-}
-
 struct StoryViewerNativeView: View {
   @State private var expiryNow = Date()
   @State private var localRailGroups: [MIRAStoryGroup]?
@@ -1587,18 +1557,6 @@ struct StoryViewerNativeView: View {
               Capsule().fill(Color(white: 0.8)).overlay(alignment: .leading) {
                 Capsule().fill(Color(white: 0.12)).frame(width: segment.size.width * fill)
               }
-              .overlay {
-                if count > 1 {
-                  Canvas { context, size in
-                    let stride = size.width / CGFloat(count)
-                    let gap = min(3, stride / 4)
-                    for boundary in 1..<count {
-                      let cut = CGRect(x: CGFloat(boundary) * stride - gap / 2, y: 0, width: gap, height: size.height)
-                      context.fill(Path(cut), with: .color(.white))
-                    }
-                  }
-                }
-              }
             }
           }
         }
@@ -1908,114 +1866,6 @@ private struct StoryViewersSheet: View {
       do { response = try await api.get("/statuses/\(storyId)/viewers") }
       catch { failed = true }
     }
-  }
-}
-
-private struct StoryThoughtBubbleView: View {
-  let thought: StoryThought
-
-  var body: some View {
-    HStack(alignment: .top, spacing: 8) {
-      RemoteAvatar(url: thought.userProfileImage, size: 28)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(thought.displayName)
-          .font(.system(size: 11, weight: .bold))
-          .foregroundStyle(.white.opacity(0.82))
-          .lineLimit(1)
-        Text(thought.body)
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(.white)
-          .lineLimit(2)
-      }
-    }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
-    .frame(maxWidth: 260, alignment: .leading)
-    .background(.black.opacity(0.34), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 17, style: .continuous)
-        .stroke(.white.opacity(0.08), lineWidth: 1)
-    )
-  }
-}
-
-private struct StoryTopRoundedRectangle: Shape {
-  let radius: CGFloat
-
-  func path(in rect: CGRect) -> Path {
-    let r = min(radius, min(rect.width, rect.height) / 2)
-    var path = Path()
-    path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
-    path.addQuadCurve(
-      to: CGPoint(x: rect.minX + r, y: rect.minY),
-      control: CGPoint(x: rect.minX, y: rect.minY)
-    )
-    path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
-    path.addQuadCurve(
-      to: CGPoint(x: rect.maxX, y: rect.minY + r),
-      control: CGPoint(x: rect.maxX, y: rect.minY)
-    )
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-    path.closeSubpath()
-    return path
-  }
-}
-
-private struct StoryViewerCarouselBubble: View {
-  let group: MIRAStoryGroup
-  let label: String
-  let isSelected: Bool
-
-  private var bubbleSize: CGFloat { isSelected ? 72 : 50 }
-  private var previewStory: MIRAStatusPreview? { group.statuses?.first }
-
-  var body: some View {
-    VStack(spacing: 7) {
-      ZStack {
-        Circle()
-          .stroke(
-            Color.white.opacity(isSelected ? 0.9 : 0.38),
-            lineWidth: isSelected ? 3 : 1
-          )
-          .frame(width: bubbleSize + 8, height: bubbleSize + 8)
-
-        if let mediaURL = previewStory?.mediaURL {
-          RemoteMediaView(
-            url: mediaURL,
-            isVideo: mediaURL.isVideoURL,
-            contentMode: .fill,
-            shouldPlay: false,
-            placeholderColor: MIRATheme.Color.mediaPlaceholder,
-            placeholderTint: .white.opacity(0.55)
-          )
-          .frame(width: bubbleSize, height: bubbleSize)
-          .clipShape(Circle())
-        } else {
-          RemoteAvatar(url: group.userProfileImage, size: bubbleSize)
-        }
-
-        if previewStory?.hasAudio == true {
-          Circle()
-            .fill(.white.opacity(0.88))
-            .frame(width: isSelected ? 22 : 18, height: isSelected ? 22 : 18)
-            .overlay(
-              Image(systemName: "music.note")
-                .font(.system(size: isSelected ? 10 : 8, weight: .bold))
-                .foregroundStyle(MIRATheme.Color.forest)
-            )
-            .offset(x: bubbleSize * 0.35, y: -bubbleSize * 0.32)
-        }
-      }
-
-      Text(label)
-        .font(.system(size: isSelected ? 13 : 11, weight: .semibold))
-        .foregroundStyle(.white.opacity(isSelected ? 0.95 : 0.64))
-        .lineLimit(1)
-        .frame(width: isSelected ? 104 : 72)
-    }
-    .frame(width: isSelected ? 116 : 76, height: 108, alignment: .bottom)
-    .animation(CaptroMotion.mediaFadeAnimation(reduceMotion: false), value: isSelected)
   }
 }
 
