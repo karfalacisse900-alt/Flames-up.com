@@ -320,6 +320,25 @@ final class HomeFullBleedTests: XCTestCase {
     }
   }
 
+  func testManualSoundOnMixedCarousel() {
+    let app = launch(["--captro-visual-mixed-carousel", "--qa-muted-carousel"])
+    let page = app.otherElements["home.post.page.mixed-carousel"]
+    XCTAssertTrue(page.waitForExistence(timeout: 25))
+    let media = page.otherElements["home.post.media"].firstMatch
+    let frame = page.frame
+    for index in 2...4 {
+      carouselDrag(media, forward: true, velocity: .fast, diagonal: false)
+      XCTAssertTrue(page.staticTexts["Photo \(index) of 4"].waitForExistence(timeout: 5))
+      if index == 3 {
+        let mute = page.buttons["home.video.mute"]
+        if mute.label == "Unmute video" { mute.tap() }
+        XCTAssertEqual(mute.label, "Mute video")
+      }
+      XCTAssertEqual(page.frame.minY, frame.minY, accuracy: 1)
+      XCTAssertEqual(page.frame.height, frame.height, accuracy: 1)
+      capture(app, "carousel-manual-\(index)")
+    }
+  }
   func testLocalMixedCarouselAutomaticallyAdvancesWhileMuted() {
     let app = launch(["--captro-visual-mixed-carousel", "--qa-muted-carousel"])
     let page = app.otherElements["home.post.page.mixed-carousel"]

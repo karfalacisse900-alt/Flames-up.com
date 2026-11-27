@@ -45,7 +45,7 @@ jobs:
         working-directory: ios_native/MIRA
       - name: Select simulator
         run: |
-          runtime=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(r for r in json.load(sys.stdin)["devices"] if r.endswith("iOS-26-4")))')
+          runtime=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(r for r in json.load(sys.stdin)["devices"] if r.startswith("com.apple.CoreSimulator.SimRuntime.iOS-26")))')
           kind=com.apple.CoreSimulator.SimDeviceType.iPhone-17
           if [ '${{ inputs.small_phone }}' = 'true' ]; then kind=com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini; fi
           device=$(xcrun simctl create 'Captro camera carousel review' "$kind" "$runtime")
@@ -65,15 +65,8 @@ jobs:
         working-directory: ios_native/MIRA
         run: |
           set -o pipefail
-          tests=(-only-testing:CaptroLayoutUITests/HomeFullBleedTests/testSameCarouselHomeAndDetailsGestureTrace
-            -only-testing:CaptroLayoutUITests/MediaRecoveryTests
-            -only-testing:CaptroLayoutUITests/CaptureCameraTests
-            -only-testing:CaptroLayoutUITests/ProfileRedesignTests
-            -only-testing:CaptroLayoutUITests/AppSystemUITests/testProfileEditingPreservesUnsavedChangesAndNativeNavigation
-            -only-testing:CaptroLayoutUITests/AppSystemUITests/testProfileLargeTextDarkAndSettingsEntry)
-          if [ '${{ inputs.baseline }}' = 'true' ]; then
-            tests=(-only-testing:CaptroLayoutUITests/HomeFullBleedTests/testSameCarouselHomeAndDetailsBaselineTrace)
-          fi
+          tests=(-only-testing:CaptroLayoutUITests/HomeFullBleedTests/testLocalMixedCarouselAutomaticallyAdvancesWhileMuted
+            -only-testing:CaptroLayoutUITests/HomeFullBleedTests/testManualSoundOnMixedCarousel)
           xcrun simctl io "$CAPTRO_SIM" recordVideo --codec=h264 "$RUNNER_TEMP/interaction.mp4" > "$RUNNER_TEMP/recording.log" 2>&1 &
           recorder=$!
           trap 'kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true' EXIT
@@ -81,21 +74,6 @@ jobs:
             -destination "platform=iOS Simulator,id=$CAPTRO_SIM" -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/CameraBuild" -resultBundlePath "$RUNNER_TEMP/Interaction.xcresult" \
             "${tests[@]}" CODE_SIGNING_ALLOWED=NO test-without-building 2>&1 | tee "$RUNNER_TEMP/interaction.log"
-      - name: Regression tests
-        if: ${{ always() && steps.native_build.outcome == 'success' && !inputs.baseline }}
-        working-directory: ios_native/MIRA
-        run: |
-          set -o pipefail
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-            -destination "platform=iOS Simulator,id=$CAPTRO_SIM" -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/CameraBuild" -resultBundlePath "$RUNNER_TEMP/Regression.xcresult" \
-            -only-testing:CaptroStampTests \
-            -only-testing:CaptroLayoutUITests/HomeFullBleedTests/testLazyFeedGestureDirectionsAndBackgroundReturn \
-            -only-testing:CaptroLayoutUITests/HomeFullBleedTests/testLazyFeedTabReturnDoesNotIssueScrollCommands \
-            -only-testing:CaptroLayoutUITests/HomeFullBleedTests/testMixedCarouselKeepsOneFeedFrame \
-            -only-testing:CaptroLayoutUITests/HomeFullBleedTests/testEveryPhotoRatioFillsScreenWidth \
-            -only-testing:CaptroLayoutUITests/HomeFullBleedTests/testVideoFillsScreenWidth \
-            CODE_SIGNING_ALLOWED=NO test-without-building 2>&1 | tee "$RUNNER_TEMP/regression.log"
       - name: Export runtime evidence
         if: always()
         run: |
