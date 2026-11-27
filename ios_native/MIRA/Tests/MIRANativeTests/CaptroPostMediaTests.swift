@@ -154,28 +154,130 @@ final class CaptroPostMediaTests: XCTestCase {
     XCTAssertEqual(previewOnly.clipStart, 0)
     XCTAssertEqual(full.adjustedForPost(videoSeconds: nil).clipDuration, 30)
     XCTAssertEqual(full.adjustedForPost(videoSeconds: nil).clipStart, 45)
+    var oldDraft = shorter
+    oldDraft.playableSeconds = nil
+    let restored = oldDraft.adjustedForPost(videoSeconds: 180)
+    XCTAssertEqual(restored.clipStart, 45)
+    XCTAssertEqual(restored.clipDuration, 19)
     let data = try JSONEncoder().encode(shorter)
     XCTAssertEqual(try JSONDecoder().decode(MIRAAudiusTrack.self, from: data), shorter)
+  }
+
+  @MainActor
+  func testClipEditorUsesActualMovieAndExportedTrimDurations() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let movieURL = directory.appendingPathComponent("picture.mov")
+    try await writeTinyMovie(to: movieURL, seconds: 180)
+
+    let input = MIRAPickedMedia(data: try Data(contentsOf: movieURL), kind: .video, fileName: "picture.mov",
+      mimeType: "video/quicktime")
+    let prepared = await input.preparedForPost()
+    let measured = try XCTUnwrap(prepared.sourceDimension?.durationSeconds)
+    XCTAssertEqual(measured, 180, accuracy: 0.04)
+    var song = try JSONDecoder().decode(MIRAAudiusTrack.self, from: Data(#"{"id":"local-audio"}"#.utf8))
+    let audioURL = directory.appendingPathComponent("song.caf")
+    try writeTestSound(to: audioURL, seconds: 230)
+    let audioAsset = AVURLAsset(url: audioURL)
+    let sourceSeconds = try await audioAsset.load(.duration).seconds
+    song.playableSeconds = Int(sourceSeconds)
+    song.clipStart = 45
+    let full = song.adjustedForPost(videoSeconds: Int(measured))
+    XCTAssertEqual(full.clipStart, 45)
+    XCTAssertEqual(full.clipDuration, 180)
+
+    let exported = try await MIRANativeMediaEditorExporter.exportVideo(media: prepared,
+      recipe: MIRANativeEditRecipe(mediaType: .video, trimStartSeconds: 10, trimEndSeconds: 90))
+    let finalMedia = await exported.preparedForPost()
+    let finalDuration = try XCTUnwrap(finalMedia.sourceDimension?.durationSeconds)
+    XCTAssertEqual(finalDuration, 80, accuracy: 0.04)
+    let trimmed = full.adjustedForPost(videoSeconds: Int(finalDuration))
+    XCTAssertEqual(trimmed.clipStart, 45)
+    XCTAssertEqual(trimmed.clipDuration, 80)
+    song.clipStart = 226
+    let remaining = song.adjustedForPost(videoSeconds: Int(finalDuration))
+    XCTAssertEqual(remaining.clipStart, 226)
+    XCTAssertEqual(remaining.clipDuration, 4)
+
+    let outputURL = directory.appendingPathComponent("edited.mp4")
+    try finalMedia.data.write(to: outputURL)
+    // A clip with audible source material must still produce a picture-only preview.
+    let editedAsset = AVURLAsset(url: outputURL)
+    let withSourceAudio = AVMutableComposition()
+    let editedVideoTracks = try await editedAsset.loadTracks(withMediaType: .video)
+    let sourceAudioTracks = try await audioAsset.loadTracks(withMediaType: .audio)
+    let range = CMTimeRange(start: .zero, duration: CMTime(seconds: finalDuration, preferredTimescale: 600))
+    for source in [try XCTUnwrap(editedVideoTracks.first), try XCTUnwrap(sourceAudioTracks.first)] {
+      let target = try XCTUnwrap(withSourceAudio.addMutableTrack(withMediaType: source.mediaType,
+        preferredTrackID: kCMPersistentTrackID_Invalid))
+      try target.insertTimeRange(range, of: source, at: .zero)
+    }
+    let preview = try await CaptroVideoClipPreview.picture(from: withSourceAudio)
+    let pictureDuration = try await preview.load(.duration).seconds
+    let videoTracks = try await preview.loadTracks(withMediaType: .video)
+    let audioTracks = try await preview.loadTracks(withMediaType: .audio)
+    XCTAssertEqual(pictureDuration, finalDuration, accuracy: 0.04)
+    XCTAssertEqual(videoTracks.count, 1)
+    XCTAssertTrue(audioTracks.isEmpty)
+  }
+
+  private func writeTinyMovie(to url: URL, seconds: Int) async throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+      AVVideoCodecKey: AVVideoCodecType.jpeg, AVVideoWidthKey: 64, AVVideoHeightKey: 64
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+      sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    guard writer.canAdd(input) else { throw MIRAAPIError.emptyResponse }
+    writer.add(input)
+    guard writer.startWriting() else { throw writer.error ?? MIRAAPIError.emptyResponse }
+    writer.startSession(atSourceTime: .zero)
+    var image: CVPixelBuffer?
+    guard CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &image) == kCVReturnSuccess,
+          let image else { throw MIRAAPIError.emptyResponse }
+    CVPixelBufferLockBaseAddress(image, [])
+    if let base = CVPixelBufferGetBaseAddress(image) {
+      memset(base, 100, CVPixelBufferGetBytesPerRow(image) * CVPixelBufferGetHeight(image))
+    }
+    CVPixelBufferUnlockBaseAddress(image, [])
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(30))
+    for second in 0..<seconds {
+      while !input.isReadyForMoreMediaData {
+        guard writer.status == .writing, clock.now < deadline else { throw writer.error ?? MIRAAPIError.emptyResponse }
+        try await Task.sleep(for: .milliseconds(2))
+      }
+      guard adaptor.append(image, withPresentationTime: CMTime(value: Int64(second), timescale: 1))
+      else { throw writer.error ?? MIRAAPIError.emptyResponse }
+    }
+    writer.endSession(atSourceTime: CMTime(value: Int64(seconds), timescale: 1))
+    input.markAsFinished()
+    await writer.finishWriting()
+    guard writer.status == .completed else { throw writer.error ?? MIRAAPIError.emptyResponse }
   }
 
   func testWaveformReflectsThePlayableAudio() async throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("caf")
     defer { try? FileManager.default.removeItem(at: url) }
-    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
-    do {
-      let file = try AVAudioFile(forWriting: url, settings: format.settings)
-      let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32_000))
-      buffer.frameLength = buffer.frameCapacity
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for i in 0..<32_000 {
-        channel[i] = i < 16_000 ? Float(sin(Double(i) * .pi / 20.0)) * 0.8 : 0
-      }
-      try file.write(from: buffer)
-    }
+    try writeTestSound(to: url, seconds: 4)
     let peaks = await CaptroSongWaveform.peaks(url: url, duration: 4, count: 4)
     XCTAssertEqual(peaks.count, 4)
     XCTAssertGreaterThan(peaks.first ?? 0, 0.9)
     XCTAssertLessThan(peaks.last ?? 1, 0.01)
+  }
+
+  private func writeTestSound(to url: URL, seconds: Int) throws {
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+    let file = try AVAudioFile(forWriting: url, settings: format.settings)
+    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000))
+    buffer.frameLength = buffer.frameCapacity
+    let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+    for i in 0..<8_000 { channel[i] = Float(sin(Double(i) * .pi / 20.0)) * 0.8 }
+    for second in 0..<seconds {
+      if second == seconds / 2 { channel.update(repeating: 0, count: 8_000) }
+      try file.write(from: buffer)
+    }
   }
 
   func testThreeMinuteAllowanceIsScopedToHome() throws {

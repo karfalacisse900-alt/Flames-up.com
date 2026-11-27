@@ -42,13 +42,13 @@ private struct CaptroPickedMovie: Transferable {
 }
 
 enum CaptroPostMediaPicker {
-  static func load(_ item: PhotosPickerItem) async throws -> MIRAPickedMedia {
+  static func load(_ item: PhotosPickerItem, maximumVideoSeconds: Double) async throws -> MIRAPickedMedia {
     if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) || $0.conforms(to: .video) }) {
       guard let movie = try await item.loadTransferable(type: CaptroPickedMovie.self) else {
         throw MIRAAPIError.emptyResponse
       }
       let prepared = await movie.media.preparedForPost()
-      _ = try await prepared.validatedVideoDuration(maximum: CaptroPostVideoLimits.homeMaxDurationSeconds)
+      _ = try await prepared.validatedVideoDuration(maximum: maximumVideoSeconds)
       return prepared
     }
     guard let data = try await item.loadTransferable(type: Data.self) else {

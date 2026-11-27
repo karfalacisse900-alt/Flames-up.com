@@ -19,7 +19,7 @@ test('Notes replaces the standalone Capture tab while Home and Story keep their 
   assert.match(rootView, /lazyTab\(\.notes\)/);
   assert.match(rootView, /Label\("Notes", systemImage: "note.text"\)/);
   assert.doesNotMatch(rootView, /CaptroCameraNativeView|lazyTab\(\.scan\)/);
-  assert.match(camera, /captureService = CaptroCameraCaptureService\(\)/);
+  assert.match(camera, /captureService = CaptroCameraCaptureService\(maximumVideoSeconds: maximumVideoSeconds\)/);
   assert.match(captureService, /AVCapturePhotoOutput\(\)/);
   assert.match(captureService, /AVCaptureMovieFileOutput\(\)/);
   assert.match(read('ios_native/MIRA/Sources/MIRANative/Screens/NotificationLibrarySearchCreateViews.swift'), /\.photosPicker\(/);

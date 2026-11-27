@@ -873,12 +873,24 @@ public struct MIRAAudiusTrack: Codable, Identifiable, Hashable {
   // The draft stores the duration of the playable asset, which can be shorter than the catalog track.
   func adjustedForPost(videoSeconds: Int?) -> Self {
     var track = self
-    let known = playableSeconds ?? max(1, (clipStart ?? 0) + (clipDuration ?? min(duration ?? 30, 30)))
-    let limit = min(known, max(1, videoSeconds ?? 30))
-    let length = videoSeconds != nil && fillsVideo == false ? min(limit, max(1, clipDuration ?? limit)) : limit
-    track.clipStart = max(0, min(clipStart ?? 0, known - length))
-    track.clipDuration = length
-    if videoSeconds == nil { track.fillsVideo = nil }
+    guard let known = playableSeconds, known > 0 else {
+      // A restored draft can predate source measurement. Keep the range it actually saved.
+      track.clipStart = max(0, clipStart ?? 0)
+      track.clipDuration = min(max(1, videoSeconds ?? 30), max(1, clipDuration ?? min(duration ?? 30, 30)))
+      return track
+    }
+    let savedStart = max(0, clipStart ?? 0)
+    if let videoSeconds {
+      let start = savedStart < known ? savedStart : 0
+      let maximum = min(known - start, max(1, videoSeconds))
+      track.clipStart = start
+      track.clipDuration = fillsVideo == false ? min(maximum, max(1, clipDuration ?? maximum)) : maximum
+    } else {
+      let length = min(known, 30)
+      track.clipStart = min(savedStart, known - length)
+      track.clipDuration = length
+      track.fillsVideo = nil
+    }
     return track
   }
 

@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as writing from '../src/creation-intent.ts';
 import { retiredPostInputError } from '../src/retired-posting.ts';
-import { orderPostMediaAssets } from '../src/post-media.ts';
+import { orderPostMediaAssets, postSoundtrackLimit } from '../src/post-media.ts';
 import { rankVisibleFeedWindow } from '../src/feed-relevance.ts';
 import { validatedStampVariant } from '../src/stamp-style.ts';
 import { creatorEventDetails, isEventPostType, validateCreatorEvent } from '../src/post-objects.ts';
@@ -88,7 +88,7 @@ function harness({ initial = [], following = [], blocked = [], insertFailure = f
     + '\n' + handler('get', '/posts/world-board', 'world');
   const normalizeMedia = (images, image) => [...new Set([...array(images), image].map(clean).filter(Boolean))];
   const bindings = {
-    ...writing, ...pagination, ...homePosts, retiredPostInputError, orderPostMediaAssets, rankVisibleFeedWindow,
+    ...writing, ...pagination, ...homePosts, retiredPostInputError, orderPostMediaAssets, postSoundtrackLimit, rankVisibleFeedWindow,
     validatedStampVariant, creatorEventDetails, isEventPostType, validateCreatorEvent,
     URL, Headers, Response, console: { warn() {}, error() {} },
     cleanText: clean, cleanMultilineText: clean, publicId: clean,

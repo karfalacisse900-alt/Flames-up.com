@@ -52,13 +52,7 @@ struct CaptroVideoClipPreview: View {
       try await Task.detached(priority: .userInitiated) { try bytes.write(to: file, options: .atomic) }.value
       try Task.checkCancellation()
       let source = AVURLAsset(url: file)
-      guard let videoTrack = try await source.loadTracks(withMediaType: .video).first else { throw MIRAAPIError.emptyResponse }
-      let composition = AVMutableComposition()
-      guard let picture = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
-      else { throw MIRAAPIError.emptyResponse }
-      let videoRange = try await videoTrack.load(.timeRange)
-      try picture.insertTimeRange(videoRange, of: videoTrack, at: .zero)
-      picture.preferredTransform = try await videoTrack.load(.preferredTransform)
+      let composition = try await Self.picture(from: source)
       try Task.checkCancellation()
       let result = AVPlayer(playerItem: AVPlayerItem(asset: composition))
       result.actionAtItemEnd = .pause
@@ -69,6 +63,17 @@ struct CaptroVideoClipPreview: View {
     } catch {
       if !Task.isCancelled { failed = true }
     }
+  }
+
+  static func picture(from source: AVAsset) async throws -> AVMutableComposition {
+    guard let videoTrack = try await source.loadTracks(withMediaType: .video).first else { throw MIRAAPIError.emptyResponse }
+    let composition = AVMutableComposition()
+    guard let picture = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else { throw MIRAAPIError.emptyResponse }
+    let videoRange = try await videoTrack.load(.timeRange)
+    try picture.insertTimeRange(videoRange, of: videoTrack, at: .zero)
+    picture.preferredTransform = try await videoTrack.load(.preferredTransform)
+    return composition
   }
 }
 

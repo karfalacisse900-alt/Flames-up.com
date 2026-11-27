@@ -1325,7 +1325,7 @@ public struct CreatePostNativeView: View {
       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
     .fullScreenCover(isPresented: presentationBinding(.camera)) {
       MIRAStoryLiveCameraView(captureMode: .photoAndVideo, showsMusicButton: false,
-        showsGridOverlay: false, simpleCaptureUI: true, maximumVideoSeconds: CaptroPostVideoLimits.homeMaxDurationSeconds,
+        showsGridOverlay: false, simpleCaptureUI: true, maximumVideoSeconds: maximumVideoSeconds,
         onCapture: { media in addCapturedMediaAndContinue(media); presentation = nil },
         onCancel: { presentation = nil },
         onGallerySelection: { media in addGalleryMedia(media); presentation = nil })
@@ -1511,6 +1511,10 @@ public struct CreatePostNativeView: View {
     mediaItems.enumerated().filter { $0.element.kind == .video }.max {
       ($0.element.sourceDimension?.durationSeconds ?? 0) < ($1.element.sourceDimension?.durationSeconds ?? 0)
     }
+  }
+
+  private var maximumVideoSeconds: Double {
+    activityType == nil ? CaptroPostVideoLimits.homeMaxDurationSeconds : CaptroPostVideoLimits.maxDurationSeconds
   }
 
   private var hasVideo: Bool { mediaItems.contains { $0.kind == .video } }
@@ -1971,7 +1975,7 @@ public struct CreatePostNativeView: View {
       errorMessage = error
       return
     }
-    if selectedAudioTrack != nil && hasVideo && videoClipLimit == nil {
+    if activityType == nil && selectedAudioTrack != nil && hasVideo && videoClipLimit == nil {
       errorMessage = "Music needs at least one second of readable video. Edit the video or remove the sound."
       return
     }
@@ -2000,7 +2004,7 @@ public struct CreatePostNativeView: View {
       if commerceDraft.enabled && commerceDraft.isPaid && commerceDraft.isUsedOutsideApp {
         guard await preparePayoutAccountForPublishing() else { return }
       }
-      let uploader = postUploader ?? MIRAMediaUploadService(api: api, target: .feedPost)
+      let uploader = postUploader ?? MIRAMediaUploadService(api: api, target: activityType == nil ? .feedPost : .general)
       postUploader = uploader
       let cleanedTags = hashtags
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "#")) }
@@ -2236,7 +2240,7 @@ public struct CreatePostNativeView: View {
     var firstError: String?
     for item in items {
       do {
-        loaded.append(try await CaptroPostMediaPicker.load(item))
+        loaded.append(try await CaptroPostMediaPicker.load(item, maximumVideoSeconds: maximumVideoSeconds))
       } catch {
         failedCount += 1
         if firstError == nil { firstError = (error as? MIRAAPIError)?.errorDescription }
@@ -2884,6 +2888,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
   @State private var previewsSection = false
   @State private var editingClip = false
   @State private var dragStart: Int?
+  @State private var dragLength: Int?
 
   private var pickerSelection: MIRAAudiusTrack? { homePost ? editedTrack : selectedTrack }
   @Environment(\.dismiss) private var dismiss
@@ -3100,7 +3105,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
             .font(.footnote).foregroundStyle(.secondary)
         } else if let total = playableSeconds, let playableURL {
           let length = min(total, track.clipDuration ?? 30)
-          let limit = max(0, total - length)
+          let limit = max(0, total - (video == nil ? length : 1))
           let start = min(limit, max(0, track.clipStart ?? 0))
           clipTimeline(start: start, length: length, total: total)
           clipTiming(start: start, length: length, total: total)
@@ -3148,7 +3153,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
   }
 
   private func clipTimeline(start: Int, length: Int, total: Int) -> some View {
-    let limit = total - length
+    let limit = total - (video == nil ? length : 1)
     return GeometryReader { geometry in
       let unit = geometry.size.width / CGFloat(max(1, total))
       let width = unit * CGFloat(length)
@@ -3170,17 +3175,24 @@ private struct MIRAAudiusMusicPickerSheet: View {
       }
       .contentShape(Rectangle())
       .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-        if dragStart == nil { dragStart = start; previewsSection = false }
+        if dragStart == nil { dragStart = start; dragLength = length; previewsSection = false }
         let offset = Int((value.translation.width / max(unit, 0.001)).rounded())
-        editedTrack?.clipStart = min(limit, max(0, (dragStart ?? start) + offset))
-      }.onEnded { _ in dragStart = nil })
+        moveClip(to: min(limit, max(0, (dragStart ?? start) + offset)), length: dragLength ?? length)
+      }.onEnded { _ in dragStart = nil; dragLength = nil })
     }.frame(height: 62)
       .accessibilityElement().accessibilityLabel("Clip start")
       .accessibilityValue(clipTime(start))
       .accessibilityAdjustableAction { direction in
         previewsSection = false
-        editedTrack?.clipStart = min(limit, max(0, start + (direction == .increment ? 1 : -1)))
+        moveClip(to: min(limit, max(0, start + (direction == .increment ? 1 : -1))), length: length)
       }
+  }
+
+  private func moveClip(to start: Int, length: Int) {
+    guard var track = editedTrack else { return }
+    track.clipStart = start
+    track.clipDuration = length
+    editedTrack = track.adjustedForPost(videoSeconds: videoLimit)
   }
 
   @ViewBuilder private func clipTiming(start: Int, length: Int, total: Int) -> some View {
