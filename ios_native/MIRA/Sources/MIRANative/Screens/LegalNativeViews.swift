@@ -120,7 +120,6 @@ struct ChatSafetyNativeView: View {
     .navigationTitle("Chat safety")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
-    .miraHideTabBarOnAppear()
   }
 }
 
@@ -167,7 +166,6 @@ private struct LegalDocumentView: View {
     .navigationTitle(page.shortTitle)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
-    .miraHideTabBarOnAppear()
   }
 
   private var supportAction: some View {

@@ -233,17 +233,15 @@ final class SettingsNativeModel: ObservableObject {
 }
 
 public struct SettingsNativeView: View {
-  @AppStorage(MIRAMediaNetworkPolicy.dataSaverKey) private var dataSaver = false
   @StateObject private var model: SettingsNativeModel
-  private let profileModel: ProfileNativeModel?
+  @StateObject private var profileModel: ProfileNativeModel
   private let paymentsModel: CaptroPaymentsModel?
   @EnvironmentObject private var localization: MIRALocalization
-  @Environment(\.dismiss) private var dismiss
   @State private var showLogoutConfirm = false
 
   public init(api: MIRAAPIClient, authSession: MIRAAuthSession? = nil) {
     _model = StateObject(wrappedValue: SettingsNativeModel(api: api, authSession: authSession))
-    profileModel = nil
+    _profileModel = StateObject(wrappedValue: ProfileNativeModel(api: api))
     paymentsModel = nil
   }
 
@@ -254,127 +252,49 @@ public struct SettingsNativeView: View {
     paymentsModel: CaptroPaymentsModel?
   ) {
     _model = StateObject(wrappedValue: SettingsNativeModel(api: api, authSession: authSession))
-    self.profileModel = profileModel
+    _profileModel = StateObject(wrappedValue: profileModel)
     self.paymentsModel = paymentsModel
   }
 
   public var body: some View {
-    SettingsDetailScaffold(title: localization.string("settings.title")) {
-        Section {
-          Button { dismiss() } label: { settingsHero }
-            .buttonStyle(.automatic)
-            .accessibilityLabel("View your profile")
-        }
+    SettingsDetailScaffold(title: localization.string("settings.title"), menu: true) {
+      if let loadError = model.loadError {
+        SettingsBanner(message: loadError, isError: true)
+      }
+      if let message = model.bannerMessage {
+        SettingsBanner(message: message, isError: model.bannerIsError)
+      }
 
-        if let loadError = model.loadError {
-          SettingsBanner(message: loadError, isError: true)
+      SettingsCard(title: localization.string("settings.account")) {
+        SettingsNavigationRow(title: "Verification badge", systemImage: "checkmark.seal",
+          destination: CaptroVerificationView(api: model.api))
+          .accessibilityIdentifier("verification.settings")
+        SettingsNavigationRow(title: "Purchases & receipts", systemImage: "doc.text",
+          destination: SettingsPurchasesView(model: profileModel, paymentsModel: paymentsModel))
+      }
+      SettingsCard(title: localization.string("settings.preferences")) {
+        SettingsNavigationRow(title: "Appearance", systemImage: "circle.lefthalf.filled", destination: PreferenceSettingsNativeView())
+        SettingsNavigationRow(title: "Data & storage", systemImage: "internaldrive", destination: StorageSettingsNativeView())
+        SettingsNavigationRow(title: "Location & permissions", systemImage: "location", destination: DevicePermissionsSettingsView())
+        SettingsNavigationRow(title: "Accessibility", systemImage: "accessibility", destination: AccessibilitySettingsNativeView())
+      }
+      SettingsCard(title: "Support") {
+        SettingsNavigationRow(title: "Help & safety", systemImage: "questionmark.circle", destination: helpAndSafety)
+        SettingsNavigationRow(title: "About & policies", systemImage: "info.circle", destination: aboutAndPolicies)
+      }
+      Section {
+        SettingsButtonRow(title: "Log out", subtitle: "", systemImage: "rectangle.portrait.and.arrow.right") {
+          showLogoutConfirm = true
         }
-        if let message = model.bannerMessage {
-          SettingsBanner(message: message, isError: model.bannerIsError)
+        NavigationLink(destination: DeleteAccountNativeView(model: model)) {
+          SettingsRowContent(title: "Delete account", subtitle: "", systemImage: "trash", tint: .red) { EmptyView() }
         }
-
-        SettingsCard(title: localization.string("settings.account")) {
-          SettingsNavigationRow(title: "Account verification", subtitle: "Apply for a verified badge", systemImage: "checkmark.seal",
-            destination: CaptroVerificationView(api: model.api))
-            .accessibilityIdentifier("verification.settings")
-          SettingsNavigationRow(
-            title: "Apply for a professional account", subtitle: "Creator / Gig or Business", systemImage: "person.crop.rectangle",
-            destination: CaptroProfessionalAccountsView(api: model.api)
-          ).accessibilityIdentifier("professional.settings")
-          SettingsNavigationRow(
-            title: "Account", subtitle: "", systemImage: "person",
-            destination: AccountSettingsNativeView(model: model)
-          )
-          if let profileModel {
-            SettingsNavigationRow(
-              title: "Your activity",
-            subtitle: "",
-              systemImage: "list.bullet.rectangle",
-              destination: ProfileActivityNativeView(model: profileModel)
-            )
-          }
-          SettingsNavigationRow(
-            title: localization.string("settings.privacy"),
-            subtitle: "",
-            systemImage: "lock",
-            destination: PrivacySettingsNativeView(model: model)
-          )
-          .disabled(model.user == nil)
-          SettingsNavigationRow(
-            title: localization.string("settings.notifications"),
-            subtitle: "",
-            systemImage: "bell",
-            destination: NotificationSettingsNativeView()
-          )
-          SettingsNavigationRow(
-            title: localization.string("settings.security"),
-            subtitle: "",
-            systemImage: "shield",
-            destination: SecuritySettingsNativeView(model: model)
-          )
-        }
-
-        SettingsCard(title: "Payments") {
-          SettingsNavigationRow(title: "Payments & payouts", subtitle: "", systemImage: "creditcard", destination: paymentsDestination)
-          if let profileModel {
-            SettingsNavigationRow(title: "Purchases & receipts", subtitle: "", systemImage: "doc.text", destination: SettingsPurchasesView(model: profileModel))
-          }
-        }
-        SettingsCard(title: localization.string("settings.preferences")) {
-          SettingsToggleRow(title: "Data Saver",
-            subtitle: "Smaller media and no speculative downloads. Low Data Mode is also respected.",
-            systemImage: "antenna.radiowaves.left.and.right", isOn: $dataSaver, isLoading: false)
-          SettingsNavigationRow(
-            title: "Appearance",
-            subtitle: "",
-            systemImage: "circle.lefthalf.filled",
-            destination: PreferenceSettingsNativeView()
-          )
-          SettingsNavigationRow(title: "Storage & cache", subtitle: "", systemImage: "internaldrive", destination: StorageSettingsNativeView())
-          SettingsNavigationRow(title: "Location & permissions", subtitle: "", systemImage: "location", destination: DevicePermissionsSettingsView())
-          SettingsNavigationRow(title: "Accessibility", subtitle: "", systemImage: "accessibility", destination: AccessibilitySettingsNativeView())
-        }
-
-        SettingsCard(title: "Support & safety") {
-          SettingsNavigationRow(title: "Help & support", subtitle: "", systemImage: "questionmark.circle", destination: SupportSettingsNativeView())
-          SettingsNavigationRow(title: "Safety & reporting", subtitle: "", systemImage: "shield", destination: SafetySettingsNativeView(model: model))
-        }
-        SettingsCard(title: "Legal") {
-          SettingsNavigationRow(
-            title: localization.string("legal.terms"),
-            subtitle: "",
-            systemImage: "doc.text",
-            destination: TermsOfServiceView()
-          )
-          SettingsNavigationRow(
-            title: localization.string("legal.privacy"),
-            subtitle: "",
-            systemImage: "hand.raised",
-            destination: PrivacyPolicyView()
-          )
-          SettingsNavigationRow(
-            title: localization.string("legal.community"),
-            subtitle: "",
-            systemImage: "person.2",
-            destination: CommunityGuidelinesView()
-          )
-          SettingsNavigationRow(title: "About Captro", subtitle: "", systemImage: "info.circle", destination: AboutCaptroSettingsView())
-        }
-        Section {
-          Button("Log out") { showLogoutConfirm = true }
-            .foregroundStyle(MIRATheme.Color.textPrimary)
-            .frame(minHeight: 44)
-        }
-        Section {
-          NavigationLink(destination: DeleteAccountNativeView(model: model)) {
-            Text("Delete account").foregroundStyle(.red).frame(minHeight: 44)
-          }
-        }
+      }
     }
     .task { await model.load() }
     .refreshable { await model.load(force: true) }
     .onChange(of: model.user) { _, updated in
-      guard let updated, let profileModel, profileModel.user?.id == updated.id else { return }
+      guard let updated, profileModel.user?.id == updated.id else { return }
       Task { await profileModel.applyUpdatedUser(updated) }
     }
     .alert("Log out of Captro?", isPresented: $showLogoutConfirm) {
@@ -383,35 +303,30 @@ public struct SettingsNativeView: View {
     }
   }
 
-  private var paymentsDestination: CaptroPaymentsView {
-    if let paymentsModel {
-      return CaptroPaymentsView(api: model.api, model: paymentsModel)
+  private var helpAndSafety: some View {
+    SettingsDetailScaffold(title: "Help & safety", menu: true) {
+      Section {
+        SettingsNavigationRow(title: "Help & support", systemImage: "questionmark.circle", destination: SupportSettingsNativeView())
+        SettingsNavigationRow(title: "Safety & reporting", systemImage: "shield", destination: SafetySettingsNativeView(model: model))
+      }
+      SettingsCard(title: localization.string("settings.account")) {
+        SettingsNavigationRow(title: "Account", systemImage: "person", destination: AccountSettingsNativeView(model: model))
+        SettingsNavigationRow(title: localization.string("settings.privacy"), systemImage: "lock", destination: PrivacySettingsNativeView(model: model))
+          .disabled(model.user == nil)
+        SettingsNavigationRow(title: "Your activity", systemImage: "list.bullet.rectangle", destination: ProfileActivityNativeView(model: profileModel))
+      }
     }
-    return CaptroPaymentsView(api: model.api)
   }
 
-  private var settingsHero: some View {
-    HStack(spacing: 12) {
-      RemoteAvatar(url: model.user?.profileImage, size: 40)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(model.user?.username.map { "@\(MIRAUsernameRules.normalized($0))" } ?? "Your profile")
-          .font(.body.weight(.semibold))
-          .foregroundStyle(MIRATheme.Color.textPrimary)
-        Text(model.user?.displayName ?? "View profile")
-          .font(.subheadline)
-          .foregroundStyle(MIRATheme.Color.textSecondary)
-          .lineLimit(1)
+  private var aboutAndPolicies: some View {
+    SettingsDetailScaffold(title: "About & policies", menu: true) {
+      Section {
+        SettingsNavigationRow(title: "About Captro", systemImage: "info.circle", destination: AboutCaptroSettingsView())
+        SettingsNavigationRow(title: localization.string("legal.terms"), systemImage: "doc.text", destination: TermsOfServiceView())
+        SettingsNavigationRow(title: localization.string("legal.privacy"), systemImage: "lock", destination: PrivacyPolicyView())
+        SettingsNavigationRow(title: localization.string("legal.community"), systemImage: "person.2", destination: CommunityGuidelinesView())
       }
-      Spacer()
-      if model.isLoading {
-        ProgressView()
-          .tint(MIRATheme.Color.forest)
-      }
-      Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
     }
-    .padding(.vertical, 4)
-    .frame(minHeight: 60)
-    .contentShape(Rectangle())
   }
 }
 
@@ -832,11 +747,6 @@ private struct AboutCaptroSettingsView: View {
         LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unavailable")
         LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "Unavailable")
       }
-      SettingsCard(title: "Legal") {
-        SettingsNavigationRow(title: "Terms of Service", subtitle: "", systemImage: "doc.text", destination: TermsOfServiceView())
-        SettingsNavigationRow(title: "Privacy Policy", subtitle: "", systemImage: "hand.raised", destination: PrivacyPolicyView())
-        SettingsNavigationRow(title: "Community Guidelines", subtitle: "", systemImage: "person.2", destination: CommunityGuidelinesView())
-      }
     }
   }
 }
@@ -850,6 +760,9 @@ private struct DevicePermissionsSettingsView: View {
         LabeledContent("Location access", value: locationStatus)
         SettingsButtonRow(title: "Open iOS Settings", subtitle: "Location, camera, microphone and photos", systemImage: "gearshape") { openAppSettings() }
       } footer: { Text("Precise location is controlled by iOS. Captro does not publish your live location. Places you choose to tag can appear on your posts.") }
+      Section {
+        SettingsNavigationRow(title: "Notifications", systemImage: "bell", destination: NotificationSettingsNativeView())
+      }
     }.onAppear { refresh() }.onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
   }
   private func refresh() {
@@ -879,6 +792,15 @@ private struct AccessibilitySettingsNativeView: View {
 
 private struct SettingsPurchasesView: View {
   @ObservedObject var model: ProfileNativeModel
+  let paymentsModel: CaptroPaymentsModel?
+
+  private var paymentsDestination: CaptroPaymentsView {
+    if let paymentsModel {
+      return CaptroPaymentsView(api: model.api, model: paymentsModel)
+    }
+    return CaptroPaymentsView(api: model.api)
+  }
+
   var body: some View {
     SettingsDetailScaffold(title: "Purchases & receipts") {
       if let dashboard = model.commerceDashboard {
@@ -909,6 +831,10 @@ private struct SettingsPurchasesView: View {
           Button("Try again") { Task { await model.loadActivity(forceRefresh: true) } }
             .disabled(model.isLoadingActivity)
         }
+      }
+      Section {
+        SettingsNavigationRow(title: "Payments & payouts", systemImage: "creditcard", destination: paymentsDestination)
+        CaptroExistingWorkspaceLinks(api: model.api)
       }
     }
     .task { await model.loadActivity() }.refreshable { await model.loadActivity(forceRefresh: true) }
@@ -1237,13 +1163,19 @@ struct PreferenceSettingsNativeView: View {
 }
 
 private struct StorageSettingsNativeView: View {
+  @AppStorage(MIRAMediaNetworkPolicy.dataSaverKey) private var dataSaver = false
   @State private var isClearingMediaCache = false
   @State private var cacheNotice: String?
   @State private var cacheClearFailed = false
   @State private var confirmClear = false
 
   var body: some View {
-    SettingsDetailScaffold(title: "Storage & cache") {
+    SettingsDetailScaffold(title: "Data & storage") {
+      Section {
+        SettingsToggleRow(title: "Data Saver",
+          subtitle: "Smaller media and no speculative downloads. Low Data Mode is also respected.",
+          systemImage: "antenna.radiowaves.left.and.right", isOn: $dataSaver)
+      }
       SettingsCard(title: "Storage") {
         SettingsButtonRow(
           title: isClearingMediaCache ? "Clearing media cache..." : "Clear media cache",
@@ -1278,33 +1210,45 @@ private struct StorageSettingsNativeView: View {
 
 struct SettingsDetailScaffold<Content: View>: View {
   let title: String
+  private let menu: Bool
   private let content: Content
 
-  init(title: String, @ViewBuilder content: () -> Content) {
+  init(title: String, menu: Bool = false, @ViewBuilder content: () -> Content) {
     self.title = title
+    self.menu = menu
     self.content = content()
   }
 
-  var body: some View {
+  private var list: some View {
     List {
       content
         .listRowBackground(MIRATheme.Color.surface)
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
-    .listStyle(.insetGrouped)
-    .listSectionSpacing(16)
-    .contentMargins(.horizontal, 16, for: .scrollContent)
+  }
+
+  var body: some View {
+    Group {
+      if menu {
+        list.listStyle(.plain)
+          .listSectionSpacing(12)
+      } else {
+        list.listStyle(.insetGrouped)
+          .listSectionSpacing(16)
+          .contentMargins(.horizontal, 16, for: .scrollContent)
+      }
+    }
     .contentMargins(.top, 8, for: .scrollContent)
     .scrollContentBackground(.hidden)
     .scrollDismissesKeyboard(.interactively)
-    .environment(\.defaultMinListRowHeight, 52)
+    .environment(\.defaultMinListRowHeight, 48)
     .tint(MIRATheme.Color.forest)
-    .background(MIRATheme.Color.appBackground.ignoresSafeArea())
+    .background(MIRATheme.Color.surface.ignoresSafeArea())
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
+    .toolbar(.visible, for: .tabBar)
     .miraNavigationSurface()
-    .miraHideTabBarOnAppear()
   }
 }
 
@@ -1331,7 +1275,7 @@ struct SettingsCard<Content: View>: View {
 
 struct SettingsNavigationRow<Destination: View>: View {
   let title: String
-  let subtitle: String
+  var subtitle: String = ""
   let systemImage: String
   let destination: Destination
 
@@ -1455,7 +1399,7 @@ private struct SettingsRowContent<Trailing: View>: View {
       trailing
     }
     .padding(.vertical, 4)
-    .frame(minHeight: 52)
+    .frame(minHeight: 48)
     .contentShape(Rectangle())
   }
 }

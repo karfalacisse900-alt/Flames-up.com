@@ -298,7 +298,12 @@ export function mountProfessionalAccounts(api: any, d: Dependencies) {
     wrap(async (c) => {
       const role = professionalRole(c.req.param("role")),
         action = c.req.param("action");
-      if (!["save", "submit", "edit_public"].includes(action))
+      if (action === "save" || action === "submit")
+        return c.json({
+          code: "PROFESSIONAL_APPLICATIONS_CLOSED",
+          detail: "Creator and Business applications are closed. Your existing account is unchanged.",
+        }, 410);
+      if (action !== "edit_public")
         throw new ProfessionalError("PROFESSIONAL_INVALID");
       const data = professionalOperation(role, action, await readBody(c));
       if ("public" in data) await d.portfolio(c, data.public!.portfolioPostIds);

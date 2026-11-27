@@ -165,6 +165,7 @@ public struct MIRANativeRootView: View {
   @State private var isPrivacyShieldVisible = false
   @State private var featureStatusBarHidden = false
   @State private var profileLink: CaptroProfileLink?
+  @State private var openSettingsFromLink = false
   @State private var teaInvite: CaptroTeaInviteRoute?
   @State private var hasMountedDestination = false
   @StateObject private var supportReturns = CaptroSupportReturnStore()
@@ -285,7 +286,7 @@ public struct MIRANativeRootView: View {
       api.teaDetails.invalidate(discard: true)
       if let oldUserID, oldUserID != userID { supportReturns.forget(accountID: oldUserID) }
       // A profile opened under the previous account must not retain its presentation.
-      if let oldUserID, oldUserID != userID { profileLink = nil }
+      if let oldUserID, oldUserID != userID { profileLink = nil; openSettingsFromLink = false }
       api.favorites.configure(accountID: userID ?? "")
       MIRAPlaybackCoordinator.pauseAll(reason: "account_changed")
       MIRAVideoPrewarmManager.shared.resetForAccountChange()
@@ -309,6 +310,7 @@ public struct MIRANativeRootView: View {
         loadedTabs = [.main]
       } else {
         loadedTabs.insert(.main)
+        if openSettingsFromLink { selectedTab = .profile }
       }
       registerCachedPushTokenIfPossible()
     }
@@ -355,6 +357,13 @@ public struct MIRANativeRootView: View {
       registerPushToken(token)
     }
     .onOpenURL { url in
+      if CaptroSettingsLink.matches(url) {
+        profileLink = nil
+        teaInvite = nil
+        openSettingsFromLink = true
+        selectedTab = .profile
+        return
+      }
       if let invite = CaptroTeaInviteRoute.parse(url) { teaInvite = invite; return }
       if CaptroSupportPolicy.enabled, let purchaseID = CaptroSupportPolicy.returnPurchase(url) {
         supportReturns.pendingPurchaseID = purchaseID
@@ -453,7 +462,8 @@ public struct MIRANativeRootView: View {
             authSession: authSession,
             model: startup.profileModel,
             chatModel: startup.chatModel,
-            paymentsModel: startup.paymentsModel
+            paymentsModel: startup.paymentsModel,
+            openSettingsFromLink: $openSettingsFromLink
           )
         }
       }

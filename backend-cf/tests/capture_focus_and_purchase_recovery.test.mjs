@@ -11,16 +11,19 @@ test('capture navigation is capture-by-capture and identifies groups by stable I
   assert.match(viewer, /\$0\.id == activeGroup\.id/);
   assert.doesNotMatch(viewer, /\$0\.userId == activeGroup\.userId/);
   assert.doesNotMatch(viewer, /storyProgressValue|private var storyProgress:/);
-  assert.match(viewer, /selectedIndex = max\(0, \(groups\[nextIndex\]\.statuses\?\.count/);
+  assert.match(viewer, /order\.adjacent\(to: id, forward: forward\)/);
+  assert.match(viewer, /else if forward \{ closeStoryViewer\(\) \}/);
+  assert.match(viewer, /activeGroupOverride = account/);
+  assert.match(viewer, /ForEach\(Array\(order\.owners\.enumerated\(\)\)/);
 });
-test('Story navigation uses left and right taps plus swipe down, without hiding media controls', () => {
-  assert.match(focus, /SpatialTapGesture\(\)/);
-  assert.match(focus, /value\.location\.x < width \* 0\.4 \{ onPrevious\(\) \}/);
-  assert.match(focus, /value\.location\.x > width \* 0\.6 \{ onNext\(\) \}/);
+test('only the Story media handles previous/next, holds pause, and own Stories retain Viewers', () => {
+  assert.match(focus, /DragGesture\(minimumDistance: 0\)/);
+  assert.match(focus, /swipe\.location\.x < width \/ 2 \{ onPrevious\(\) \} else \{ onNext\(\) \}/);
+  assert.match(focus, /onHold\(down\)/);
   assert.match(focus, /if y > 110.*onClose\(\)/);
   assert.doesNotMatch(focus, /hidden\.toggle\(\)|AVPlayer|\.pause\(/);
-  assert.match(viewer, /presentationDetents\(\[\.fraction\(0\.55\)\]\)/);
-  assert.match(viewer, /Reply privately/);
+  assert.doesNotMatch(focus + viewer, /Reply privately/);
+  assert.match(focus + viewer, /Viewers/);
   assert.match(viewer, /Report/);
 });
 test('linked details never confuse attachment IDs and post IDs', () => {
@@ -39,7 +42,9 @@ test('purchase recovery identifies ownership, inventory and seller setup without
   assert.doesNotMatch(purchaseFailureMessage('sk_live_private'), /sk_live_private/);
 });
 test('Profile restores payment access and invalid checkout has an explicit error', () => {
-  assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /destination: SettingsNativeView/);
+  assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /accessibilityLabel: "Settings",\s*destination: settingsDestination/);
+  assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /private var settingsDestination: some View\s*\{\s*SettingsNativeView\(/);
+  assert.match(native('Screens/ProfileChatVerificationStudio.swift'), /navigationDestination\(isPresented: \$openSettingsFromLink\) \{ settingsDestination \}/);
   assert.match(native('Screens/SettingsNativeView.swift'), /title: "Payments & payouts"[\s\S]{0,100}destination: paymentsDestination/);
   assert.match(native('Screens/CaptroPaymentSheetView.swift'), /Secure checkout could not be verified/);
 });

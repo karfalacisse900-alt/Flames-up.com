@@ -58,7 +58,9 @@ private struct CaptroBadgeRequest: Encodable {
         if editable {
           Section("Application") {
             TextField("Public name or business name", text: $name)
+              .accessibilityIdentifier("verification.name")
             TextField("Tell reviewers who you are and why this account should be verified", text: $reason, axis: .vertical).lineLimit(3...8)
+              .accessibilityIdentifier("verification.reason")
             TextField("Supporting HTTPS links (optional, one per line)", text: $links, axis: .vertical)
               .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(2...4)
             Text("Up to three links. Do not send passwords, banking information or identity documents here.").font(.footnote).foregroundStyle(.secondary)

@@ -1,6 +1,17 @@
 import XCTest
 @testable import MIRANative
 final class CaptroProfessionalTests: XCTestCase {
+  func testApplicationLinksOpenSettingsWithoutConsumingOtherDestinations() throws {
+    for value in ["captro://settings", "captro://settings/professional-accounts", "captro://professional/creator/submit",
+                  "captro://professional/business", "captro://business/apply"] {
+      XCTAssertTrue(CaptroSettingsLink.matches(try XCTUnwrap(URL(string: value))))
+    }
+    for value in ["captro://profile/alice", "captro://support/return", "captro://tea-invite/code",
+                  "https://example.org/settings/professional", "captro://business/orders"] {
+      XCTAssertFalse(CaptroSettingsLink.matches(try XCTUnwrap(URL(string: value))))
+    }
+  }
+
   func testSeparateRolesAndOptionalWebsite() throws {
     let creator = CaptroProfessionalData(displayName: "Sample", category: "musician", description: "Independent musician")
     XCTAssertTrue(creator.valid(for: .creator)); XCTAssertFalse(creator.valid(for: .business))

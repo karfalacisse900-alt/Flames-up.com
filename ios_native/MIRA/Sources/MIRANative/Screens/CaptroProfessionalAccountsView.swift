@@ -1,79 +1,67 @@
 import SwiftUI
 import UIKit
 
-struct CaptroProfessionalAccountsView: View {
+/// Existing owners reach their records from Purchases & receipts.
+struct CaptroExistingWorkspaceLinks: View {
   let api: MIRAAPIClient
   @State private var state: CaptroProfessionalState?
+  @State private var loadedScope: String?
   @State private var error: String?
-  @State private var loading = false
   @State private var opening = false
-  @State private var editing: CaptroProfessionalKind?
+  @State private var editing: CaptroProfessionalRecord?
+
   var body: some View {
-    List {
-      Section {
-        Text("Apply separately for Creator / Gig and Business. While your application is reviewed, your regular Captro account stays the same.").font(.subheadline).foregroundStyle(.secondary)
+    Group {
+      if let state, loadedScope == api.presentationScope {
+        let active = state.roles.filter { $0.status == "active" }
+        ForEach(active) { role in
+          Button("Edit \(role.role.title) public information") { editing = role }
+        }
+        if state.hasBusinessHistory == true || state.roles.contains(where: { $0.role == .business }) {
+          NavigationLink(active.contains(where: { $0.role == .business }) ? "Business management" : "Existing orders & history") {
+            CaptroBusinessOwner(api: api)
+          }
+        }
+        if !active.isEmpty, state.studioUrl != nil {
+          Button(opening ? "Opening…" : "Open Captro Studio") { Task { await openStudio() } }
+            .disabled(opening)
+        }
+      } else if error == nil {
+        ProgressView().accessibilityLabel("Checking existing account records")
       }
-      if let state {
-        ForEach(CaptroProfessionalKind.allCases) { kind in
-          let application = state.applications.first { $0.role == kind }
-          let assigned = state.roles.first { $0.role == kind }
-          Section(kind.title) {
-            LabeledContent("Status", value: assigned?.statusLabel ?? application?.statusLabel ?? "Not applied")
-            if let message = assigned?.statusMessage, !message.isEmpty { Text(message).font(.subheadline) }
-            if let message = application?.reviewerMessage, !message.isEmpty { Text(message).font(.subheadline) }
-            if assigned == nil {
-              if application?.status == "under_review" { Text("We’ll show the review decision here. Submitting does not activate professional features.").font(.footnote).foregroundStyle(.secondary) }
-              else { Button(application == nil ? "Apply" : "Edit application") { editing = kind }.accessibilityIdentifier("professional.apply.\(kind.id)") }
-            } else if assigned?.status == "active" {
-              Button("Edit public information") { editing = kind }
-              if kind == .business { NavigationLink("Business management") { CaptroBusinessOwner(api: api) } }
-              if kind == .creator { Text("Creator approval is separate from Support readiness. Existing payment and payout requirements still apply.").font(.footnote).foregroundStyle(.secondary) }
-            } else if kind == .business {
-              NavigationLink("Existing orders & history") { CaptroBusinessOwner(api: api) }
-              Text("New ordering and menu changes are unavailable. You can still resolve existing orders.").font(.footnote)
-            }
-          }
-        }
-        if state.hasBusinessHistory == true && !state.roles.contains(where: { $0.role == .business }) {
-          Section("Existing business") {
-            NavigationLink("Existing orders & history") { CaptroBusinessOwner(api: api) }
-            Text("Apply for Business to manage new ordering. Existing orders and financial history remain accessible.").font(.footnote).foregroundStyle(.secondary)
-          }
-        }
-        if state.roles.contains(where: { $0.status == "active" }), state.studioUrl != nil {
-          Section("Captro Studio") {
-            if state.studioUrl != nil {
-              Button(opening ? "Opening…" : "Open Captro Studio") { Task { await openStudio() } }.disabled(opening)
-              Text("Manage your professional work on the web using this Captro account.").font(.footnote).foregroundStyle(.secondary)
-            }
-          }
-        }
+      if let error {
+        Text(error).font(.footnote)
+        if state == nil { Button("Retry") { Task { await load() } } }
       }
-      if loading && state == nil { ProgressView("Loading applications…") }
-      if let error { Section { Text(error); Button("Retry") { Task { await load() } } } }
     }
-    .scrollContentBackground(.hidden).background(MIRATheme.Color.appBackground)
-    .navigationTitle("Professional accounts").navigationBarTitleDisplayMode(.inline)
-    .task { await load() }.refreshable { await load() }
-    .sheet(item: $editing, onDismiss: { Task { await load() } }) { kind in
-      CaptroProfessionalApplicationForm(api: api, kind: kind,
-        record: state?.roles.first { $0.role == kind } ?? state?.applications.first { $0.role == kind },
-        isApproved: state?.roles.contains { $0.role == kind && $0.status == "active" } == true)
+    .task(id: api.presentationScope) {
+      if state == nil && error == nil || loadedScope != api.presentationScope { await load() }
+    }
+    .sheet(item: $editing, onDismiss: { Task { await load() } }) { record in
+      CaptroProfessionalProfileEditor(api: api, record: record)
     }
   }
   private func load() async {
-    guard !loading else { return }; loading = true; defer { loading = false }
     let scope = api.presentationScope
-    do { let result: CaptroProfessionalState = try await api.get("/professional/me")
-      guard !Task.isCancelled, scope == api.presentationScope else { state = nil; return }; state = result; error = nil
-    } catch { self.error = "Couldn’t load applications. Pull to refresh or try again." }
+    if scope != loadedScope { state = nil; editing = nil; error = nil; loadedScope = scope }
+    do {
+      let result: CaptroProfessionalState = try await api.getFresh("/professional/me")
+      guard !Task.isCancelled, scope == api.presentationScope else { return }
+      state = result
+      error = nil
+    } catch {
+      guard !Task.isCancelled, scope == api.presentationScope else { return }
+      self.error = "Couldn’t check existing account records."
+    }
   }
   private struct Empty: Encodable {}
   private struct Handoff: Decodable { let url: String }
   private func openStudio() async {
     guard !opening else { return }; opening = true; defer { opening = false }
+    let scope = api.presentationScope
     do {
       let handoff: Handoff = try await api.post("/professional/studio-handoff", body: Empty())
+      guard !Task.isCancelled, scope == api.presentationScope else { return }
       guard let url = URL(string: handoff.url), url.scheme == "https", url.user == nil, url.password == nil,
         url.host == URL(string: state?.studioUrl ?? "")?.host else { throw URLError(.badURL) }
       if !((await UIApplication.shared.open(url))) { error = "Couldn’t open Studio in your browser." }
@@ -81,23 +69,22 @@ struct CaptroProfessionalAccountsView: View {
   }
 }
 
-struct CaptroProfessionalApplicationForm: View {
+private struct CaptroProfessionalProfileEditor: View {
   let api: MIRAAPIClient
   let kind: CaptroProfessionalKind
-  let record: CaptroProfessionalRecord?
-  let isApproved: Bool
+  let record: CaptroProfessionalRecord
   @Environment(\.dismiss) private var dismiss
   @State private var data: CaptroProfessionalData
   @State private var links: String
-  @State private var message: String
   @State private var busy = false
   @State private var error: String?
   @State private var operationID = UUID().uuidString
-  init(api: MIRAAPIClient, kind: CaptroProfessionalKind, record: CaptroProfessionalRecord?, isApproved: Bool) {
-    self.api = api; self.kind = kind; self.record = record; self.isApproved = isApproved
-    let data = record?.publicData ?? CaptroProfessionalData(category: kind.categories[0])
-    _data = State(initialValue: data); _links = State(initialValue: data.links.joined(separator: "\n"))
-    _message = State(initialValue: record?.applicantMessage ?? "")
+  init(api: MIRAAPIClient, record: CaptroProfessionalRecord) {
+    self.api = api
+    self.record = record
+    self.kind = record.role
+    _data = State(initialValue: record.publicData)
+    _links = State(initialValue: record.publicData.links.joined(separator: "\n"))
   }
   private var submittedData: CaptroProfessionalData {
     var result = data; result.links = links.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }; return result
@@ -114,17 +101,11 @@ struct CaptroProfessionalApplicationForm: View {
             Toggle("Offers pickup", isOn: $data.pickup)
             TextField("City or operating area", text: $data.area)
           }
-        } header: { Text("Public after approval") } footer: { Text("Name, category, description, links and operating area appear on your professional profile. A website is optional. Up to three HTTPS links.") }
-        if !isApproved {
-          Section { TextField("Anything reviewers should know? (optional)", text: $message, axis: .vertical).lineLimit(3...6) }
-            header: { Text("Only reviewers can see this") }
-            footer: { Text("Do not include bank details, government IDs or other sensitive documents.") }
-        }
+        } header: { Text("Public information") } footer: { Text("Name, category, description, links and operating area appear on your professional profile. A website is optional. Up to three HTTPS links.") }
         if let error { Text(error).foregroundStyle(.red).accessibilityIdentifier("professional.error") }
         Section {
-          if !isApproved { Button("Save draft") { Task { await save("save") } }.disabled(busy) }
-          Button(isApproved ? "Save changes" : "Submit for review") { Task { await save(isApproved ? "edit_public" : "submit") } }
-            .disabled(busy || !submittedData.valid(for: kind)).accessibilityIdentifier("professional.submit")
+          Button("Save changes") { Task { await save() } }
+            .disabled(busy || !submittedData.valid(for: kind))
           if busy { ProgressView("Saving…") }
         }
       }.navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
@@ -133,14 +114,13 @@ struct CaptroProfessionalApplicationForm: View {
     }
     .onChange(of: data) { _, _ in operationID = UUID().uuidString }
     .onChange(of: links) { _, _ in operationID = UUID().uuidString }
-    .onChange(of: message) { _, _ in operationID = UUID().uuidString }
   }
-  private struct Payload: Encodable { let id: String; let version: Int; let `public`: CaptroProfessionalData; let message: String }
+  private struct Payload: Encodable { let id: String; let version: Int; let `public`: CaptroProfessionalData }
   private struct Response: Decodable { let ok: Bool }
-  private func save(_ action: String) async {
+  private func save() async {
     guard !busy else { return }; busy = true; defer { busy = false }; let scope = api.presentationScope
     do {
-      let result: Response = try await api.post("/professional/\(kind.id)/\(action)", body: Payload(id: operationID, version: record?.version ?? 0, public: submittedData, message: message))
+      let result: Response = try await api.post("/professional/\(kind.id)/edit_public", body: Payload(id: operationID, version: record.version, public: submittedData))
       guard scope == api.presentationScope, !Task.isCancelled else { return }
       if result.ok { dismiss() }
     } catch { self.error = error.localizedDescription }

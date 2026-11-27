@@ -1,5 +1,21 @@
 import Foundation
 
+/// Old application bookmarks only select a screen. They cannot choose an account or submit data.
+enum CaptroSettingsLink {
+  static func matches(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "captro", let host = url.host?.lowercased(),
+          url.user == nil, url.password == nil, url.port == nil else { return false }
+    let parts = [host] + url.path.split(separator: "/").map { $0.lowercased() }
+    let route = (parts.first == "settings" ? Array(parts.dropFirst()) : parts)
+    if route.isEmpty { return true }
+    if let first = route.first, ["professional", "professional-account", "professional-accounts"].contains(first) {
+      return true
+    }
+    return [["creator","apply"], ["gig","apply"], ["business","apply"]].contains(route)
+  }
+}
+
+
 enum CaptroProfessionalKind: String, CaseIterable, Identifiable, Codable {
   case creator, business
   var id: String { rawValue }

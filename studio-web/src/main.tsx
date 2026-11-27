@@ -119,8 +119,7 @@ function App() {
           setError={setError}
         />
         <p className="quiet">
-          Apple or Google account? Open Captro → Settings → Professional
-          accounts → Open Captro Studio. No second account is needed.
+          Apple or Google account? Open Captro → Settings → Purchases &amp; receipts → Open Captro Studio. No second account is needed.
         </p>
       </main>
     );
@@ -190,10 +189,9 @@ function App() {
         {busy && !state && <p role="status">Loading your workspace…</p>}
         {state && !state.roles.length && (
           <section className="panel">
-            <h1>Approval required</h1>
+            <h1>No active workspace</h1>
             <p>
-              Apply for Creator / Gig or Business in Captro’s iPhone Settings.
-              Submitting an application does not activate a workspace.
+              Studio is available to existing Creator and Business accounts.
             </p>
           </section>
         )}

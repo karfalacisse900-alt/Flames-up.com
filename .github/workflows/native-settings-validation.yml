@@ -25,11 +25,34 @@ jobs:
           xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath "$RUNNER_TEMP/SettingsBuild" -resultBundlePath "$RUNNER_TEMP/Settings.xcresult" \
-            -only-testing:CaptroLayoutUITests/SettingsSystemTests \
+            -only-testing:CaptroLayoutUITests/SettingsSystemTests -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/settings-build.log"
+      - name: Check bottom-bar clearance on a compact iPhone at large text
+        working-directory: ios_native/MIRA
+        run: |
+          set -euo pipefail
+          runtime=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(k for k,v in json.load(sys.stdin)["devices"].items() if any(d["name"]=="iPhone 17" for d in v)))')
+          device=""
+          for kind in iPhone-SE-3rd-generation iPhone-13-mini; do
+            if candidate=$(xcrun simctl create "Captro Settings compact $kind" "com.apple.CoreSimulator.SimDeviceType.$kind" "$runtime") &&
+               xcrun simctl bootstatus "$candidate" -b; then
+              device="$candidate"
+              break
+            fi
+          done
+          [[ -n "$device" ]] || { echo "::error::The runner could not boot a compact iPhone on $runtime"; exit 1; }
+          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/SettingsBuild" \
+            -resultBundlePath "$RUNNER_TEMP/SettingsCompact.xcresult" -parallel-testing-enabled NO \
+            -only-testing:CaptroLayoutUITests/SettingsSystemTests/testDeletionConfirmationFitsAboveTabBar \
+            CODE_SIGNING_ALLOWED=NO test-without-building
       - name: Export screenshots
         if: always()
-        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Settings.xcresult" --output-path "$RUNNER_TEMP/settings-screenshots"
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Settings.xcresult" --output-path "$RUNNER_TEMP/settings-screenshots"
+          if [[ -d "$RUNNER_TEMP/SettingsCompact.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/SettingsCompact.xcresult" --output-path "$RUNNER_TEMP/settings-compact-screenshots"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -37,3 +60,4 @@ jobs:
           path: |
             ${{ runner.temp }}/settings-build.log
             ${{ runner.temp }}/settings-screenshots/
+            ${{ runner.temp }}/settings-compact-screenshots/

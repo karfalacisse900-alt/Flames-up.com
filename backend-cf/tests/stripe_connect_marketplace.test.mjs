@@ -297,7 +297,9 @@ test('Profile payment cards use Stripe CustomerSheet and never store raw card da
   assert.match(payments, /billingDetailsCollectionConfiguration\.address = \.full/);
   assert.match(payments, /CustomerSessionClientSecret/);
   assert.doesNotMatch(payments, /TextField\([^\n]*(card number|cvc|expiration)/i);
-  assert.match(profile, /destination: SettingsNativeView/);
+  assert.match(profile, /accessibilityLabel: "Settings",\s*destination: settingsDestination/);
+  assert.match(profile, /private var settingsDestination: some View\s*\{\s*SettingsNativeView\(/);
+  assert.match(profile, /navigationDestination\(isPresented: \$openSettingsFromLink\) \{ settingsDestination \}/);
   const settings = readFileSync(new URL('../../ios_native/MIRA/Sources/MIRANative/Screens/SettingsNativeView.swift', import.meta.url), 'utf8');
   assert.match(settings, /title: "Payments & payouts"[\s\S]{0,100}destination: paymentsDestination/);
 });

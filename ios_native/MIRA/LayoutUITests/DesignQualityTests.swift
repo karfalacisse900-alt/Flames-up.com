@@ -102,7 +102,7 @@ final class DesignQualityTests: XCTestCase {
   func testCacheClearReportsActualCompletion() {
     let app = launch(["--captro-quality-settings"])
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
-    let storage = app.buttons["Storage & cache"]
+    let storage = app.buttons["Data & storage"]
     for _ in 0..<6 where !storage.isHittable { app.swipeUp() }
     storage.tap()
     let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Clear media cache")).firstMatch

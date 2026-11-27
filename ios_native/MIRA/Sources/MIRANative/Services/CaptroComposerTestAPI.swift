@@ -13,6 +13,7 @@ enum CaptroComposerTestAPI {
 private final class CaptroComposerTestProtocol: URLProtocol {
   private static let lock = NSLock()
   private static var failedChat = false
+  private static var badgeSubmitted = false
   override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "localhost" }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
@@ -35,6 +36,15 @@ private final class CaptroComposerTestProtocol: URLProtocol {
     } else if ProcessInfo.processInfo.arguments.contains("--captro-presentation-review"),
        request.httpMethod == "GET", path.hasSuffix("/posts/review-post/object") {
       body = "{}"; status = 200 // This viewer has no private ticket/document.
+    } else if path == "/api/verification/me" && request.httpMethod == "GET" {
+      body = Self.lock.withLock { Self.badgeSubmitted }
+        ? #"{"isVerified":false,"application":{"status":"under_review","displayName":"Test Creator","reason":"Test account submission","links":[],"reviewerMessage":"","version":1}}"#
+        : #"{"isVerified":false,"application":null}"#
+      status = 200
+    } else if path == "/api/verification/apply" && request.httpMethod == "POST" {
+      Self.lock.withLock { Self.badgeSubmitted = true }
+      body = #"{"ok":true}"#
+      status = 200
     } else if path.hasSuffix("/auth/me") || path.hasSuffix("/users/profile-visitor-fixture") {
       if ProcessInfo.processInfo.arguments.contains("--captro-profile-private") && path.hasSuffix("profile-visitor-fixture") {
         body = #"{"id":"profile-visitor-fixture","full_name":"Private Creator","username":"private_creator","is_private":true,"privacy_locked":true}"#

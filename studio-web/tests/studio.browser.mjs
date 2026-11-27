@@ -372,7 +372,7 @@ try {
       await page.getByText("This account no longer has access.").waitFor();
       assert.equal(await page.getByRole("button", { name: "Save storefront" }).count(), 0);
     } else {
-      await page.getByRole("heading", { name: "Approval required" }).waitFor();
+      await page.getByRole("heading", { name: "No active workspace" }).waitFor();
       assert.ok(!paths.some(p => p.includes("/business-owner/") || p.includes("/earnings")));
     }
     tests++; await context.close();

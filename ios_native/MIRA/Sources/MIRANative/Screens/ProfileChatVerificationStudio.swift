@@ -402,6 +402,7 @@ private struct ProfileGridSkeleton: View {
 }
 
 public struct ProfileNativeView: View {
+  @Binding private var openSettingsFromLink: Bool
   @State private var professionalSelection = "creator"
   @StateObject private var model: ProfileNativeModel
   @State private var selectedSection: CaptroProfileSection = .moments
@@ -426,6 +427,7 @@ public struct ProfileNativeView: View {
   }
 
   public init(api: MIRAAPIClient, authSession: MIRAAuthSession? = nil) {
+    _openSettingsFromLink = .constant(false)
     self.authSession = authSession
     self.chatModel = nil
     self.paymentsModel = nil
@@ -437,12 +439,18 @@ public struct ProfileNativeView: View {
     authSession: MIRAAuthSession? = nil,
     model: ProfileNativeModel,
     chatModel: ChatNativeModel? = nil,
-    paymentsModel: CaptroPaymentsModel? = nil
+    paymentsModel: CaptroPaymentsModel? = nil,
+    openSettingsFromLink: Binding<Bool> = .constant(false)
   ) {
+    _openSettingsFromLink = openSettingsFromLink
     self.authSession = authSession
     self.chatModel = chatModel
     self.paymentsModel = paymentsModel
     _model = StateObject(wrappedValue: model)
+  }
+
+  private var settingsDestination: some View {
+    SettingsNativeView(api: model.api, authSession: authSession, profileModel: model, paymentsModel: paymentsModel)
   }
 
   public var body: some View {
@@ -489,6 +497,7 @@ public struct ProfileNativeView: View {
       .miraScrollFeel(.feed)
       .refreshable { await model.load() }
       .miraScreenEnter(.tab)
+      .navigationDestination(isPresented: $openSettingsFromLink) { settingsDestination }
       .navigationTitle("Profile")
       .miraNavigationSurface()
       .navigationBarTitleDisplayMode(.inline)
@@ -506,12 +515,7 @@ public struct ProfileNativeView: View {
           ProfileToolbarDestinationButton(
             systemImage: "gearshape",
             accessibilityLabel: "Settings",
-            destination: SettingsNativeView(
-              api: model.api,
-              authSession: authSession,
-              profileModel: model,
-              paymentsModel: paymentsModel
-            )
+            destination: settingsDestination
           )
         }
       }

@@ -21615,7 +21615,7 @@ async function loadCreatorSupportReadiness(c:any,sellerId:string,enrollmentOverr
     manualRequired:true,identityRequired,
     identityVerified:identityStatus === 'verified' && identity?.connected_account_id === account?.id});
   if (await supabaseAdminRpc(c, 'captro_professional_active', { p_user: sellerId, p_role: 'creator' }) !== true) {
-    return { ...readiness, status: 'not_ready', blockers: [{ source: 'captro', code: 'professional_creator_required', message: 'An approved, active Creator / Gig role is required. Apply in Settings; existing earnings and payout records remain available.' }, ...readiness.blockers] };
+    return { ...readiness, status: 'not_ready', blockers: [{ source: 'captro', code: 'professional_creator_required', message: 'An approved, active Creator / Gig role is required. Existing earnings and payout records remain available.' }, ...readiness.blockers] };
   }
   return readiness;
 }
