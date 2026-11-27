@@ -412,7 +412,6 @@ public struct ProfileNativeView: View {
     _openSettingsFromLink = .constant(false)
     self.authSession = authSession
     self.chatModel = nil
-    self.paymentsModel = nil
     _model = StateObject(wrappedValue: ProfileNativeModel(api: api))
   }
 
@@ -708,18 +707,6 @@ public struct ProfileNativeView: View {
     .padding(.top, 12)
     .padding(.bottom, 4)
     .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  private func profileUtility(_ title: String, symbol: String) -> some View {
-    HStack(spacing: 12) {
-      Image(systemName: symbol).font(.subheadline).frame(width: 20).accessibilityHidden(true)
-      Text(title).font(.subheadline)
-      Spacer(minLength: 8)
-      Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-        .foregroundStyle(MIRATheme.Color.textMuted).accessibilityHidden(true)
-    }
-    .foregroundStyle(MIRATheme.Color.textPrimary)
-    .frame(minHeight: 48).contentShape(Rectangle())
   }
 
   private var chatDestination: ChatNativeView {

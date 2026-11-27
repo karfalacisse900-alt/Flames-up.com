@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const worker = read('../src/index.ts');
-const native = read('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroPaymentSheetView.swift');
+const native = read('../../ios_native/MIRA/Sources/MIRANative/Screens/PostDetailNativeView.swift');
 const nativeApiClient = read('../../ios_native/MIRA/Sources/MIRANative/Services/MIRAAPIClient.swift');
 const deployWorkflow = read('../../.github/workflows/deploy-worker.yml');
 const sandboxWorkflow = read('../../.github/workflows/stripe-sandbox-integration.yml');
@@ -18,11 +18,7 @@ const wranglerConfig = read('../wrangler.toml');
 const paymentEnvironmentMigration = read('../../supabase/migrations/20260905205251_configure_stripe_payment_environment.sql');
 
 test('native checkout uses provider UI and only persisted confirmation grants completion', () => {
-  assert.match(native, /import StripePaymentSheet/);
-  assert.match(native, /\.paymentSheet\(isPresented:/);
-  assert.match(native, /response.purchase.status == "confirmed"/);
-  assert.doesNotMatch(native, /case \.completed:\s*paid = true/);
-  assert.match(native, /CaptroApplePayMerchantIdentifier/);
+  assert.doesNotMatch(native, /CaptroPaymentSheetView|CaptroCheckoutBrowser|\.paymentSheet\(isPresented:/);
   const start = worker.slice(worker.indexOf('const beginCommercePurchaseHandler'), worker.indexOf("api.get('/payments/purchases"));
   assert.match(start, /CAPTRO_IDEMPOTENCY_KEY_REQUIRED/);
   assert.match(start, /Number\(price.unit_amount \|\| 0\) \* quantity/);

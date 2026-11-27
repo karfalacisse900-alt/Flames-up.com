@@ -126,8 +126,14 @@ final class CaptroScreenLoadingTests: XCTestCase {
       XCTAssertEqual(detail.didResolveComments, visibility == "public")
       XCTAssertEqual(detail.comments.count, visibility == "public" ? 1 : 0)
     }
+    let state = client.presentations.postState("p")
+    state.draft = "Unsent reply"
+    state.parentID = "c"
+    XCTAssertTrue(state === client.presentations.postState("p"))
     client.presentations.invalidate()
     XCTAssertNil(client.presentations.cachedPublicThread("p"))
+    XCTAssertTrue(state.draft.isEmpty)
+    XCTAssertNil(state.parentID)
   }
 
   func testSelectingAndRemovingChatMediaDoesNotUploadOrSend() async throws {

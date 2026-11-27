@@ -23,7 +23,6 @@ const customPayoutMigration = source('../../supabase/migrations/20260912225447_a
 const commerceModels = source('../../ios_native/MIRA/Sources/MIRANative/Models/CaptroCommerce.swift');
 const earnings = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroCommerceDashboardViews.swift');
 const settingsUI = source('../../ios_native/MIRA/Sources/MIRANative/Screens/SettingsNativeView.swift');
-const paymentSheet = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroPaymentSheetView.swift');
 const profile = source('../../ios_native/MIRA/Sources/MIRANative/Screens/ProfileChatVerificationStudio.swift');
 const checkout = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroCommerceDetailViews.swift');
 const composer = source('../../ios_native/MIRA/Sources/MIRANative/Screens/NotificationLibrarySearchCreateViews.swift');
@@ -298,12 +297,8 @@ test('Historical card records stay server-side and Settings does not open card m
   assert.doesNotMatch(settings, /Purchases & receipts|Payment methods|Add card|CaptroPaymentsView/);
 });
 
-test('native checkout displays saved buyer cards while payout remains debit-only', () => {
+test('historical buyer payment models and debit-only payout restrictions remain supported', () => {
   assert.match(commerceModels, /customerSessionClientSecret: String\?/);
-  assert.match(paymentSheet, /settings\.customer = \.init/);
-  assert.match(paymentSheet, /customerSessionClientSecret: customerSessionClientSecret/);
-  assert.match(paymentSheet, /billingDetailsCollectionConfiguration\.name = \.always/);
-  assert.match(paymentSheet, /billingDetailsCollectionConfiguration\.address = \.full/);
   assert.match(packageManifest, /\.product\(name: "StripeConnect"/);
   assert.match(worker, /eligibleDebitCard/);
   const paymentIntent = worker.slice(worker.indexOf('async function createCommercePaymentIntent'), worker.indexOf('async function completeCommercePurchaseFromIntent'));

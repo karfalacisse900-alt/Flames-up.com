@@ -873,14 +873,6 @@ private struct TeaActivityContent: View {
             .modifier(TeaPrimary())
         } else {
           CaptroCommerceDetailSection(model: model, teaStyle: true)
-            .sheet(item: $model.paymentConfiguration, onDismiss: refreshCheckout) { configuration in
-              if let purchase = model.commercePurchase {
-                CaptroPaymentSheetView(api: model.api, configuration: configuration, purchase: purchase)
-              }
-            }
-            .sheet(item: $model.checkoutDestination, onDismiss: refreshCheckout) { destination in
-              CaptroCheckoutBrowser(url: destination.url).ignoresSafeArea()
-            }
         }
       }
       if entry.summary?.isEmpty != false, !commerce.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -891,7 +883,6 @@ private struct TeaActivityContent: View {
     }
   }
 
-  private func refreshCheckout() { Task { await model.refreshCommerceAfterCheckout() } }
 }
 
 private struct TeaEntityCard: View {

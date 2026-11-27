@@ -11,8 +11,18 @@ enum CaptroPresentationReviewFixture {
   }
   static var mediaURL: String {
     if ProcessInfo.processInfo.arguments.contains("--captro-image-recovery-review") { return CaptroImageRecoveryFixtureProtocol.mediaURL }
-    return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("presentation-photo.jpg").absoluteString
+    let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("presentation-photo.jpg")
+    if !FileManager.default.fileExists(atPath: url.path) {
+      let sample = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 320)).jpegData(withCompressionQuality: 0.85) { ctx in
+        UIColor.systemTeal.setFill()
+        ctx.fill(CGRect(x: 0, y: 0, width: 240, height: 320))
+        UIColor.darkGray.setFill()
+        ctx.fill(CGRect(x: 40, y: 80, width: 160, height: 160))
+      }
+      try? sample.write(to: url, options: .atomic)
+    }
+    return url.absoluteString
   }
   static let dimensions: [String: Int] = {
     if ProcessInfo.processInfo.arguments.contains("--captro-image-recovery-review") { return ["width": 16, "height": 20] }
@@ -97,8 +107,15 @@ enum CaptroPresentationReviewFixture {
       story["linkedItem"] = ["type": kind, "id": "review-attachment",
         "postId": "review-post", "title": "Neighborhood \(kind.capitalized)"]
     }
+    var stories = [story]
+    if ProcessInfo.processInfo.arguments.contains("--review-story-cuts") {
+      var second = story
+      second["id"] = "second-review-story"
+      second["content"] = "Second frame"
+      stories.append(second)
+    }
     return try! JSONDecoder().decode(MIRAStoryGroup.self, from: JSONSerialization.data(withJSONObject: [
-      "userId": authorID, "userFullName": "Test Creator", "userUsername": "captro_test", "statuses": [story]
+      "userId": authorID, "userFullName": "Test Creator", "userUsername": "captro_test", "statuses": stories
     ]))
   }
 }

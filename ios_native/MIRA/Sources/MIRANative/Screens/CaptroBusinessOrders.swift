@@ -1,22 +1,16 @@
 import SwiftUI
-import StripePaymentSheet
-import StripePayments
 
 struct CaptroBusinessBagView: View {
   let api: MIRAAPIClient
   let business: CaptroBusiness
   @Binding var bag: CaptroBusinessBag
   let isGuest: Bool
-  let backToBusiness: () -> Void
   @State private var quote: CaptroBusinessQuote?
   @State private var quoteKey: String?
   @State private var error: String?
   @State private var loadingQuote = false
   @State private var editing: CaptroBusinessBag.Line?
   @State private var clearConfirmation = false
-  @State private var checkout = false
-  @State private var checkoutQuote: CaptroBusinessQuote?
-  @State private var checkoutInput: CaptroBusinessCheckoutInput?
   @State private var retry = 0
 
   private struct QuoteInput: Encodable { let lines: [CaptroBusinessBag.Input] }
@@ -50,18 +44,13 @@ struct CaptroBusinessBagView: View {
         if !bag.lines.isEmpty {
           if quoteKey == bag.requestId, let quote {
             CaptroBusinessTotals(quote: quote)
-            Button("Checkout") {
-              checkoutQuote = quote
-              checkoutInput = .init(lines: bag.inputs, requestId: bag.requestId, total: quote.total)
-              checkout = true
-            }.buttonStyle(CaptroBusinessPrimary())
+            Text("Online payments aren’t available yet.").font(.footnote).foregroundStyle(.secondary)
           } else {
             HStack {
               Text("Estimated subtotal")
               Spacer()
               Text(captroBusinessPrice(bag.subtotal))
             }
-            if isGuest { Text("Sign in to check out.").foregroundStyle(.secondary) }
             if loadingQuote { ProgressView("Checking prices") }
             if let error {
               Text(error).foregroundStyle(.secondary)
@@ -89,14 +78,6 @@ struct CaptroBusinessBagView: View {
           bag.set(product: line.product, selection: choices, quantity: count, editing: line.id)
         }
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = nil } } }
-      }
-    }
-    .navigationDestination(isPresented: $checkout) {
-      if let checkoutQuote, let checkoutInput {
-        CaptroBusinessPay(api: api, business: business, quote: checkoutQuote, input: checkoutInput,
-                          backToBusiness: backToBusiness) { request in
-          if bag.requestId == request { bag = CaptroBusinessBag() }
-        }
       }
     }
     .task(id: "\(bag.requestId):\(retry)") { await refreshQuote() }
@@ -144,129 +125,16 @@ private struct CaptroBusinessTotals: View {
   }
 }
 
-private struct CaptroBusinessPay: View {
-  let api: MIRAAPIClient
-  let business: CaptroBusiness
-  let quote: CaptroBusinessQuote
-  let input: CaptroBusinessCheckoutInput
-  let backToBusiness: () -> Void
-  let didPay: (String) -> Void
-  @State private var order: CaptroBusinessOrder?
-  @State private var readySheet: PaymentSheet?
-  @State private var showsSheet = false
-  @State private var working = false
-  @State private var note: String?
-  @State private var viewOrder = false
-  @State private var confirmation = false
-
-  var body: some View {
-    ScrollView {
-      VStack(alignment: confirmation ? .center : .leading, spacing: 16) {
-        if confirmation, let order {
-          Image(systemName: "checkmark.circle.fill").font(.system(size: 66)).foregroundStyle(.green)
-            .padding(.top, 44).accessibilityHidden(true)
-          Text("Order Placed!").font(.title2.bold())
-          Text(order.businessName).font(.headline)
-          Text("Order #\(order.number) · \(order.statusLabel)").foregroundStyle(.secondary)
-          Button("View Order") { viewOrder = true }.buttonStyle(CaptroBusinessPrimary())
-          Button("Back to Business") {
-            backToBusiness()
-          }.frame(maxWidth: .infinity, minHeight: 48).buttonStyle(.bordered)
-        } else {
-          Text("Pickup at \(business.name)").font(.headline)
-          Text(business.pickupAddress).foregroundStyle(.secondary)
-          CaptroBusinessTotals(quote: quote)
-          if let readySheet {
-            Button("Choose payment method") { showsSheet = true }.buttonStyle(CaptroBusinessPrimary())
-              .paymentSheet(isPresented: $showsSheet, paymentSheet: readySheet, onCompletion: paymentCompleted)
-              .disabled(working)
-          } else if !working {
-            Button(order == nil ? "Confirm pickup and continue" : "Resume checkout") {
-              Task { await begin() }
-            }.buttonStyle(CaptroBusinessPrimary())
-          }
-          if working { ProgressView("Checking payment") }
-          if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
-          if order != nil && !working {
-            Button("Check order status") { Task { await verify() } }.frame(minHeight: 44)
-          }
-        }
-      }.frame(maxWidth: .infinity, alignment: confirmation ? .center : .leading).padding(16)
-    }
-    .navigationTitle(confirmation ? "" : "Checkout")
-    .navigationBarTitleDisplayMode(.inline)
-    .navigationDestination(isPresented: $viewOrder) {
-      if let order { CaptroBusinessOrderDetail(api: api, order: order, vendor: false) }
-    }
-  }
-
-  @MainActor private func begin() async {
-    guard !working else { return }
-    working = true
-    note = nil
-    defer { working = false }
-    do {
-      let response: CaptroBusinessCheckout = try await api.post("/businesses/\(business.id)/checkout", body: input)
-      update(response.order)
-      guard !confirmation, let payment = response.payment else { return }
-      guard payment.publishableKey.hasPrefix("pk_test_"), payment.clientSecret.hasPrefix("pi_"),
-            payment.clientSecret.contains("_secret_") else {
-        note = "Payment setup could not be verified."
-        return
-      }
-      var config = PaymentSheet.Configuration()
-      config.apiClient = STPAPIClient(publishableKey: payment.publishableKey)
-      config.merchantDisplayName = business.name
-      config.returnURL = "captro://stripe-redirect"
-      config.allowsDelayedPaymentMethods = false
-      readySheet = PaymentSheet(paymentIntentClientSecret: payment.clientSecret, configuration: config)
-      note = "Stripe test checkout"
-    } catch { note = error.localizedDescription }
-  }
-
-  private func paymentCompleted(_ result: PaymentSheetResult) {
-    switch result {
-    case .completed:
-      readySheet = nil
-      Task { await verify() }
-    case .canceled:
-      readySheet = nil
-      note = "Checkout canceled. Your bag is still here."
-    case .failed:
-      readySheet = nil
-      note = "Payment could not be completed. Check your order or resume checkout."
-    }
-  }
-
-  @MainActor private func verify() async {
-    guard let order, !working else { return }
-    working = true
-    defer { working = false }
-    do {
-      for attempt in 0..<4 {
-        let latest: CaptroBusinessOrder = try await api.post("/business-orders/\(order.id)/verify", body: CaptroBusinessEmpty())
-        update(latest)
-        guard latest.status == "awaiting_payment" else { return }
-        if attempt < 3 { try await Task.sleep(for: .seconds(1)) }
-      }
-      note = "Payment is awaiting confirmation. Check Your Orders for updates."
-    } catch { note = error.localizedDescription }
-  }
-
-  private func update(_ latest: CaptroBusinessOrder) {
-    order = latest
-    confirmation = latest.hasConfirmedOrder
-    if confirmation { didPay(input.requestId) }
-    if latest.status != "awaiting_payment" { note = latest.statusLabel }
-  }
-}
-
-struct CaptroBusinessOrders: View {
+struct CaptroPickupOrders: View {
   let api: MIRAAPIClient
   @State private var orders: [CaptroBusinessOrder] = []
   @State private var error: String?
   @State private var loading = true
   @State private var more = false
+
+  private var pickups: [CaptroBusinessOrder] {
+    orders.filter { ["received", "accepted", "preparing", "ready"].contains($0.status) }
+  }
 
   var body: some View {
     List {
@@ -275,8 +143,8 @@ struct CaptroBusinessOrders: View {
         Text(error)
         Button("Retry") { Task { await load() } }
       }
-      if !loading && error == nil && orders.isEmpty { Text("You have no orders yet.").foregroundStyle(.secondary) }
-      ForEach(orders) { order in
+      if !loading && error == nil && !more && pickups.isEmpty { Text("No active pickups.").foregroundStyle(.secondary) }
+      ForEach(pickups) { order in
         NavigationLink { CaptroBusinessOrderDetail(api: api, order: order, vendor: false) } label: {
           VStack(alignment: .leading) {
             Text(order.businessName).font(.headline)
@@ -284,9 +152,9 @@ struct CaptroBusinessOrders: View {
           }
         }
       }
-      if more { Button("Load older orders") { Task { await load(next: true) } }.disabled(loading) }
+      if more { Button("Load more") { Task { await load(next: true) } }.disabled(loading) }
     }
-    .navigationTitle("Your Orders")
+    .navigationTitle("Pickups")
     .task { await load() }
     .refreshable { await load() }
   }
@@ -345,9 +213,11 @@ struct CaptroBusinessOrderDetail: View {
             if !line.options.isEmpty { Text(line.options.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary) }
           }
         }
-        CaptroBusinessTotals(quote: .init(subtotal: order.subtotal, tax: order.tax, fee: order.fee, total: order.total))
-        if let fee = order.processingFee { Text("Stripe processing: \(captroBusinessPrice(fee))").font(.footnote) }
-        if order.refundedAmount > 0 { Text("Refunded: \(captroBusinessPrice(order.refundedAmount))") }
+        if vendor {
+          CaptroBusinessTotals(quote: .init(subtotal: order.subtotal, tax: order.tax, fee: order.fee, total: order.total))
+          if let fee = order.processingFee { Text("Stripe processing: \(captroBusinessPrice(fee))").font(.footnote) }
+          if order.refundedAmount > 0 { Text("Refunded: \(captroBusinessPrice(order.refundedAmount))") }
+        }
       }
       Section {
         if vendor {
