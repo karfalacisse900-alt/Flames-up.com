@@ -37,10 +37,6 @@ async function remove(url, headers = admin) {
 }
 
 try {
-  const streamAccess = await request(`https://api.cloudflare.com/client/v4/accounts/${account}/stream?per_page=1`, {
-    headers: { Authorization: `Bearer ${streamToken}` },
-  });
-  assert.ok(streamAccess.response.ok && streamAccess.body.success, 'Diagnostic token cannot inspect and clean up Cloudflare Stream');
   const movie = join(scratch, 'video.mp4');
   const generated = spawnSync('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x400:rate=24',
@@ -71,23 +67,6 @@ try {
     body: JSON.stringify({ media_type: 'video', mime_type: 'video/mp4', filename: 'captro-story-smoke.mp4', file_size: data.byteLength, duration_seconds: 1, width: 320, height: 400 }),
   });
   console.log(JSON.stringify({ event: 'video_intent', status: intent.response.status, code: intent.body.code || null }));
-  if (intent.response.status === 502) {
-    const usage = await request(`https://api.cloudflare.com/client/v4/accounts/${account}/stream/storage-usage`, {
-      headers: { Authorization: `Bearer ${streamToken}` },
-    });
-    console.log(JSON.stringify({ event: 'stream_storage_usage', status: usage.response.status,
-      minutesUsed: usage.body.result?.totalStorageMinutes ?? null,
-      minuteLimit: usage.body.result?.totalStorageMinutesLimit ?? null }));
-    const probe = await request(`https://api.cloudflare.com/client/v4/accounts/${account}/stream/direct_upload`, {
-      method: 'POST', headers: { Authorization: `Bearer ${streamToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ maxDurationSeconds: 60, creator: userId, requireSignedURLs: false, meta: { userId, moderation: 'pre_publish', filename: 'captro-story-smoke.mp4' } }),
-    });
-    probeVideoId = String(probe.body.result?.uid || '');
-    const providerMessage = String(probe.body.errors?.[0]?.message || '')
-      .replace(/https?:\/\/\S+|[A-Za-z0-9_-]{40,}/g, '[redacted]').slice(0, 160);
-    const uploadHost = (() => { try { return new URL(probe.body.result?.uploadURL).hostname; } catch { return null; } })();
-    console.log(JSON.stringify({ event: 'stream_direct_probe', status: probe.response.status, success: probe.body.success === true, code: probe.body.errors?.[0]?.code || null, message: providerMessage, uploadHost, uidPresent: !!probeVideoId }));
-  }
   assert.equal(intent.response.status, 201, 'Could not create video upload intent');
   const mediaId = intent.body.media_id;
   assert.ok(mediaId && intent.body.upload_url, 'Video intent lacked upload details');
@@ -118,6 +97,12 @@ try {
   });
   console.log(JSON.stringify({ event: 'private_video_status', status: story.response.status, code: story.body.code || null, created: !!story.body.id }));
   assert.ok(story.response.ok && story.body.id, 'Could not publish approved video as private Status');
+  const provider = await request('https://api.cloudflare.com/client/v4/accounts/' + account + '/stream/' + encodeURIComponent(videoId), {
+    headers: { Authorization: 'Bearer ' + streamToken },
+  });
+  assert.ok(provider.response.ok && provider.body.success, 'Could not verify provider metadata for the temporary video');
+  console.log(JSON.stringify({ event: 'synthetic_private_video_provider', signedRequired: provider.body.result.requireSignedURLs === true }));
+  assert.equal(provider.body.result.requireSignedURLs, true, 'Provider does not require signed playback for this private video');
 } finally {
   const failures = [];
   if (userId) {
