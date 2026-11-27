@@ -1581,10 +1581,10 @@ struct StoryViewerNativeView: View {
         }
         Spacer(minLength: 0)
         Button { showStoryMenu = true } label: {
-          Image(systemName: "ellipsis").frame(width: 44, height: 44)
+          Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel("Story options")
         Button(action: closeStoryViewer) {
-          Image(systemName: "xmark").font(.title3).frame(width: 44, height: 44)
+          Image(systemName: "xmark").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel("Close story")
       }
       .buttonStyle(.plain)
@@ -1598,7 +1598,7 @@ struct StoryViewerNativeView: View {
       } else {
         Button(action: toggleStoryLike) {
           Image(systemName: currentStory?.viewerLiked == true ? "heart.fill" : "heart")
-            .font(.title3).frame(width: 44, height: 44)
+            .font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
         }.disabled(isSubmittingStoryLike)
           .accessibilityLabel(currentStory?.viewerLiked == true ? "Unlike story" : "Like story")
       }

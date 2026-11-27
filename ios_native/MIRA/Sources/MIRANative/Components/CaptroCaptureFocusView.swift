@@ -57,7 +57,7 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
                   Image(systemName: "arrow.up.right").font(.footnote)
                 }.font(.subheadline).padding(.horizontal, 9).padding(.vertical, 5)
                   .overlay(Rectangle().strokeBorder(.gray.opacity(0.55), lineWidth: 0.7))
-                  .frame(minHeight: 44)
+                  .frame(minHeight: 44).contentShape(Rectangle())
               }.buttonStyle(.plain).accessibilityIdentifier("story.openStamp")
             } else if let caption, hasCaption, !ownStory { captionBlock(caption, height: geometry.size.height) }
             if !ownStory { Spacer(minLength: 0) }
