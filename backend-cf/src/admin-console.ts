@@ -46,6 +46,14 @@ export function recentAdminMFA(jwt: any, now = Date.now() / 1000) {
     )
   );
 }
+export function requireRecentAdminMFA(c: any) {
+  if (recentAdminMFA(c.get("jwtPayload"))) return null;
+  return c.json({
+    detail: "Recent authenticator verification is required for this action.",
+    code: "STEP_UP_REQUIRED",
+  }, 403);
+}
+
 export function validateConsoleOperation(input: any) {
   if (
     !input ||
@@ -168,16 +176,8 @@ export async function performConsoleOperation(c: any, io: any) {
   await io.authorize(c, consolePermissions[String(body.action)]);
   // Role changes and permanent bans require a verified, recent MFA session, never a body claim.
   if (["role", "ban", "reinstate"].includes(String(body.action))) {
-    const jwt = c.get("jwtPayload");
-    if (!recentAdminMFA(jwt))
-      return c.json(
-        {
-          detail:
-            "Recent authenticator verification is required. Ask the owner to complete the approved MFA setup.",
-          code: "STEP_UP_REQUIRED",
-        },
-        403,
-      );
+    const denied = requireRecentAdminMFA(c);
+    if (denied) return denied;
   }
   const result = await io.rpc(c, "captro_admin_execute", {
     p_actor: actor.userId,

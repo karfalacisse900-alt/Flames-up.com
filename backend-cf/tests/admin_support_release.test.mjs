@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import {requireRecentAdminMFA} from '../src/admin-console.ts';
 
 const source=readFileSync(new URL('../src/index.ts',import.meta.url),'utf8');
 const ast=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
@@ -23,6 +24,7 @@ function makeRoute(options={}){
   Date,Math,URL,Response,console:{warn(){},error(){}},
   requireAdminRole:async(_c,permission)=>{calls.permission=permission;if(options.denied)throw Error('FORBIDDEN');return {userId:'admin-owner',role:'owner'};},
   requireAdminWriteRateLimit:async()=>null,
+  requireRecentAdminMFA,
   cleanText:value=>String(value??'').trim(),
   isUuidText:value=>typeof value==='string'&&/^[0-9a-f-]{36}$/i.test(value)?value:null,
   postgrestEqFilter:value=>'eq.'+value,
@@ -36,7 +38,7 @@ function makeRoute(options={}){
   getErrorCode:error=>String(error?.message||error),
  });
  const responseCapture={body:null,status:200};
- const c={env:options.env||{CAPTRO_CREATOR_SUPPORT:'test',STRIPE_MODE:'test',ENVIRONMENT:'test'},
+ const c={get:()=>options.claims ?? {aal:'aal2',amr:[{method:'totp',timestamp:Date.now()/1000}]},env:options.env||{CAPTRO_CREATOR_SUPPORT:'test',STRIPE_MODE:'test',ENVIRONMENT:'test'},
   req:{param:()=>purchaseId,json:async()=>({releaseAfter:new Date(Date.now()-60000).toISOString(),note:'Reviewed confirmed Support charge and account.'})},
   json:(body,status=200)=>{responseCapture.body=body;responseCapture.status=status;return responseCapture;}};
  return {handler,c,calls,responseCapture};
@@ -50,6 +52,16 @@ test('Admin Support release authorizes finance role, records audit, and invokes 
  assert.equal(f.calls.audit[0].targetId,purchaseId);
  assert.equal(f.calls.release,1);
  assert.deepEqual(f.responseCapture.body,{status:'transferred',transferId:'tr_test_support'});
+});
+test('an authorized finance operator must complete fresh MFA before any release side effect',async()=>{
+ for(const claims of [{aal:'aal1'},{aal:'aal2',amr:[{method:'totp',timestamp:Date.now()/1000-901}]}]){
+  const f=makeRoute({claims}); await f.handler(f.c);
+  assert.equal(f.responseCapture.status,403);
+  assert.equal(f.responseCapture.body.code,'STEP_UP_REQUIRED');
+  assert.equal(f.calls.queries.length,0);
+  assert.equal(f.calls.rpc.length,0);
+  assert.equal(f.calls.release,0);
+ }
 });
 test('confirmed Support can be reviewed after the new-checkout switch is turned off',async()=>{
  const f=makeRoute({env:{STRIPE_MODE:'live',ENVIRONMENT:'production'},purchase:{id:purchaseId,content_type:'creator_support',stripe_mode:'live',status:'confirmed'}});

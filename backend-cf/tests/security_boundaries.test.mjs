@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { PGlite } from '@electric-sql/pglite';
+import { requireRecentAdminMFA } from '../src/admin-console.ts';
 
 // Execute the actual production functions/handlers with isolated storage. No
 // network calls, real user records, credentials or production mutations.
@@ -75,16 +76,18 @@ test('legacy write routes check specific permissions before changing anything', 
 });
 test('reported-message review never fetches surrounding private conversation', async () => {
   const queries = [];
-  const route = run(handler('get', '/admin/messages/reported/:reportId'), {
+  const route = run(fn('readReportedPrivateTarget') + fn('adminReportDetail') + handler('get', '/admin/messages/reported/:reportId'), {
     requireAdminRole: async () => ({ userId: 'moderator' }),
-    getAdminReportRow: async () => ({ message_id: 'reported' }), reportTargetType: () => 'message',
+    getAdminReportRow: async () => ({ id:'report-1', target_id: 'reported' }), reportTargetType: () => 'message',
     supabasePrimaryConfigured: () => true,
     supabaseAdminQueryRows: async (c, table, query) => {
+      if (table === 'app_moderation_actions') return [];
       queries.push(query); assert.equal(table, 'app_messages');
       assert.equal(query.filters.id, 'eq.reported'); assert.equal(query.limit, 1);
       return [{ id: 'reported', sender_id: 'alice', receiver_id: 'bob', body: 'Selected report only' }];
     },
-    writeAdminAuditLog: async () => {}, adminReportDetail: async () => ({}),
+    writeAdminAuditLog: async () => {}, adminReportSummary: () => ({}), parseJsonObject: () => ({}),
+    getAdminContext: async () => ({role:'moderator'}), adminCan: (_role, permission) => permission === 'messages:reported:read',
     adminReportedMessageContextPayload: row => row,
     governanceError: (_, error) => { throw error; },
   });
@@ -353,5 +356,67 @@ test('SQL: push takeover, delayed old logout, duplicate registration and client 
     assert.equal((await db.query('select count(*)::int as n from app_push_tokens')).rows[0].n, 2);
     // Unique constraint is defense in depth for any older server direct writer.
     await assert.rejects(db.exec("update app_push_tokens set is_active=true where user_id='alice'"), /duplicate key/);
+  } finally { await db.close(); }
+});
+
+test('manual refunds, recovery and payout release all stop before querying a transaction without fresh MFA', async () => {
+  for (const [path,permission] of [
+    ['/admin/commerce/purchases/:purchaseId/refund','payments:refund'],
+    ['/admin/finance/recovery/:purchaseId/resolve','payments:refund'],
+    ['/admin/commerce/purchases/:purchaseId/release','payments:release'],
+  ]) {
+    const route = run(handler('post',path), {
+      requireAdminRole: async (_, actual) => { assert.equal(actual,permission); return {role:'owner'}; },
+      requireRecentAdminMFA,
+    });
+    const result = await route({get:()=>({aal:'aal1'}),json:(body,status)=>({body,status})});
+    assert.equal(result.status,403); assert.equal(result.body.code,'STEP_UP_REQUIRED');
+  }
+});
+
+test('general private evidence and dedicated message context require permission and a durable access record', async () => {
+  for (const type of ['message', 'club_message']) {
+    const report = {id:'report', target_type:type, target_id:'reported'};
+    const calls = [];
+    let allowed = false, auditAvailable = true;
+    const read = run(fn('readReportedPrivateTarget'), {
+      reportTargetType: row => row.target_type, getAdminContext: async () => ({role:'moderator'}),
+      adminCan: (_, permission) => allowed && permission === 'messages:reported:read',
+      writeAdminAuditLog: async (_, admin, entry) => {
+        calls.push('audit'); assert.equal(entry.targetId, 'reported');
+        assert.equal(entry.targetType, type); assert.equal(entry.note, 'Report report');
+        if (!auditAvailable) throw Error('audit unavailable');
+      },
+      supabasePrimaryConfigured: () => true, teaReportTables: {club_message:'club_messages'},
+      supabaseAdminQueryRows: async (_, table, query) => {
+        calls.push('read'); assert.equal(query.filters.id,'eq.reported'); assert.equal(query.limit,1);
+        assert.equal(table, type === 'message' ? 'app_messages' : 'club_messages');
+        return [{id:'reported',body:'example'}];
+      }, adminReportedMessageContextPayload: row => ({id:row.id,content:row.body}),
+    }, 'readReportedPrivateTarget');
+    assert.equal((await read({},report)).restricted,true);
+    assert.deepEqual(calls,[]);
+    allowed = true; auditAvailable = false;
+    await assert.rejects(read({},report), /audit unavailable/);
+    assert.deepEqual(calls,['audit']);
+    calls.length=0; auditAvailable=true;
+    const result=await read({},report);
+    assert.equal(result.body ?? result.message.content,'example');
+    assert.deepEqual(calls,['audit','read']);
+  }
+});
+
+test('prior audit records survive ACL migration and the Worker can append but cannot mutate history', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec("create role anon; create role authenticated; create role service_role bypassrls; create table app_audit_logs(id text primary key); insert into app_audit_logs values ('old'); grant all on app_audit_logs to public,anon,authenticated,service_role");
+    await db.exec(readFileSync(new URL('../../supabase/migrations/20261127002206_restrict_admin_audit_to_append.sql',import.meta.url),'utf8'));
+    await db.exec("set role service_role; insert into app_audit_logs values ('new')");
+    assert.equal((await db.query('select count(*)::int as n from app_audit_logs')).rows[0].n,2);
+    for (const sql of ["update app_audit_logs set id='changed' where id='old'","delete from app_audit_logs where id='old'",'truncate app_audit_logs']) {
+      await assert.rejects(db.exec(sql), /permission denied/);
+    }
+    await db.exec('reset role; set role authenticated');
+    await assert.rejects(db.exec('select id from app_audit_logs'), /permission denied/);
   } finally { await db.close(); }
 });
