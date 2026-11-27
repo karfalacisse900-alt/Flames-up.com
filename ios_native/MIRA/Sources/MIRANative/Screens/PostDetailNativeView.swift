@@ -643,6 +643,7 @@ public struct PostDetailNativeView: View {
   @State private var isVideoPaused = false
   @State private var isMediaViewerPresented = false
   @State private var detailVisible = false
+  @State private var selectedSlide = 0
 
   public init(post: MIRAPost, api: MIRAAPIClient, initiallyMuted: Bool = false) {
     _isMuted = State(initialValue: initiallyMuted)
@@ -668,7 +669,7 @@ public struct PostDetailNativeView: View {
                   api: model.api,
                   post: model.post,
                   mediaSnapshot: model.mediaSnapshot,
-                  width: layout.size.width, isVideoPaused: $isVideoPaused, isMuted: $isMuted,
+                  width: layout.size.width, selectedIndex: $selectedSlide, isVideoPaused: $isVideoPaused, isMuted: $isMuted,
                   isMediaViewerPresented: $isMediaViewerPresented
                 )
               }
@@ -700,8 +701,8 @@ public struct PostDetailNativeView: View {
       }
     }
     .captroSoundtrack(track: CaptroPostSoundtrack(model.post), api: model.api,
-      active: detailVisible && !isMuted && !isVideoPaused && !isMediaViewerPresented,
-      isPostDetail: true)
+      active: detailVisible && !isMuted && !isMediaViewerPresented,
+      isPostDetail: true, videoSource: model.post.homeSlideIsVideo(at: selectedSlide) && detailMediaURLs.indices.contains(selectedSlide) ? detailMediaURLs[selectedSlide] : nil)
     .onAppear { detailVisible = true }
     .onDisappear { detailVisible = false }
     .safeAreaInset(edge: .bottom, spacing: 0) { commentBar }
@@ -954,7 +955,7 @@ private struct PostDetailOptimizedMediaCarousel: View {
   let width: CGFloat
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var selectedIndex = 0
+  @Binding var selectedIndex: Int
   @State private var isVisible = false
   @Binding var isVideoPaused: Bool
   @Binding var isMuted: Bool

@@ -8,13 +8,14 @@ import UniformTypeIdentifiers
 enum CaptroPostVideoLimits {
   static let maxBytes = 200_000_000
   static let maxDurationSeconds = 60.0
+  static let homeMaxDurationSeconds = 180.0
 
-  static func validate(byteCount: Int, duration: Double) throws {
+  static func validate(byteCount: Int, duration: Double, maximum: Double = maxDurationSeconds) throws {
     guard byteCount > 0, byteCount <= maxBytes else {
       throw MIRAAPIError.server(status: 413, code: "VIDEO_TOO_LARGE", detail: "Choose a video smaller than 200 MB.")
     }
-    guard duration.isFinite, duration > 0, duration <= maxDurationSeconds else {
-      throw MIRAAPIError.server(status: 400, code: "VIDEO_DURATION", detail: "Choose a video up to 60 seconds long.")
+    guard duration.isFinite, duration > 0, duration <= maximum else {
+      throw MIRAAPIError.server(status: 400, code: "VIDEO_DURATION", detail: "Choose a video up to \(Int(maximum)) seconds long.")
     }
   }
 }
@@ -46,8 +47,9 @@ enum CaptroPostMediaPicker {
       guard let movie = try await item.loadTransferable(type: CaptroPickedMovie.self) else {
         throw MIRAAPIError.emptyResponse
       }
-      _ = try await movie.media.validatedVideoDuration()
-      return await movie.media.preparedForPost()
+      let prepared = await movie.media.preparedForPost()
+      _ = try await prepared.validatedVideoDuration(maximum: CaptroPostVideoLimits.homeMaxDurationSeconds)
+      return prepared
     }
     guard let data = try await item.loadTransferable(type: Data.self) else {
       throw MIRAAPIError.emptyResponse
@@ -58,8 +60,12 @@ enum CaptroPostMediaPicker {
 }
 
 extension MIRAPickedMedia {
-  func validatedVideoDuration() async throws -> Double? {
+  func validatedVideoDuration(maximum: Double = CaptroPostVideoLimits.maxDurationSeconds) async throws -> Double? {
     guard kind == .video else { return nil }
+    if let duration = sourceDimension?.durationSeconds {
+      try CaptroPostVideoLimits.validate(byteCount: data.count, duration: duration, maximum: maximum)
+      return duration
+    }
     let file = FileManager.default.temporaryDirectory
       .appendingPathComponent("captro-video-check-\(UUID().uuidString)")
       .appendingPathExtension(URL(fileURLWithPath: fileName).pathExtension)
@@ -67,7 +73,7 @@ extension MIRAPickedMedia {
     defer { try? FileManager.default.removeItem(at: file) }
     let asset = AVURLAsset(url: file)
     let duration = try await asset.load(.duration).seconds
-    try CaptroPostVideoLimits.validate(byteCount: data.count, duration: duration)
+    try CaptroPostVideoLimits.validate(byteCount: data.count, duration: duration, maximum: maximum)
     return duration
   }
 }

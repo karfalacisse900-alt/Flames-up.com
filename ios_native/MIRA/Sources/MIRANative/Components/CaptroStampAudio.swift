@@ -57,6 +57,7 @@ struct CaptroPostSoundtrack: Hashable {
   let stream: String?
   let start: Int
   let duration: Int?
+  let loops: Bool
 
   init?(_ post: MIRAPost) {
     guard post.hasAudio, let id = post.audioTrackId else { return nil }
@@ -65,21 +66,44 @@ struct CaptroPostSoundtrack: Hashable {
     // Resolve on playback so a saved or expired CDN URL cannot bypass track removal.
     stream = nil
     start = post.audioStartTime ?? 0
+    loops = !post.containsVideoMedia
     duration = post.audioDuration
   }
 
-  init(_ track: MIRAAudiusTrack) {
+  init(_ track: MIRAAudiusTrack, loops: Bool = true) {
+    self.loops = loops
     postID = nil
     id = track.resolvedTrackId
     stream = track.streamUrl
     start = max(0, track.clipStart ?? 0)
-    duration = min(max(track.clipDuration ?? track.duration ?? 30, 1), 30)
+    let length = max(1, track.clipDuration ?? track.duration ?? 30)
+    duration = loops ? min(30, length) : length
+  }
+}
+
+struct CaptroVideoSoundOutput: Equatable {
+  let source: String
+  let music: CaptroStampMusicPlayback
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.source == rhs.source && lhs.music === rhs.music
+  }
+}
+
+private struct CaptroVideoSoundOutputKey: EnvironmentKey {
+  static let defaultValue: CaptroVideoSoundOutput? = nil
+}
+
+extension EnvironmentValues {
+  var captroVideoSoundOutput: CaptroVideoSoundOutput? {
+    get { self[CaptroVideoSoundOutputKey.self] }
+    set { self[CaptroVideoSoundOutputKey.self] = newValue }
   }
 }
 
 extension View {
-  func captroSoundtrack(track: CaptroPostSoundtrack?, api: MIRAAPIClient, active: Bool, isPostDetail: Bool = false) -> some View {
-    modifier(CaptroSoundtrackModifier(track: track, api: api, active: active, isPostDetail: isPostDetail))
+  func captroSoundtrack(track: CaptroPostSoundtrack?, api: MIRAAPIClient, active: Bool, isPostDetail: Bool = false, videoSource: String? = nil) -> some View {
+    modifier(CaptroSoundtrackModifier(track: track, api: api, active: active, isPostDetail: isPostDetail, videoSource: videoSource))
   }
 }
 
@@ -88,12 +112,16 @@ private struct CaptroSoundtrackModifier: ViewModifier {
   let api: MIRAAPIClient
   let active: Bool
   let isPostDetail: Bool
+  let videoSource: String?
   @Environment(\.scenePhase) private var scenePhase
   @StateObject private var music = CaptroStampMusicPlayback()
   @State private var retry = 0
   func body(content: Content) -> some View {
     let requested = active && scenePhase == .active ? track : nil
+    let source = track == nil ? nil : videoSource
     content
+      .environment(\.captroVideoSoundOutput, source.map { CaptroVideoSoundOutput(source: $0, music: music) })
+      .onChange(of: source, initial: true) { _, new in music.selectVideo(new) }
       .overlay(alignment: .bottomTrailing) {
         if requested != nil, music.error != nil {
           Button("Retry music") { retry += 1 }
@@ -102,6 +130,7 @@ private struct CaptroSoundtrackModifier: ViewModifier {
       }
       .task(id: PlaybackRequest(track: requested, retry: retry)) {
         music.stop()
+        music.selectVideo(source)
         if let requested, !Task.isCancelled { await music.start(requested, api: api, visibleSince: isPostDetail ? nil : CaptroNextSound.visibleSince(requested.postID)) }
       }
       .onDisappear { music.stop() }
@@ -146,7 +175,7 @@ fileprivate final class CaptroPreparedAudio {
     logStage("url", since: resolutionStart)
     let audio = CaptroPreparedAudio(url: url)
     do {
-      try await audio.loop.prepare(audio.player, start: track.start, duration: track.duration ?? 30,
+      try await audio.loop.prepare(audio.player, start: track.start, duration: track.duration ?? 30, loops: track.loops,
         bufferSilently: buffer, measured: logStage)
       try Task.checkCancellation()
       return audio
@@ -238,11 +267,43 @@ enum CaptroNextSound {
   private var statusObservation: NSKeyValueObservation?
   private var audio: CaptroPreparedAudio?
   private var pending: Task<CaptroPreparedAudio, Error>?
+  private let sync = CaptroVideoSoundSync()
+  private var selectedVideo: String?
+  private weak var videoPlayer: AVPlayer?
+  private var attachedVideo: String?
   private var firstPlayback = false
   private var generation = 0
   private static weak var activeOwner: CaptroStampMusicPlayback?
 
   static func stopActive() { activeOwner?.stop() }
+
+  func selectVideo(_ source: String?) {
+    guard source != selectedVideo else { return }
+    selectedVideo = source
+    sync.stop()
+    guard let player else { return }
+    if source != nil { followVideo() }
+    else if player.currentTime() < (player.currentItem?.forwardPlaybackEndTime ?? .zero) { player.play() }
+  }
+
+  func attachVideo(_ video: AVPlayer, source: String) {
+    attachedVideo = source
+    videoPlayer = video
+    if source == selectedVideo { followVideo() }
+  }
+
+  func detachVideo(_ video: AVPlayer, source: String) {
+    guard attachedVideo == source, videoPlayer === video else { return }
+    attachedVideo = nil
+    videoPlayer = nil
+    if source == selectedVideo { sync.stop(); player?.pause() }
+  }
+
+  private func followVideo() {
+    guard let audio else { return }
+    guard let videoPlayer, selectedVideo == attachedVideo else { audio.player.pause(); return }
+    sync.bind(video: videoPlayer, sound: audio.player, start: audio.loop.startSeconds)
+  }
 
   func toggle(post: MIRAPost, api: MIRAAPIClient) async {
     if let player {
@@ -311,7 +372,8 @@ enum CaptroNextSound {
         }
       }
       next.isMuted = false
-      if reused { next.playImmediately(atRate: 1) } else { next.play() }
+      if selectedVideo != nil { followVideo() }
+      else if reused { next.playImmediately(atRate: 1) } else { next.play() }
       loading = false
     } catch {
       guard current == generation else { return }
@@ -322,6 +384,7 @@ enum CaptroNextSound {
     if Self.activeOwner === self { Self.activeOwner = nil }
     error = nil
     generation += 1
+    sync.stop()
     pending?.cancel(); pending = nil
     audio?.stop(); audio = nil
     observation?.invalidate(); observation = nil
@@ -375,7 +438,9 @@ struct CaptroSoundSheet: View {
           .background(MIRATheme.Color.surfaceSoft, in: Capsule())
       }
       let start = max(0, post.audioStartTime ?? 0)
-      Text("\(Self.time(start)) – \(Self.time(start + max(1, min(30, post.audioDuration ?? 30))))")
+      let track = CaptroPostSoundtrack(post)
+      let length = max(1, track?.duration ?? 30)
+      Text("\(Self.time(start)) – \(Self.time(start + (track?.loops == false ? length : min(30, length))))")
         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary).frame(maxWidth: .infinity)
       if let error = preview.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
     }

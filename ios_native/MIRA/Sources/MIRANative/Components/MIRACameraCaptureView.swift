@@ -29,6 +29,7 @@ struct MIRAStoryLiveCameraView: UIViewControllerRepresentable {
   var showsGridOverlay = true
   var dismissesOnCapture = true
   var dismissesOnCancel = true
+  var maximumVideoSeconds = CaptroPostVideoLimits.maxDurationSeconds
   var simpleCaptureUI = false
   var showsEditButton = true
   let onCapture: (MIRAPickedMedia) -> Void
@@ -48,6 +49,7 @@ struct MIRAStoryLiveCameraView: UIViewControllerRepresentable {
     dismissesOnCapture: Bool = true,
     dismissesOnCancel: Bool = true,
     simpleCaptureUI: Bool = false,
+    maximumVideoSeconds: Double = CaptroPostVideoLimits.maxDurationSeconds,
     showsEditButton: Bool = true,
     onCapture: @escaping (MIRAPickedMedia) -> Void,
     onCancel: @escaping () -> Void = {},
@@ -62,6 +64,7 @@ struct MIRAStoryLiveCameraView: UIViewControllerRepresentable {
     self.showsGridOverlay = showsGridOverlay
     self.dismissesOnCapture = dismissesOnCapture
     self.dismissesOnCancel = dismissesOnCancel
+    self.maximumVideoSeconds = maximumVideoSeconds
     self.simpleCaptureUI = simpleCaptureUI
     self.showsEditButton = showsEditButton
     self.onCapture = onCapture
@@ -77,6 +80,7 @@ struct MIRAStoryLiveCameraView: UIViewControllerRepresentable {
     controller.captureMode = captureMode
     controller.showsMusicButton = showsMusicButton
     controller.showsGridOverlay = showsGridOverlay
+    controller.maximumVideoSeconds = maximumVideoSeconds
     controller.simpleCaptureUI = simpleCaptureUI
     controller.showsEditButton = showsEditButton
     controller.delegate = context.coordinator
@@ -228,6 +232,7 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
   var showsGridOverlay = true {
     didSet { updateGridOverlayVisibility() }
   }
+  var maximumVideoSeconds = CaptroPostVideoLimits.maxDurationSeconds
   var simpleCaptureUI = false
   var showsEditButton = true {
     didSet { if isViewLoaded { editRailButton.isHidden = simpleCaptureUI || !showsEditButton } }
@@ -278,7 +283,7 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
     }
   }
 
-  private let captureService = CaptroCameraCaptureService()
+  private lazy var captureService = CaptroCameraCaptureService(maximumVideoSeconds: maximumVideoSeconds)
   private var deliveryGate = CaptroCameraDeliveryGate()
   private var captureSubscriptions = Set<AnyCancellable>()
   private let previewLayer = AVCaptureVideoPreviewLayer()

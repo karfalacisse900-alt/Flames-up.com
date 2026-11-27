@@ -28,7 +28,7 @@ struct CaptroFullscreenMediaViewer: View {
           ForEach(Array(urls.enumerated()), id: \.offset) { index, url in
             CaptroZoomableMedia(
               url: url,
-              isVideo: url.isVideoURL,
+              isVideo: post.homeSlideIsVideo(at: index),
               isActive: selectedIndex == index,
               muted: post.suppressesOriginalAudio,
               size: geometry.size
@@ -58,7 +58,8 @@ struct CaptroFullscreenMediaViewer: View {
           showsPlay: false, hasMusic: true).padding()
       }
     }
-    .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api, active: !muted, isPostDetail: true)
+    .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api, active: !muted, isPostDetail: true,
+      videoSource: urls.indices.contains(selectedIndex) && post.homeSlideIsVideo(at: selectedIndex) ? urls[selectedIndex] : nil)
     .accessibilityLabel("Full media viewer")
   }
 }

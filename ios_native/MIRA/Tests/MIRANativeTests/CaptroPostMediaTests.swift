@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import UIKit
 import UniformTypeIdentifiers
 import ImageIO
@@ -129,6 +130,60 @@ final class CaptroPostMediaTests: XCTestCase {
     XCTAssertTrue("https://example.com/upload.MOV?token=test".isVideoURL)
     XCTAssertFalse("https://videodelivery.net/abc123xyz/thumbnails/thumbnail.jpg".isVideoURL)
     XCTAssertFalse("https://example.com/stream-in-the-woods.jpg".isVideoURL)
+  }
+
+  func testVideoSoundtrackUsesEditedVideoAndPlayableSourceDuration() throws {
+    var song = try JSONDecoder().decode(MIRAAudiusTrack.self, from: Data(#"{"id":"song","duration":360}"#.utf8))
+    song.playableSeconds = 300
+    song.clipStart = 45
+    song.fillsVideo = true
+    let full = song.adjustedForPost(videoSeconds: 180)
+    XCTAssertEqual(full.clipStart, 45)
+    XCTAssertEqual(full.clipDuration, 180)
+    let trimmed = full.adjustedForPost(videoSeconds: 80)
+    XCTAssertEqual(trimmed.clipStart, 45)
+    XCTAssertEqual(trimmed.clipDuration, 80)
+    var shorter = full
+    shorter.clipDuration = 19
+    shorter.fillsVideo = false
+    XCTAssertEqual(shorter.adjustedForPost(videoSeconds: 80).clipDuration, 19)
+    XCTAssertEqual(shorter.adjustedForPost(videoSeconds: 7).clipDuration, 7)
+    song.playableSeconds = 16
+    let previewOnly = song.adjustedForPost(videoSeconds: 180)
+    XCTAssertEqual(previewOnly.clipDuration, 16)
+    XCTAssertEqual(previewOnly.clipStart, 0)
+    XCTAssertEqual(full.adjustedForPost(videoSeconds: nil).clipDuration, 30)
+    XCTAssertEqual(full.adjustedForPost(videoSeconds: nil).clipStart, 45)
+    let data = try JSONEncoder().encode(shorter)
+    XCTAssertEqual(try JSONDecoder().decode(MIRAAudiusTrack.self, from: data), shorter)
+  }
+
+  func testWaveformReflectsThePlayableAudio() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("caf")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+    do {
+      let file = try AVAudioFile(forWriting: url, settings: format.settings)
+      let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32_000))
+      buffer.frameLength = buffer.frameCapacity
+      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+      for i in 0..<32_000 {
+        channel[i] = i < 16_000 ? Float(sin(Double(i) * .pi / 20.0)) * 0.8 : 0
+      }
+      try file.write(from: buffer)
+    }
+    let peaks = await CaptroSongWaveform.peaks(url: url, duration: 4, count: 4)
+    XCTAssertEqual(peaks.count, 4)
+    XCTAssertGreaterThan(peaks.first ?? 0, 0.9)
+    XCTAssertLessThan(peaks.last ?? 1, 0.01)
+  }
+
+  func testThreeMinuteAllowanceIsScopedToHome() throws {
+    let home = CaptroPostVideoLimits.homeMaxDurationSeconds
+    XCTAssertNoThrow(try CaptroPostVideoLimits.validate(byteCount: 1000, duration: 180, maximum: home))
+    XCTAssertThrowsError(try CaptroPostVideoLimits.validate(byteCount: 1000, duration: 180.1, maximum: home))
+    XCTAssertThrowsError(try CaptroPostVideoLimits.validate(byteCount: 1000, duration: 180))
+    XCTAssertThrowsError(try CaptroPostVideoLimits.validate(byteCount: 200_000_001, duration: 120, maximum: home))
   }
 
   func testVideoLimitsRejectInvalidFilesBeforeNetworkUpload() {

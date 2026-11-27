@@ -77,7 +77,8 @@ struct CaptroMediaPager: View {
 #endif
     return advancingMedia
       .captroSoundtrack(track: CaptroPostSoundtrack(post), api: api,
-        active: isPostActive && !showsSound && !isVideoMuted && !(currentMediaIsVideo && isVideoPaused))
+        active: isPostActive && !showsSound && !isVideoMuted,
+        videoSource: currentMediaIsVideo ? mediaURLs[showsCoverMediaOnly ? 0 : selectedMediaIndex] : nil)
 #if DEBUG
       .overlay(alignment: .topLeading) {
         if CaptroCarouselTraceRecorder.isEnabled {

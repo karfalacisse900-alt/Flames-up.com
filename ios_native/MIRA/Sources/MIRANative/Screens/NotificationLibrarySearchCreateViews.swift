@@ -1260,6 +1260,10 @@ public struct CreatePostNativeView: View {
     .onChange(of: title) { _, _ in cacheComposerDraft() }
     .onChange(of: bodyText) { _, _ in cacheComposerDraft() }
     .onChange(of: mediaItems) { _, _ in cacheComposerDraft(includeMedia: true) }
+    .onChange(of: videoClipLimit) { _, limit in
+      guard !hasVideo || limit != nil else { return }
+      if let track = selectedAudioTrack { selectedAudioTrack = track.adjustedForPost(videoSeconds: limit) }
+    }
     .onChange(of: selectedPlace) { _, place in
       if isEventStamp {
         eventDraft.venueName = place?.displayName ?? ""
@@ -1321,7 +1325,7 @@ public struct CreatePostNativeView: View {
       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
     .fullScreenCover(isPresented: presentationBinding(.camera)) {
       MIRAStoryLiveCameraView(captureMode: .photoAndVideo, showsMusicButton: false,
-        showsGridOverlay: false, simpleCaptureUI: true,
+        showsGridOverlay: false, simpleCaptureUI: true, maximumVideoSeconds: CaptroPostVideoLimits.homeMaxDurationSeconds,
         onCapture: { media in addCapturedMediaAndContinue(media); presentation = nil },
         onCancel: { presentation = nil },
         onGallerySelection: { media in addGalleryMedia(media); presentation = nil })
@@ -1341,7 +1345,8 @@ public struct CreatePostNativeView: View {
       case .detail(.tags):
         PostHashtagSheet(hashtags: $hashtags, onClose: closeSheet)
       case .detail(.music):
-        MIRAAudiusMusicPickerSheet(api: api, selectedTrack: $selectedAudioTrack, onClose: closeSheet, homePost: true)
+        MIRAAudiusMusicPickerSheet(api: api, selectedTrack: $selectedAudioTrack, onClose: closeSheet, homePost: true,
+          video: previewVideo?.element, videoIndex: previewVideo.map { $0.offset + 1 })
       case .detail(.aiAssist):
         PostAIAssistSheet(
           response: postAssistResponse,
@@ -1494,12 +1499,24 @@ public struct CreatePostNativeView: View {
       }
       .buttonStyle(.plain)
       .captroSoundtrack(track: CaptroPostSoundtrack(track), api: api,
-        active: composerCanPlay && !mediaItems.isEmpty)
+        active: composerCanPlay && !mediaItems.isEmpty && !hasVideo)
     }
     if let validation = draft.writingValidationMessage { fieldError(validation) }
     if legacyVoiceDraft != nil {
       Text("Your saved voice attachment is retained in the draft and cannot be published.").font(.footnote)
     }
+  }
+
+  private var previewVideo: (offset: Int, element: MIRAPickedMedia)? {
+    mediaItems.enumerated().filter { $0.element.kind == .video }.max {
+      ($0.element.sourceDimension?.durationSeconds ?? 0) < ($1.element.sourceDimension?.durationSeconds ?? 0)
+    }
+  }
+
+  private var hasVideo: Bool { mediaItems.contains { $0.kind == .video } }
+
+  private var videoClipLimit: Int? {
+    previewVideo?.element.sourceDimension?.durationSeconds.flatMap { $0 >= 1 ? Int($0.rounded(.down)) : nil }
   }
 
   private var composerCanPlay: Bool {
@@ -1511,7 +1528,8 @@ public struct CreatePostNativeView: View {
       TabView(selection: $writingMediaIndex) {
         ForEach(Array(mediaItems.enumerated()), id: \.element.localID) { index, item in
           CaptroPickedMediaPreview(media: item, size: proxy.size,
-            shouldPlay: composerCanPlay && writingMediaIndex == index, muted: selectedAudioTrack != nil)
+            shouldPlay: composerCanPlay && writingMediaIndex == index, muted: selectedAudioTrack != nil,
+            soundtrack: item.kind == .video ? selectedAudioTrack : nil, musicAPI: api)
             .clipShape(RoundedRectangle(cornerRadius: 5)).tag(index)
         }
       }.tabViewStyle(.page(indexDisplayMode: .never))
@@ -1953,6 +1971,10 @@ public struct CreatePostNativeView: View {
       errorMessage = error
       return
     }
+    if selectedAudioTrack != nil && hasVideo && videoClipLimit == nil {
+      errorMessage = "Music needs at least one second of readable video. Edit the video or remove the sound."
+      return
+    }
     isPosting = true
     let submissionScope = MIRALocalJSONCache.currentScopeIdentifier
     errorMessage = nil
@@ -2048,7 +2070,7 @@ public struct CreatePostNativeView: View {
         address: selectedPlace?.addressText,
         city: selectedPlace?.city ?? (shouldPublishBroadLocation ? broadLocation.city : nil)
       )
-      let music = activityType == nil ? selectedAudioTrack : nil
+      let music = activityType == nil ? selectedAudioTrack?.adjustedForPost(videoSeconds: videoClipLimit) : nil
       let body = CreatePostBody(
         title: draft.structured ? title : "",
         content: postContent,
@@ -2100,8 +2122,8 @@ public struct CreatePostNativeView: View {
         audioArtist: music?.displayArtist,
         audioArtworkUrl: music?.artworkUrl,
         audioStreamUrl: music?.streamUrl,
-        audioStartTime: music.map { CaptroPostSoundtrack($0).start },
-        audioDuration: music.flatMap { CaptroPostSoundtrack($0).duration },
+        audioStartTime: music?.clipStart,
+        audioDuration: music?.clipDuration,
         voiceAudioId: nil,
         visibility: draft.audience.rawValue,
         clientRequestId: postRequestID,
@@ -2177,7 +2199,7 @@ public struct CreatePostNativeView: View {
         bodyText = bodyText.isEmpty ? initialCaption : bodyText + "\n\n" + initialCaption
       }
     }
-    if mediaItems.contains(where: { $0.postFraming?.isValid != true }) {
+    if mediaItems.contains(where: { $0.postFraming?.isValid != true || ($0.kind == .video && $0.sourceDimension?.durationSeconds == nil) }) {
       await prepareDraftMedia()
     }
     #if DEBUG
@@ -2229,7 +2251,7 @@ public struct CreatePostNativeView: View {
   }
 
   @MainActor private func prepareDraftMedia() async {
-    for item in mediaItems where item.postFraming?.isValid != true {
+    for item in mediaItems where item.postFraming?.isValid != true || (item.kind == .video && item.sourceDimension?.durationSeconds == nil) {
       let prepared = await item.preparedForPost()
       if let index = mediaItems.firstIndex(where: { $0.localID == item.localID }) {
         mediaItems[index] = prepared
@@ -2850,6 +2872,11 @@ private struct MIRAAudiusMusicPickerSheet: View {
   @Binding var selectedTrack: MIRAAudiusTrack?
   let onClose: (() -> Void)?
   var homePost = false
+  var video: MIRAPickedMedia?
+  var videoIndex: Int?
+  @State private var playableURL: URL?
+  @State private var waveform: [Float] = []
+  @State private var waveformFinished = false
   @State private var editedTrack: MIRAAudiusTrack?
   @State private var playableSeconds: Int?
   @State private var measuringFailed = false
@@ -3018,20 +3045,44 @@ private struct MIRAAudiusMusicPickerSheet: View {
   @MainActor private func measureSelection() async {
     guard homePost, let track = editedTrack else { return }
     playableSeconds = nil
+    playableURL = nil
+    waveform = []
+    waveformFinished = false
     measuringFailed = false
     do {
-      guard let stream = await resolvePreviewURL(for: track), let url = URL(string: stream),
-            url.scheme == "https" else { throw MIRAAPIError.emptyResponse }
-      let seconds = try await AVURLAsset(url: url).load(.duration).seconds
-      guard seconds.isFinite, seconds > 0 else { throw MIRAAPIError.emptyResponse }
-      guard !Task.isCancelled, editedTrack?.resolvedTrackId == track.resolvedTrackId else { return }
-      let total = max(1, Int(seconds.rounded(seconds < 30 ? .up : .down)))
-      playableSeconds = total
-      editedTrack?.clipDuration = min(30, total)
-      editedTrack?.clipStart = min(track.clipStart ?? 0, max(0, total - 30))
+      let measured: (url: URL, seconds: Int)
+      if let direct = track.streamUrl.flatMap(URL.init(string:)),
+         let available = try? await playableDuration(direct) {
+        measured = (direct, available)
+      } else {
+        let path = encodedPathComponent(track.resolvedTrackId)
+        let fresh: MIRAAudiusTrack = try await api.getFresh("/music/audius/stream/\(path)")
+        guard let url = fresh.streamUrl.flatMap(URL.init(string:)) else { throw MIRAAPIError.emptyResponse }
+        measured = (url, try await playableDuration(url))
+      }
+      try Task.checkCancellation()
+      guard editedTrack?.resolvedTrackId == track.resolvedTrackId else { return }
+      var draftTrack = track
+      draftTrack.streamUrl = measured.url.absoluteString
+      draftTrack.playableSeconds = measured.seconds
+      if video != nil && draftTrack.fillsVideo == nil { draftTrack.fillsVideo = true }
+      editedTrack = draftTrack.adjustedForPost(videoSeconds: videoLimit)
+      playableURL = measured.url
+      playableSeconds = measured.seconds
     } catch {
       if !Task.isCancelled { measuringFailed = true }
     }
+  }
+
+  private var videoLimit: Int? {
+    video?.sourceDimension?.durationSeconds.flatMap { $0 >= 1 ? Int($0.rounded(.down)) : nil }
+  }
+
+  private func playableDuration(_ url: URL) async throws -> Int {
+    guard url.scheme == "https" else { throw MIRAAPIError.emptyResponse }
+    let seconds = try await AVURLAsset(url: url).load(.duration).seconds
+    guard seconds.isFinite, seconds >= 1, seconds < Double(Int.max) else { throw MIRAAPIError.emptyResponse }
+    return Int(seconds.rounded(.down))
   }
 
   private func clipEditor(_ track: MIRAAudiusTrack) -> some View {
@@ -3044,45 +3095,23 @@ private struct MIRAAudiusMusicPickerSheet: View {
             Text(track.displayArtist).font(.subheadline).foregroundStyle(.secondary)
           }
         }
-        if let total = playableSeconds {
-          let length = min(total, 30)
+        if video != nil && videoLimit == nil {
+          Text("Music needs at least one second of readable video. Return to Edit media to check the video.")
+            .font(.footnote).foregroundStyle(.secondary)
+        } else if let total = playableSeconds, let playableURL {
+          let length = min(total, track.clipDuration ?? 30)
           let limit = max(0, total - length)
           let start = min(limit, max(0, track.clipStart ?? 0))
-          GeometryReader { geometry in
-            let unit = geometry.size.width / CGFloat(max(1, total))
-            let width = unit * CGFloat(length)
-            ZStack(alignment: .leading) {
-              Canvas { context, size in
-                for i in 0...40 {
-                  let x = size.width * CGFloat(i) / 40
-                  let height: CGFloat = i.isMultiple(of: 5) ? 20 : 10
-                  let tick = CGRect(x: x, y: (size.height - height) / 2, width: 1, height: height)
-                  context.fill(Path(tick), with: .color(.secondary.opacity(0.55)))
-                }
-              }
-              Rectangle().fill(MIRATheme.Color.forest.opacity(0.14))
-                .overlay(alignment: .leading) { Capsule().fill(MIRATheme.Color.forest).frame(width: 3) }
-                .overlay(alignment: .trailing) { Capsule().fill(MIRATheme.Color.forest).frame(width: 3) }
-                .frame(width: width).offset(x: unit * CGFloat(start))
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-              if dragStart == nil { dragStart = start; previewsSection = false }
-              let offset = Int((value.translation.width / max(unit, 0.001)).rounded())
-              editedTrack?.clipStart = min(limit, max(0, (dragStart ?? start) + offset))
-            }.onEnded { _ in dragStart = nil })
-          }.frame(height: 62)
-            .accessibilityElement().accessibilityLabel("Clip start")
-            .accessibilityValue(clipTime(start))
-            .accessibilityAdjustableAction { direction in
-              previewsSection = false
-              editedTrack?.clipStart = min(limit, max(0, start + (direction == .increment ? 1 : -1)))
-            }
-          HStack { Text(clipTime(start)); Spacer(); Text(clipTime(start + length)) }
-            .font(.subheadline.monospacedDigit())
+          clipTimeline(start: start, length: length, total: total)
+          clipTiming(start: start, length: length, total: total)
           if limit > 0 {
             Text("Drag to choose where the clip starts").font(.footnote).foregroundStyle(.secondary)
               .frame(maxWidth: .infinity)
+          }
+          if let video, previewsSection {
+            CaptroVideoClipPreview(media: video)
+              .captroSoundtrack(track: CaptroPostSoundtrack(track, loops: false), api: api, active: true,
+                videoSource: video.localID.uuidString)
           }
           Button {
             stopPreview()
@@ -3090,7 +3119,15 @@ private struct MIRAAudiusMusicPickerSheet: View {
           } label: {
             Label(previewsSection ? "Stop preview" : "Preview", systemImage: previewsSection ? "stop.fill" : "play.fill")
               .frame(maxWidth: .infinity, minHeight: 46).background(MIRATheme.Color.surfaceSoft, in: Capsule())
-          }.captroSoundtrack(track: CaptroPostSoundtrack(track), api: api, active: previewsSection)
+          }.captroSoundtrack(track: video == nil ? CaptroPostSoundtrack(track) : nil, api: api,
+            active: previewsSection && video == nil)
+          .task(id: playableURL) {
+            guard video != nil else { return }
+            let peaks = await CaptroSongWaveform.peaks(url: playableURL, duration: total)
+            guard !Task.isCancelled else { return }
+            waveform = peaks
+            waveformFinished = true
+          }
           Button {
             selectedTrack = editedTrack
             previewsSection = false
@@ -3108,6 +3145,72 @@ private struct MIRAAudiusMusicPickerSheet: View {
         }
       }.buttonStyle(.plain).padding(20)
     }.background(MIRATheme.Color.surface)
+  }
+
+  private func clipTimeline(start: Int, length: Int, total: Int) -> some View {
+    let limit = total - length
+    return GeometryReader { geometry in
+      let unit = geometry.size.width / CGFloat(max(1, total))
+      let width = unit * CGFloat(length)
+      ZStack(alignment: .leading) {
+        Canvas { context, size in
+          let steps = waveform.isEmpty ? 41 : waveform.count
+          for i in 0..<steps {
+            let x = size.width * (CGFloat(i) + 0.5) / CGFloat(steps)
+            let height: CGFloat = waveform.isEmpty ? (i.isMultiple(of: 5) ? 20 : 10)
+              : max(1, CGFloat(waveform[i]) * size.height)
+            let bar = CGRect(x: x, y: (size.height - height) / 2, width: 2, height: height)
+            context.fill(Path(bar), with: .color(.secondary.opacity(0.65)))
+          }
+        }
+        Rectangle().fill(MIRATheme.Color.forest.opacity(0.14))
+          .overlay(alignment: .leading) { Capsule().fill(MIRATheme.Color.forest).frame(width: 3) }
+          .overlay(alignment: .trailing) { Capsule().fill(MIRATheme.Color.forest).frame(width: 3) }
+          .frame(width: width).offset(x: unit * CGFloat(start))
+      }
+      .contentShape(Rectangle())
+      .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+        if dragStart == nil { dragStart = start; previewsSection = false }
+        let offset = Int((value.translation.width / max(unit, 0.001)).rounded())
+        editedTrack?.clipStart = min(limit, max(0, (dragStart ?? start) + offset))
+      }.onEnded { _ in dragStart = nil })
+    }.frame(height: 62)
+      .accessibilityElement().accessibilityLabel("Clip start")
+      .accessibilityValue(clipTime(start))
+      .accessibilityAdjustableAction { direction in
+        previewsSection = false
+        editedTrack?.clipStart = min(limit, max(0, start + (direction == .increment ? 1 : -1)))
+      }
+  }
+
+  @ViewBuilder private func clipTiming(start: Int, length: Int, total: Int) -> some View {
+    if let videoLimit {
+      HStack {
+        Text("Start \(clipTime(start))")
+        Spacer()
+        Text("End \(clipTime(start + length))")
+      }.font(.subheadline.monospacedDigit())
+      let maxLength = min(total - start, videoLimit)
+      if maxLength > 1 {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Duration \(clipTime(length))").font(.subheadline.monospacedDigit())
+          Slider(value: Binding(get: { Double(length) }, set: { newValue in
+            previewsSection = false
+            editedTrack?.clipDuration = Int(newValue.rounded())
+            editedTrack?.fillsVideo = Int(newValue.rounded()) == min(total, videoLimit)
+          }), in: 1...Double(maxLength), step: 1)
+          .accessibilityLabel("Music duration").accessibilityValue(clipTime(length))
+        }
+      } else { Text("Duration \(clipTime(length))").font(.subheadline.monospacedDigit()) }
+      Text("Slide \(videoIndex ?? 1) · Video \(clipTime(videoLimit)) · Available audio \(clipTime(total))")
+        .font(.footnote).foregroundStyle(.secondary)
+      if waveformFinished && waveform.isEmpty {
+        Text("Waveform unavailable · Time ruler").font(.caption).foregroundStyle(.secondary)
+      }
+    } else {
+      HStack { Text(clipTime(start)); Spacer(); Text(clipTime(start + length)) }
+        .font(.subheadline.monospacedDigit())
+    }
   }
 
   private func clipTime(_ seconds: Int) -> String {

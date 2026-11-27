@@ -66,7 +66,10 @@ final class CaptroCameraCaptureService: NSObject, ObservableObject {
   private var testingAudioInstaller: (() throws -> Void)?
 #endif
 
-  override init() {
+  private let maximumVideoSeconds: Double
+
+  init(maximumVideoSeconds: Double = CaptroPostVideoLimits.maxDurationSeconds) {
+    self.maximumVideoSeconds = maximumVideoSeconds
     super.init()
     observeLifecycle()
     DispatchQueue.main.async { [self] in
@@ -372,7 +375,7 @@ final class CaptroCameraCaptureService: NSObject, ObservableObject {
     guard let dimensions = CaptroCameraPolicy.largestPhotoDimensions(device.activeFormat.supportedMaxPhotoDimensions) else { throw CaptureError.unavailable }
     photoOutput.maxPhotoDimensions = dimensions
     photoOutput.maxPhotoQualityPrioritization = .quality
-    movieOutput.maxRecordedDuration = CMTime(seconds: CaptroPostVideoLimits.maxDurationSeconds, preferredTimescale: 600)
+    movieOutput.maxRecordedDuration = CMTime(seconds: maximumVideoSeconds, preferredTimescale: 600)
     movieOutput.maxRecordedFileSize = Int64(CaptroPostVideoLimits.maxBytes)
     movieOutput.minFreeDiskSpaceLimit = CaptroCameraPolicy.minimumFreeBytes
     if let connection = movieOutput.connection(with: .video) {

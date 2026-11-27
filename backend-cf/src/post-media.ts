@@ -1,5 +1,22 @@
 export const DIRECT_VIDEO_MAX_BYTES = 200_000_000;
-export const POST_VIDEO_MAX_SECONDS = 60;
+const DEFAULT_VIDEO_MAX_SECONDS = 60;
+export const HOME_VIDEO_MAX_SECONDS = 180;
+
+export function uploadVideoLimit(context: unknown): number {
+  return context === 'home_post' ? HOME_VIDEO_MAX_SECONDS : DEFAULT_VIDEO_MAX_SECONDS;
+}
+
+// The completed, approved Stream asset contains the duration of the uploaded edit.
+// Do not trust the media type or duration supplied with the publication request.
+export function postSoundtrackLimit(postType: string, approvedAssets: readonly {media_type?: string; duration_seconds?: unknown}[]): number {
+  if (!['general', 'social', 'moment'].includes(postType)) return 30;
+  let longest = 0;
+  for (const asset of approvedAssets) {
+    const duration = Number(asset.duration_seconds);
+    if (asset.media_type === 'video' && Number.isFinite(duration) && duration > longest) longest = duration;
+  }
+  return longest > 0 ? Math.min(HOME_VIDEO_MAX_SECONDS, Math.ceil(longest)) : 30;
+}
 
 export function streamProcessingState(video: { readyToStream?: boolean; status?: { state?: string; errorReasonCode?: string } } | null | undefined): 'ready' | 'processing' | 'failed' {
   const state = String(video?.status?.state || '').toLowerCase();

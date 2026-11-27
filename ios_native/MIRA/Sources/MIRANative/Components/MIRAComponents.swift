@@ -1032,6 +1032,10 @@ struct MIRAResolvedVideoPlayer: View {
   let onVideoProgress: ((Double) -> Void)?
   let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
+  @Environment(\.captroVideoSoundOutput) private var videoSound
+  private var matchingSound: CaptroVideoSoundOutput? {
+    videoSound?.source == url ? videoSound : nil
+  }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var player: AVPlayer?
   @State private var thumbnailURL: String?
@@ -1075,8 +1079,17 @@ struct MIRAResolvedVideoPlayer: View {
         }
           .opacity(hasPresentedFrame ? 1 : 0)
           .animation(CaptroMotion.mediaFadeAnimation(reduceMotion: reduceMotion), value: hasPresentedFrame)
+          .onChange(of: matchingSound, initial: true) { old, new in
+            old?.music.detachVideo(player, source: url)
+            new?.music.attachVideo(player, source: url)
+          }
+          .onChange(of: self.player) { old, new in
+            if let old { matchingSound?.music.detachVideo(old, source: url) }
+            if let new { matchingSound?.music.attachVideo(new, source: url) }
+          }
           .onAppear { syncPlayback(player) }
           .onDisappear {
+            matchingSound?.music.detachVideo(player, source: url)
             MIRAPlaybackCoordinator.releaseVideo(player)
             stopVideoMetric(status: "disappear")
           }
@@ -1162,6 +1175,7 @@ struct MIRAResolvedVideoPlayer: View {
             item === player.currentItem, wantsPlayback, isOnScreen, !globallyPaused,
             MIRAPlaybackCoordinator.ownsVideo(player) else { return }
       onVideoEnded?()
+      if matchingSound != nil { player.pause(); return }
       player.seek(to: .zero)
       syncPlayback(player)
     }

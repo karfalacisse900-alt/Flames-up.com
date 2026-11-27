@@ -48,11 +48,11 @@ public struct MIRAPickedMedia: Hashable {
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.localID == rhs.localID && lhs.mediaWriting == rhs.mediaWriting && lhs.postFraming == rhs.postFraming
+    lhs.localID == rhs.localID && lhs.mediaWriting == rhs.mediaWriting && lhs.postFraming == rhs.postFraming && lhs.sourceDimension == rhs.sourceDimension
   }
   public func hash(into hasher: inout Hasher) {
     // Never hash multi-megabyte image/video data on SwiftUI's rendering path.
-    hasher.combine(localID); hasher.combine(mediaWriting); hasher.combine(postFraming)
+    hasher.combine(localID); hasher.combine(mediaWriting); hasher.combine(postFraming); hasher.combine(sourceDimension)
   }
 
   public func preparedForPost() async -> Self {
@@ -67,11 +67,12 @@ public struct MIRAPickedMedia: Hashable {
   }
 
   public func mediaDimension() async -> MIRAMediaDimension {
-    if let sourceDimension { return sourceDimension }
+    if let sourceDimension, kind != .video || sourceDimension.durationSeconds != nil { return sourceDimension }
     let size: CGSize?
     let sourceOrientation: Int?
     let sourcePixelSize: CGSize?
     let rotationDegrees: Double?
+    var durationSeconds: Double?
     switch kind {
     case .image:
       let geometry = await Task.detached(priority: .utility) { () -> (CGSize?, Int?, CGSize?) in
@@ -99,6 +100,7 @@ public struct MIRAPickedMedia: Hashable {
       sourceOrientation = nil
       sourcePixelSize = geometry.2
       rotationDegrees = geometry.1
+      durationSeconds = geometry.3
     }
 
     guard let size, size.width > 0, size.height > 0 else {
@@ -129,7 +131,8 @@ public struct MIRAPickedMedia: Hashable {
       sourceOrientation: sourceOrientation,
       sourcePixelWidth: sourcePixelSize.map { Double($0.width) },
       sourcePixelHeight: sourcePixelSize.map { Double($0.height) },
-      rotationDegrees: rotationDegrees
+      rotationDegrees: rotationDegrees,
+      durationSeconds: durationSeconds
     )
   }
 
@@ -139,7 +142,7 @@ public struct MIRAPickedMedia: Hashable {
     return dimension
   }
 
-  private func videoNaturalSize() async -> (CGSize?, Double?, CGSize?) {
+  private func videoNaturalSize() async -> (CGSize?, Double?, CGSize?, Double?) {
     let ext = URL(fileURLWithPath: fileName).pathExtension.isEmpty ? "mov" : URL(fileURLWithPath: fileName).pathExtension
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(ext)")
     do {
@@ -147,16 +150,18 @@ public struct MIRAPickedMedia: Hashable {
       defer { try? FileManager.default.removeItem(at: url) }
       let asset = AVURLAsset(url: url)
       let tracks = try await asset.loadTracks(withMediaType: .video)
-      guard let track = tracks.first else { return (nil, nil, nil) }
+      guard let track = tracks.first else { return (nil, nil, nil, nil) }
       let naturalSize = try await track.load(.naturalSize)
       let transform = try await track.load(.preferredTransform)
+      let seconds = try await asset.load(.duration).seconds
       let transformed = naturalSize.applying(transform)
       let rotation = (atan2(Double(transform.b), Double(transform.a)) * 180 / Double.pi + 360)
         .truncatingRemainder(dividingBy: 360)
-      return (CGSize(width: abs(transformed.width), height: abs(transformed.height)), rotation, naturalSize)
+      return (CGSize(width: abs(transformed.width), height: abs(transformed.height)), rotation, naturalSize,
+        seconds.isFinite && seconds > 0 ? seconds : nil)
     } catch {
       try? FileManager.default.removeItem(at: url)
-      return (nil, nil, nil)
+      return (nil, nil, nil, nil)
     }
   }
 
@@ -240,6 +245,7 @@ public final class MIRAMediaUploadService {
     let height: Double?
     let durationSeconds: Double?
     let resumable: Bool?
+    let uploadContext: String?
   }
 
   private struct MIRAMediaUploadCompleteBody: Encodable {
@@ -280,7 +286,8 @@ public final class MIRAMediaUploadService {
     onUploadProgress: (@Sendable (Double) -> Void)?,
     onProcessing: (@Sendable () -> Void)?
   ) async throws -> MIRAMediaUploadResult {
-    let duration = try await media.validatedVideoDuration()
+    let maximum = target == .feedPost ? CaptroPostVideoLimits.homeMaxDurationSeconds : CaptroPostVideoLimits.maxDurationSeconds
+    let duration = try await media.validatedVideoDuration(maximum: maximum)
     return try await uploadModeratedMedia(
       media: media,
       uploadData: media.data,
@@ -331,7 +338,8 @@ public final class MIRAMediaUploadService {
             width: actualWidth,
             height: actualHeight,
             durationSeconds: durationSeconds,
-            resumable: mediaType == "video" ? true : nil
+            resumable: mediaType == "video" ? true : nil,
+            uploadContext: target == .feedPost ? "home_post" : nil
           )
         )
         if intent.uploadMethod == "cloudflare_stream_tus" {

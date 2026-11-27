@@ -36,7 +36,7 @@ import { realtimeModel, realtimeSessionConfig, realtimeCredential, realtimeFailu
 import { screenStoryWithWorkersAI } from './story-safety';
 import { createCaptroScanRoutes, receiptReviewPayload, signedPrivateObjectUrl } from './scan';
 import { attachPublicPostObjects, privateTicketPayload, creatorEventDetails, validateCreatorEvent, isEventPostType } from './post-objects';
-import { DIRECT_VIDEO_MAX_BYTES, POST_VIDEO_MAX_SECONDS, orderPostMediaAssets, streamProcessingState, streamUID } from './post-media';
+import { DIRECT_VIDEO_MAX_BYTES, uploadVideoLimit, postSoundtrackLimit, orderPostMediaAssets, streamProcessingState, streamUID } from './post-media';
 import { attachPublicCommerce, publicCommercePayload, validateCommerceInput, receiptTimestamp, commerceAvailability } from './commerce';
 import { cents, stripeMode, saleAmounts, eligibleDebitCard, payoutCardMetadata, instantBalance, payoutQuote, proportionalAmount } from './stripe-money';
 import { supabaseRuntimeURL } from './runtime-urls';
@@ -13834,8 +13834,9 @@ function validatePrePublishUploadInput(env: Env, body: any): { ok: true; mediaTy
   }
 
   const duration = body.duration_seconds ?? body.durationSeconds;
-  if (mediaType === 'video' && duration != null && (!Number.isFinite(Number(duration)) || Number(duration) <= 0 || Number(duration) > POST_VIDEO_MAX_SECONDS)) {
-    return { ok: false, detail: 'Choose a video up to 60 seconds long.', code: 'video_duration', status: 400 };
+  const limit = uploadVideoLimit(body.upload_context ?? body.uploadContext);
+  if (mediaType === 'video' && duration != null && (!Number.isFinite(Number(duration)) || Number(duration) <= 0 || Number(duration) > limit)) {
+    return { ok: false, detail: `Choose a video up to ${limit} seconds long.`, code: 'video_duration', status: 400 };
   }
   return { ok: true, mediaType, mimeType, filename, fileSize };
 }
@@ -17280,7 +17281,8 @@ api.post('/posts', authMiddleware, async (c) => {
   const audioArtworkUrl = audioProvider ? cleanText(b.audio_artwork_url, 1000) : '';
   const audioStreamUrl = audioProvider ? cleanText(b.audio_stream_url, 2200) : '';
   const audioStartTime = audioProvider ? clampNumber(b.audio_start_time, 0, 60 * 60 * 6, 0) : 0;
-  const audioDuration = audioProvider ? clampNumber(b.audio_duration, 1, 30, 15) : 0;
+  const soundtrackLimit = postSoundtrackLimit(postType, mediaApproval.assets);
+  const audioDuration = audioProvider ? clampNumber(b.audio_duration, 1, soundtrackLimit, Math.min(15, soundtrackLimit)) : 0;
   const voiceAudioId = cleanText(b.voice_audio_id || b.voiceAudioId, 160);
 
   if (voiceAudioId) {
@@ -19941,7 +19943,7 @@ api.post('/media/upload-intent', authMiddleware, async (c) => {
     storageKey = cleanText(data.result?.id, 220);
     storageProvider = 'images';
   } else {
-    const maxDurationSeconds = POST_VIDEO_MAX_SECONDS;
+    const maxDurationSeconds = uploadVideoLimit(body.upload_context ?? body.uploadContext);
     const requireSignedURLs = cloudflareStreamRequireSignedUrls(c.env);
     if (body.resumable === true) {
       const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/stream?direct_user=true`, {
@@ -19996,7 +19998,7 @@ api.post('/media/upload-intent', authMiddleware, async (c) => {
     width: body.width == null ? null : clampNumber(body.width, 1, 10000, 0),
     height: body.height == null ? null : clampNumber(body.height, 1, 10000, 0),
     durationSeconds: body.duration_seconds == null && body.durationSeconds == null ? null : clampFloat(body.duration_seconds ?? body.durationSeconds, 0, 3600, 0),
-    metadata: { source: 'media_upload_intent' },
+    metadata: { source: 'media_upload_intent', ...((body.upload_context ?? body.uploadContext) === 'home_post' ? { upload_context: 'home_post' } : {}) },
   };
   await supabaseInsertMediaAsset(c, assetInput);
   await supabaseInsertModerationEvent(c, mediaId, 'upload_intent_created', {
@@ -20065,10 +20067,10 @@ api.post('/media/complete', authMiddleware, async (c) => {
     }
     streamVideo = provider.result;
     const processing = streamProcessingState(streamVideo);
-    if (processing === 'failed' || Number(streamVideo.duration || 0) > POST_VIDEO_MAX_SECONDS) {
+    if (processing === 'failed' || Number(streamVideo.duration || 0) > uploadVideoLimit(asset.metadata?.upload_context)) {
       return c.json({
         media_id: mediaId, upload_status: 'failed', moderation_status: 'failed', public_url: '',
-        rejection_code: 'VIDEO_PROCESSING_FAILED', rejection_message: 'This video could not be processed. Choose another video up to 60 seconds long.',
+        rejection_code: 'VIDEO_PROCESSING_FAILED', rejection_message: `This video could not be processed. Choose another video up to ${uploadVideoLimit(asset.metadata?.upload_context)} seconds long.`,
       }, 200);
     }
     if (processing !== 'ready') {
@@ -20090,7 +20092,7 @@ api.post('/media/complete', authMiddleware, async (c) => {
     ...(streamVideo ? {
       ...(Number(streamVideo.input?.width) > 0 ? { width: clampNumber(streamVideo.input.width, 1, 10000, 1) } : {}),
       ...(Number(streamVideo.input?.height) > 0 ? { height: clampNumber(streamVideo.input.height, 1, 10000, 1) } : {}),
-      duration_seconds: clampFloat(streamVideo.duration, 0, POST_VIDEO_MAX_SECONDS, 0),
+      duration_seconds: clampFloat(streamVideo.duration, 0, uploadVideoLimit(asset.metadata?.upload_context), 0),
     } : {}),
     updated_at: ts,
   };

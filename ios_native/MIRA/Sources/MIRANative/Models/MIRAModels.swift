@@ -661,6 +661,7 @@ public struct MIRAMediaDimension: Codable, Hashable {
   public let sourceOrientation: Int?
   public let sourcePixelWidth: Double?
   public let sourcePixelHeight: Double?
+  public let durationSeconds: Double?
   public let rotationDegrees: Double?
 
   enum CodingKeys: String, CodingKey {
@@ -698,6 +699,8 @@ public struct MIRAMediaDimension: Codable, Hashable {
     case sourcePixelHeight
     case rotationDegreesSnake = "rotation_degrees"
     case rotationDegrees
+    case durationSeconds
+    case durationSecondsSnake = "duration_seconds"
   }
 
   public init(
@@ -718,7 +721,8 @@ public struct MIRAMediaDimension: Codable, Hashable {
     sourceOrientation: Int? = nil,
     sourcePixelWidth: Double? = nil,
     sourcePixelHeight: Double? = nil,
-    rotationDegrees: Double? = nil
+    rotationDegrees: Double? = nil,
+    durationSeconds: Double? = nil
   ) {
     self.width = width
     self.height = height
@@ -737,6 +741,7 @@ public struct MIRAMediaDimension: Codable, Hashable {
     self.sourceOrientation = sourceOrientation
     self.sourcePixelWidth = sourcePixelWidth
     self.sourcePixelHeight = sourcePixelHeight
+    self.durationSeconds = durationSeconds
     self.rotationDegrees = rotationDegrees
   }
 
@@ -762,6 +767,7 @@ public struct MIRAMediaDimension: Codable, Hashable {
     sourceOrientation = Self.decodeDouble(container, keys: [.sourceOrientation, .sourceOrientationSnake]).flatMap { Int(exactly: $0) }
     sourcePixelWidth = Self.decodeDouble(container, keys: [.sourcePixelWidth, .sourcePixelWidthSnake])
     sourcePixelHeight = Self.decodeDouble(container, keys: [.sourcePixelHeight, .sourcePixelHeightSnake])
+    durationSeconds = Self.decodeDouble(container, keys: [.durationSeconds, .durationSecondsSnake])
     rotationDegrees = Self.decodeDouble(container, keys: [.rotationDegrees, .rotationDegreesSnake])
   }
 
@@ -785,6 +791,7 @@ public struct MIRAMediaDimension: Codable, Hashable {
     try container.encodeIfPresent(sourceOrientation, forKey: .sourceOrientationSnake)
     try container.encodeIfPresent(sourcePixelWidth, forKey: .sourcePixelWidthSnake)
     try container.encodeIfPresent(sourcePixelHeight, forKey: .sourcePixelHeightSnake)
+    try container.encodeIfPresent(durationSeconds, forKey: .durationSecondsSnake)
     try container.encodeIfPresent(rotationDegrees, forKey: .rotationDegreesSnake)
   }
 
@@ -847,6 +854,8 @@ public struct MIRAAudiusTrack: Codable, Identifiable, Hashable {
   // Optional for existing catalog responses and saved drafts.
   public var clipStart: Int? = nil
   public var clipDuration: Int? = nil
+  public var playableSeconds: Int? = nil
+  public var fillsVideo: Bool? = nil
   public let id: String
   public let trackId: String?
   public let title: String?
@@ -859,7 +868,19 @@ public struct MIRAAudiusTrack: Codable, Identifiable, Hashable {
   public let genre: String?
   public let playCount: Int?
   public let favoriteCount: Int?
-  public let streamUrl: String?
+  public var streamUrl: String?
+
+  // The draft stores the duration of the playable asset, which can be shorter than the catalog track.
+  func adjustedForPost(videoSeconds: Int?) -> Self {
+    var track = self
+    let known = playableSeconds ?? max(1, (clipStart ?? 0) + (clipDuration ?? min(duration ?? 30, 30)))
+    let limit = min(known, max(1, videoSeconds ?? 30))
+    let length = videoSeconds != nil && fillsVideo == false ? min(limit, max(1, clipDuration ?? limit)) : limit
+    track.clipStart = max(0, min(clipStart ?? 0, known - length))
+    track.clipDuration = length
+    if videoSeconds == nil { track.fillsVideo = nil }
+    return track
+  }
 
   public var resolvedTrackId: String {
     let cleanTrackId = trackId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
