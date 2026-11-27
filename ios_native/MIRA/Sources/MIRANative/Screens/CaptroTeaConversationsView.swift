@@ -547,8 +547,8 @@ struct TeaConversationTime: View {
         await signal.qualifyRead(isAuthor: post.isAuthor, authenticated: viewerID != nil)
       }
       .toolbar(.hidden, for: .tabBar)
-      .onAppear { visible = true; model.collapseThreads(); model.viewport.setActive(true) }
-      .onDisappear { visible = false; model.collapseThreads(); model.viewport.setActive(false) }
+      .onAppear { visible = true; model.viewport.setActive(true) }
+      .onDisappear { visible = false; model.viewport.setActive(false) }
       .refreshable {
         await model.load(force: true)
         if model.post?.isAuthor == true { await signal.loadInsights(force: true) }
