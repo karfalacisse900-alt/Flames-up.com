@@ -59,6 +59,12 @@ try {
   });
   assert.ok(session.response.ok && session.body.access_token, 'Could not sign in temporary test account');
   const bearer = { Authorization: `Bearer ${session.body.access_token}` };
+  const registered = await request(api + '/auth/supabase', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ access_token: session.body.access_token, terms_version: '2026-07-03',
+      terms_accepted_at: new Date().toISOString(), full_name: 'Captro video test' }),
+  });
+  assert.ok(registered.response.ok, 'Captro test-account registration returned HTTP ' + registered.response.status);
   const profile = await request(`${api}/auth/me`, { headers: bearer });
   assert.equal(profile.response.status, 200, 'Temporary account cannot reach Captro');
 
