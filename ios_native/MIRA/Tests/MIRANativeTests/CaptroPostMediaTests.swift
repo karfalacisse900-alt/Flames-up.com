@@ -64,6 +64,24 @@ final class CaptroPostMediaTests: XCTestCase {
     media.mediaWriting = nil
     XCTAssertEqual(media.data, bytes)
   }
+  func testDraggingWritingToCornersIncludesBackingAndSurvivesEncoding() throws {
+    for ratio: CGFloat in [9/16, 1, 16/9] {
+      let size = CGSize(width: 360, height: 360 / ratio)
+      var writing = CaptroMediaWriting.cover()
+      writing.text = "NYC"
+      writing.readability = true
+      writing.sourceAspectRatio = ratio
+      for sign: CGFloat in [-1, 1] {
+        let moved = writing.moved(from: CGPoint(x: writing.x, y: writing.y),
+          by: CGSize(width: sign * 1000, height: sign * 1000), in: size)
+        let saved = try JSONDecoder().decode(CaptroMediaWriting.self, from: JSONEncoder().encode(moved))
+        let box = saved.textRect(in: size, fill: true).insetBy(dx: -saved.backingInset, dy: -saved.backingInset)
+        XCTAssertEqual(sign < 0 ? box.minX : box.maxX, sign < 0 ? 0 : size.width, accuracy: 0.01)
+        XCTAssertEqual(sign < 0 ? box.minY : box.maxY, sign < 0 ? 0 : size.height, accuracy: 0.01)
+      }
+    }
+  }
+
   func testMediaWritingCropAndFitUseSameSourceCoordinateTransform() {
     var writing = CaptroMediaWriting()
     writing.sourceAspectRatio = 0.5

@@ -19,6 +19,7 @@ struct CaptroMediaPager: View {
   @ScaledMetric(relativeTo: .body) private var normalReadingBudget: CGFloat = 250
   @Environment(\.scenePhase) private var scenePhase
   @State private var decodedSlides: Set<String> = []
+  @State private var automaticPageTurns = 0
   @State private var dueSlide: String?
   @State private var showsSound = false
   @State private var previews: [String: UIImage] = [:]
@@ -174,7 +175,8 @@ struct CaptroMediaPager: View {
       .onChange(of: destination) { _, next in
         guard let next, destination == next else { return }
         dueSlide = nil
-        withAnimation(.easeInOut(duration: 0.32)) { selectedMediaIndex = next }
+        automaticPageTurns += 1
+        selectedMediaIndex = next
       }
       .onChange(of: schedule.enabled) { _, enabled in
         if !enabled {
@@ -277,11 +279,13 @@ struct CaptroMediaPager: View {
       TabView(selection: $selectedMediaIndex) {
         ForEach(slides) { slide in
           mediaView(url: slide.url, index: slide.index)
+            .transaction { $0.animation = nil }
             .background(CaptroCarouselDirectionGateInstaller())
             .tag(slide.index)
         }
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: automaticPageTurns)
     }
   }
 

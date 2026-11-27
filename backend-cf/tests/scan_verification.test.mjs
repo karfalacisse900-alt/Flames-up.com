@@ -415,12 +415,8 @@ test('retired receipt Capture has no new reward entry point while private histor
   assert.match(models, /\/scan\/rewards\/balance/);
   assert.match(models, /\/scan\/receipts\/history/);
   assert.match(models, /\/scan\/receipts\/\\\(id\)\/original/);
-  // Receipt history moved into private activity; do not restore removed Profile shortcuts.
   assert.match(profile, /struct ProfileActivityNativeView/);
-  assert.ok(profile.includes('Text("Receipt earnings")'));
-  assert.ok(profile.includes('Text("Receipt submissions")'));
-  assert.ok(profile.includes('amount("Pending", cents: earnings.pendingRewardCents)'));
-  assert.ok(profile.includes('CaptroPrivateReceiptOriginal(receiptID: submission.receiptId, api: api)'));
+  assert.doesNotMatch(profile, /CaptroPrivateReceiptOriginal|Receipt submissions|Receipt earnings/);
   assert.doesNotMatch(screen, /Verify for \$0\.10/);
   assert.doesNotMatch(scanSources, /Aura/);
 });

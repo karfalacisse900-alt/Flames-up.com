@@ -13,8 +13,6 @@ private func profileVisiblePosts(_ posts: [MIRAPost]) -> [MIRAPost] {
 final class ProfileNativeModel: ObservableObject {
   @Published var user: MIRAUser?
   @Published var posts: [MIRAPost] = []
-  @Published var receiptEarnings: CaptroReceiptRewardBalance?
-  @Published var receiptSubmissions: [CaptroReceiptSubmission] = []
   @Published var commerceDashboard: CaptroCommerceDashboard?
   @Published private(set) var isLoadingActivity = false
   @Published private(set) var hasLoadedActivity = false
@@ -49,8 +47,6 @@ final class ProfileNativeModel: ObservableObject {
     lastActivityRefreshAt = nil
     user = nil
     posts = []
-    receiptEarnings = nil
-    receiptSubmissions = []
     commerceDashboard = nil
     profileError = nil
     showcase = CaptroProfileShowcase(); showcaseError = nil
@@ -199,25 +195,12 @@ final class ProfileNativeModel: ObservableObject {
       }
     }
 
-    // Finance and purchase history remain authoritative, but no longer load
-    // just because the user opened their profile grid.
-    async let earningsRequest: CaptroReceiptRewardBalance? = try? await api.captroReceiptRewardBalance()
-    async let submissionsRequest: [CaptroReceiptSubmission]? = try? await api.captroReceiptSubmissionHistory()
-    async let dashboardRequest: CaptroCommerceDashboard? = try? await api.loadCommerceDashboard()
-    let earnings = await earningsRequest
-    let submissions = await submissionsRequest
-    let dashboard = await dashboardRequest
+    let dashboard = try? await api.loadCommerceDashboard()
     guard loadGeneration == generation else { return }
     hasLoadedActivity = true
-    activityError = earnings == nil && submissions == nil && dashboard == nil
+    activityError = dashboard == nil
       ? "Could not refresh your activity. Pull down to try again."
       : nil
-    if let earnings, receiptEarnings != earnings {
-      receiptEarnings = earnings
-    }
-    if let submissions, receiptSubmissions != submissions {
-      receiptSubmissions = submissions
-    }
     if let dashboard {
       commerceDashboard = dashboard
     }
@@ -421,7 +404,6 @@ public struct ProfileNativeView: View {
   @Environment(\.dynamicTypeSize) private var profileTextSize
   private let authSession: MIRAAuthSession?
   private let chatModel: ChatNativeModel?
-  private let paymentsModel: CaptroPaymentsModel?
   private var postGridColumns: [GridItem] {
     Array(repeating: GridItem(.flexible(), spacing: 1), count: 3)
   }
@@ -439,18 +421,16 @@ public struct ProfileNativeView: View {
     authSession: MIRAAuthSession? = nil,
     model: ProfileNativeModel,
     chatModel: ChatNativeModel? = nil,
-    paymentsModel: CaptroPaymentsModel? = nil,
     openSettingsFromLink: Binding<Bool> = .constant(false)
   ) {
     _openSettingsFromLink = openSettingsFromLink
     self.authSession = authSession
     self.chatModel = chatModel
-    self.paymentsModel = paymentsModel
     _model = StateObject(wrappedValue: model)
   }
 
   private var settingsDestination: some View {
-    SettingsNativeView(api: model.api, authSession: authSession, profileModel: model, paymentsModel: paymentsModel)
+    SettingsNativeView(api: model.api, authSession: authSession, profileModel: model)
   }
 
   public var body: some View {
@@ -466,11 +446,9 @@ public struct ProfileNativeView: View {
           }
           CaptroProfileTabs(selection: $selectedSection)
           if !model.hasLoadedProfile && model.profileError == nil && model.posts.isEmpty {
-            ProgressView("Loading profile…").frame(minHeight: 100)
+            ProfileGridSkeleton()
           } else if model.profileError != nil && model.posts.isEmpty {
             EmptyView() // The retry/error below is not an empty-success state.
-          } else if model.posts.isEmpty && model.user == nil && !model.hasLoadedProfile {
-            ProfileGridSkeleton()
           } else {
             LazyVGrid(columns: postGridColumns, spacing: 1) {
               ForEach(captroProfessionalMoments(model.posts, user: model.user)) { post in
@@ -493,7 +471,7 @@ public struct ProfileNativeView: View {
           }
         }
       }
-      .background(Color(uiColor: .systemBackground))
+      .background(MIRATheme.Color.appBackground)
       .miraScrollFeel(.feed)
       .refreshable { await model.load() }
       .miraScreenEnter(.tab)
@@ -504,9 +482,9 @@ public struct ProfileNativeView: View {
       .toolbar(profileTabBarVisibility, for: .tabBar)
       .toolbar {
         ToolbarItemGroup(placement: .topBarTrailing) {
-          NavigationLink(destination: CaptroFavoritesView(api: model.api)) {
-            Image(systemName: "bookmark").frame(width: 44, height: 44)
-          }.accessibilityLabel("Saved").accessibilityIdentifier("profile.favorites")
+          ProfileToolbarDestinationButton(systemImage: "bookmark", accessibilityLabel: "Saved",
+            destination: CaptroFavoritesView(api: model.api))
+            .accessibilityIdentifier("profile.favorites")
           ProfileToolbarDestinationButton(
             systemImage: "bubble.left.and.bubble.right",
             accessibilityLabel: "Chats",
@@ -744,11 +722,6 @@ public struct ProfileNativeView: View {
     .frame(minHeight: 48).contentShape(Rectangle())
   }
 
-  private var paymentsDestination: CaptroPaymentsView {
-    if let paymentsModel { return CaptroPaymentsView(api: model.api, model: paymentsModel) }
-    return CaptroPaymentsView(api: model.api)
-  }
-
   private var chatDestination: ChatNativeView {
     let userID = model.user?.id ?? authSession?.user?.id ?? ""
     if let chatModel {
@@ -796,60 +769,14 @@ struct ProfileActivityNativeView: View {
           ProgressView("Loading activity…")
             .frame(maxWidth: .infinity, minHeight: 120)
         } else if !hasVisibleActivity && model.hasLoadedActivity && model.activityError == nil {
-          MIRAEmptyState(title: "No activity yet", message: "Your receipts and joins will appear here.", systemImage: "list.bullet")
+          MIRAEmptyState(title: "No activity yet", message: "Your memberships and activities will appear here.", systemImage: "list.bullet")
         }
         if let activityError = model.activityError {
           Text(activityError)
             .font(.system(size: 13))
             .foregroundStyle(MIRATheme.Color.textSecondary)
         }
-        if let earnings = model.receiptEarnings {
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Receipt earnings")
-              .font(.system(size: 17, weight: .semibold))
-            HStack(spacing: 16) {
-              amount("Available", cents: earnings.availableBalanceCents)
-              amount("Pending", cents: earnings.pendingRewardCents)
-              amount("Lifetime", cents: earnings.lifetimeEarnedCents)
-            }
-          }
-        }
-
-        if !model.receiptSubmissions.isEmpty {
-          VStack(alignment: .leading, spacing: 0) {
-            Text("Receipt submissions")
-              .font(.system(size: 17, weight: .semibold))
-              .padding(.bottom, 8)
-            ForEach(model.receiptSubmissions) { submission in
-              NavigationLink {
-                CaptroReceiptSubmissionDetailView(submission: submission, api: model.api)
-              } label: {
-                HStack(spacing: 12) {
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(submission.merchantName ?? (submission.documentType == "invoice" ? "Invoice" : "Receipt"))
-                      .font(.system(size: 14, weight: .semibold))
-                      .lineLimit(1)
-                    Text(submission.purchaseDate ?? String(submission.createdAt.prefix(10)))
-                      .font(.system(size: 12))
-                      .foregroundStyle(MIRATheme.Color.textMuted)
-                  }
-                  Spacer(minLength: 8)
-                  Text(submissionStatus(submission))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(MIRATheme.Color.textSecondary)
-                  Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(MIRATheme.Color.textMuted)
-                }
-                .frame(minHeight: 52)
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              Divider()
-            }
-          }
-        }
-
+        CaptroExistingWorkspaceLinks(api: model.api)
         if let dashboard = model.commerceDashboard,
            !dashboard.myStuff.isEmpty || !dashboard.created.isEmpty || !dashboard.pendingRequests.isEmpty {
           CaptroCommerceDashboardView(
@@ -871,152 +798,9 @@ struct ProfileActivityNativeView: View {
   }
 
   private var hasVisibleActivity: Bool {
-    model.receiptEarnings != nil || !model.receiptSubmissions.isEmpty ||
-      (model.commerceDashboard.map { !$0.myStuff.isEmpty || !$0.created.isEmpty || !$0.pendingRequests.isEmpty } ?? false)
+    (model.commerceDashboard.map { $0.myStuff.contains { $0.entitlement != nil && $0.contentType != "creator_support" } || !$0.created.isEmpty || !$0.pendingRequests.isEmpty } ?? false)
   }
 
-  private func amount(_ label: String, cents: Int) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(currency(cents))
-        .font(.system(size: 17, weight: .semibold))
-        .monospacedDigit()
-      Text(label)
-        .font(.system(size: 11))
-        .foregroundStyle(MIRATheme.Color.textMuted)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  private func currency(_ cents: Int) -> String {
-    let formatter = NumberFormatter()
-    formatter.numberStyle = .currency
-    formatter.currencyCode = "USD"
-    return formatter.string(from: NSNumber(value: Double(cents) / 100)) ?? "—"
-  }
-
-  private func submissionStatus(_ submission: CaptroReceiptSubmission) -> String {
-    if submission.duplicate { return "Already submitted" }
-    switch submission.status {
-    case "completed": return "Completed"
-    case "feedback_pending": return "Feedback pending"
-    case "reward_pending": return "Reward processing"
-    case "failed", "unsupported": return "Couldn't verify"
-    default: return "Processing"
-    }
-  }
-}
-
-private struct CaptroReceiptSubmissionDetailView: View {
-  let submission: CaptroReceiptSubmission
-  let api: MIRAAPIClient
-
-  @State private var review: CaptroReceiptReview?
-  @State private var errorMessage: String?
-  @State private var isOpeningOriginal = false
-  @Environment(\.openURL) private var openURL
-
-  var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 22) {
-        CaptroPrivateReceiptOriginal(receiptID: submission.receiptId, api: api)
-        VStack(alignment: .leading, spacing: 7) {
-          Text(review?.verdict ?? submission.verdict ?? statusTitle)
-            .font(.system(size: 24, weight: .semibold))
-            .foregroundStyle(MIRATheme.Color.textPrimary)
-          Text(review?.merchantName ?? submission.merchantName ?? documentTitle)
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(MIRATheme.Color.textPrimary)
-          if let address = review?.business?.address?.original, !address.isEmpty {
-            Text(address)
-              .font(.system(size: 13, weight: .regular))
-              .foregroundStyle(MIRATheme.Color.textMuted)
-          }
-        }
-
-        if let review {
-          CaptroDocumentFacts(review: review)
-        } else if errorMessage == nil {
-          ProgressView("Loading submission...")
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 30)
-        }
-
-        if let errorMessage {
-          Text(errorMessage)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(.red)
-        }
-
-        Button {
-          openOriginal()
-        } label: {
-          Label(isOpeningOriginal ? "Opening..." : "View Original", systemImage: "doc.text.magnifyingglass")
-            .frame(maxWidth: .infinity, minHeight: 52)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(MIRATheme.Color.forest)
-        .disabled(isOpeningOriginal)
-      }
-      .padding(.horizontal, 20)
-      .padding(.vertical, 24)
-    }
-    .background(MIRATheme.Color.appBackground)
-    .navigationTitle(documentTitle)
-    .navigationBarTitleDisplayMode(.inline)
-    .task {
-      do {
-        review = try await api.captroReceiptReview(id: submission.receiptId)
-      } catch {
-        errorMessage = "This private submission is temporarily unavailable."
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func detailRow(_ label: String, value: String?, emphasized: Bool = false) -> some View {
-    if let value, !value.isEmpty {
-      HStack(alignment: .firstTextBaseline) {
-        Text(label)
-          .font(.system(size: 13, weight: .regular))
-          .foregroundStyle(MIRATheme.Color.textMuted)
-        Spacer(minLength: 16)
-        Text(value)
-          .font(.system(size: emphasized ? 16 : 13, weight: emphasized ? .semibold : .medium))
-          .foregroundStyle(MIRATheme.Color.textPrimary)
-          .multilineTextAlignment(.trailing)
-          .monospacedDigit()
-      }
-      .padding(.vertical, 12)
-      .overlay(alignment: .bottom) { Divider().overlay(MIRATheme.Color.hairline) }
-    }
-  }
-
-  private var documentTitle: String {
-    submission.documentType == "invoice" ? "Invoice" : "Receipt"
-  }
-
-  private var statusTitle: String {
-    if submission.duplicate { return "Already submitted" }
-    switch submission.status {
-    case "completed": return "Completed"
-    case "failed", "unsupported": return "Unable to Verify"
-    default: return "Processing"
-    }
-  }
-
-  private func openOriginal() {
-    guard !isOpeningOriginal else { return }
-    isOpeningOriginal = true
-    Task {
-      defer { isOpeningOriginal = false }
-      do {
-        let link = try await api.captroReceiptOriginalLink(id: submission.receiptId)
-        openURL(link.signedUrl)
-      } catch {
-        errorMessage = "The original document could not be opened right now."
-      }
-    }
-  }
 }
 
 private struct ProfileToolbarDestinationButton<Destination: View>: View {
@@ -1030,11 +814,8 @@ private struct ProfileToolbarDestinationButton<Destination: View>: View {
       Image(systemName: systemImage)
         .font(.system(size: 16, weight: .semibold))
         .foregroundStyle(MIRATheme.Color.textPrimary)
-        .frame(width: 42, height: 42)
-        .background(MIRATheme.Color.surfaceSoft)
-        .clipShape(Circle())
-        .overlay(Circle().stroke(MIRATheme.Color.hairline.opacity(0.88), lineWidth: 1))
-        .contentShape(Circle())
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
         .accessibilityLabel(accessibilityLabel)
     }
     .buttonStyle(.miraPress)
@@ -1302,7 +1083,7 @@ public struct UserProfileNativeView: View {
         }
         CaptroProfileTabs(selection: $model.selectedSection, sections: model.visibleSections)
         if model.user == nil && model.errorMessage == nil {
-          ProgressView("Loading profile…").frame(minHeight: 100)
+          ProfileGridSkeleton()
         } else if model.posts.isEmpty && model.isLoading {
           ProfileGridSkeleton()
         } else if let error = model.errorMessage, model.posts.isEmpty {

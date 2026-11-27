@@ -22,7 +22,7 @@ const stripeModeMigration = source('../../supabase/migrations/20260908224758_iso
 const customPayoutMigration = source('../../supabase/migrations/20260912225447_allow_unused_legacy_express_payout_migration.sql');
 const commerceModels = source('../../ios_native/MIRA/Sources/MIRANative/Models/CaptroCommerce.swift');
 const earnings = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroCommerceDashboardViews.swift');
-const payments = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroPaymentsView.swift');
+const settingsUI = source('../../ios_native/MIRA/Sources/MIRANative/Screens/SettingsNativeView.swift');
 const paymentSheet = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroPaymentSheetView.swift');
 const profile = source('../../ios_native/MIRA/Sources/MIRANative/Screens/ProfileChatVerificationStudio.swift');
 const checkout = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroCommerceDetailViews.swift');
@@ -273,12 +273,11 @@ test('Earnings UI is backed by private live endpoints and never invents balances
   assert.match(earnings, /Add a payout debit card to receive money from paid posts\./);
   assert.match(earnings, /separate payout debit card/);
   assert.match(commerceModels, /var payoutCardActionTitle: String/);
-  assert.match(payments, /SettingsNavigationRow\(title: "Set up earnings"/);
-  assert.doesNotMatch(`${earnings}\n${payments}\n${composer}`, /Connect Stripe Account/i);
+  assert.doesNotMatch(`${earnings}\n${settingsUI}\n${composer}`, /Connect Stripe Account/i);
   assert.doesNotMatch(earnings, /Available\s*\$72|Pending\s*\$16|\+ \$8\.00/);
 });
 
-test('Profile payment cards use Stripe CustomerSheet and never store raw card data', () => {
+test('Historical card records stay server-side and Settings does not open card management', () => {
   assert.match(buyerCardsMigration, /create table public\.app_stripe_customers/);
   assert.match(buyerCardsMigration, /unique \(user_id, stripe_mode\)/);
   assert.match(buyerCardsMigration, /enable row level security/);
@@ -292,16 +291,11 @@ test('Profile payment cards use Stripe CustomerSheet and never store raw card da
   assert.match(worker, /'payment_method_types\[0\]': 'card'/);
   assert.match(worker, /usage: 'on_session'/);
   assert.match(worker, /customer: customerId/);
-  assert.match(payments, /CustomerSheet\.IntentConfiguration\(paymentMethodTypes: \["card"\]\)/);
-  assert.match(payments, /billingDetailsCollectionConfiguration\.name = \.always/);
-  assert.match(payments, /billingDetailsCollectionConfiguration\.address = \.full/);
-  assert.match(payments, /CustomerSessionClientSecret/);
-  assert.doesNotMatch(payments, /TextField\([^\n]*(card number|cvc|expiration)/i);
   assert.match(profile, /accessibilityLabel: "Settings",\s*destination: settingsDestination/);
   assert.match(profile, /private var settingsDestination: some View\s*\{\s*SettingsNativeView\(/);
   assert.match(profile, /navigationDestination\(isPresented: \$openSettingsFromLink\) \{ settingsDestination \}/);
   const settings = readFileSync(new URL('../../ios_native/MIRA/Sources/MIRANative/Screens/SettingsNativeView.swift', import.meta.url), 'utf8');
-  assert.match(settings, /title: "Payments & payouts"[\s\S]{0,100}destination: paymentsDestination/);
+  assert.doesNotMatch(settings, /Purchases & receipts|Payment methods|Add card|CaptroPaymentsView/);
 });
 
 test('native checkout displays saved buyer cards while payout remains debit-only', () => {
@@ -310,13 +304,6 @@ test('native checkout displays saved buyer cards while payout remains debit-only
   assert.match(paymentSheet, /customerSessionClientSecret: customerSessionClientSecret/);
   assert.match(paymentSheet, /billingDetailsCollectionConfiguration\.name = \.always/);
   assert.match(paymentSheet, /billingDetailsCollectionConfiguration\.address = \.full/);
-  assert.match(payments, /Saving a card is optional\. Choose your payment method at checkout/);
-  assert.match(payments, /case \.cards: paymentCardsSection/);
-  assert.match(payments, /case \.payout: payoutSection/);
-  assert.match(payments, /A card saved for purchases is not a payout destination/);
-  assert.match(payments, /cardManagementButton\.customerSheet/);
-  assert.doesNotMatch(payments, /method\.id/);
-  assert.doesNotMatch(payments, /payoutDebitCardPendingConfirmation/);
   assert.match(packageManifest, /\.product\(name: "StripeConnect"/);
   assert.match(worker, /eligibleDebitCard/);
   const paymentIntent = worker.slice(worker.indexOf('async function createCommercePaymentIntent'), worker.indexOf('async function completeCommercePurchaseFromIntent'));

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Existing owners reach their records from Purchases & receipts.
+/// Existing owners reach their records from Your activity.
 struct CaptroExistingWorkspaceLinks: View {
   let api: MIRAAPIClient
   @State private var state: CaptroProfessionalState?

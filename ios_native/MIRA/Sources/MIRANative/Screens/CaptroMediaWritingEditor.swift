@@ -13,7 +13,6 @@ struct CaptroMediaWritingEditor: View {
   @State private var image: UIImage?
   @State private var loadError: String?
   @State private var dragOrigin: CGPoint?
-  @State private var guide = false
   @State private var panel = "text"
   @State private var adjustsCrop = false
   @State private var cropOrigin: CGPoint?
@@ -74,7 +73,7 @@ struct CaptroMediaWritingEditor: View {
       if ratios.indices.contains(index) { value.sourceAspectRatio = ratios[index] }
       let size = CGSize(width: 1000, height: 1000 * homeRatio)
       if let framing = item.postFraming { value = framing.applying(to: value) }
-      let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 12, dy: 12)
+      let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5)
       if !bounds.contains(value.textRect(in: size, fill: true)) { return "Move the writing inside the selected frame or shorten it." }
       return nil
     }.first
@@ -208,31 +207,18 @@ struct CaptroMediaWritingEditor: View {
         CaptroMediaWritingLayer(writing: resolvedWriting, container: size, fill: true)
         let rect = resolvedWriting.textRect(in: size, fill: true)
         Color.clear.frame(width: max(44, rect.width), height: max(44, rect.height))
-          .contentShape(Rectangle()).position(x: rect.midX, y: rect.midY)
+          .contentShape(Rectangle())
           .onTapGesture { panel = "text"; textFocused = true }
           .allowsHitTesting(!adjustsCrop)
-          .gesture(DragGesture(minimumDistance: 3)
-            .onChanged { value in
-              textFocused = false
-              if dragOrigin == nil { dragOrigin = CGPoint(x: writing.x, y: writing.y) }
-              let source = resolvedWriting.sourceRect(in: size, fill: true)
-              var x = dragOrigin!.x + value.translation.width / source.width
-              let y = dragOrigin!.y + value.translation.height / source.height
-              guide = abs(x - 0.5) < 0.025
-              if guide { x = 0.5 }
-              place(x: x, y: y, canvas: size)
-            }.onEnded { _ in dragOrigin = nil; guide = false })
-          .accessibilityLabel("Move media text. Use Position controls for precise placement.")
+          .highPriorityGesture(moveWriting(in: size))
+          .accessibilityLabel("Move or edit writing")
+          .position(x: rect.midX, y: rect.midY)
       }
       if !coverMode && writing.text.isEmpty {
         Button("Add text") { panel = "text"; textFocused = true }
           .font(.subheadline.weight(.medium)).padding(10)
           .background(.regularMaterial, in: Capsule())
           .position(x: size.width / 2, y: size.height / 2)
-      }
-      if !coverMode && guide {
-        Rectangle().fill(.white.opacity(0.8)).frame(width: 1, height: size.height)
-          .offset(x: size.width / 2).allowsHitTesting(false).accessibilityHidden(true)
       }
       if player != nil {
         Button {
@@ -265,8 +251,9 @@ struct CaptroMediaWritingEditor: View {
       .frame(width: rect.width + (value.readability ? 14 : 0))
       .background(value.readability && hasText ? (value.color == "black" || value.color == "green" ? Color.white : Color.black) : .clear)
       .overlay { if value.readability && hasText { Rectangle().strokeBorder(value.color == "black" || value.color == "green" ? Color.black : Color.white, lineWidth: 1) } }
-      .position(x: rect.midX, y: rect.midY)
       .focused($textFocused)
+      .highPriorityGesture(moveWriting(in: size))
+      .position(x: rect.midX, y: rect.midY)
       .accessibilityLabel("Cover headline")
       .accessibilityIdentifier("mediaWriting.text")
   }
@@ -297,13 +284,8 @@ struct CaptroMediaWritingEditor: View {
         Toggle("Show Captro stamp", isOn: Binding(get: { writing.showsStamp != false }, set: { writing.showsStamp = $0 }))
           .font(.subheadline)
       }
-      Text("Drag the writing on the photo, or choose a position.")
+      Text("Drag the writing on the media to position it.")
         .font(.footnote).foregroundStyle(.secondary)
-      HStack {
-        Button("Upper") { positionInCanvas(y: 0.22) }
-        Button("Center") { positionInCanvas(y: 0.5) }
-        Button("Lower") { positionInCanvas(y: 0.75) }
-      }.buttonStyle(.bordered)
     default:
       TextField("Your short phrase", text: writingBinding.text, axis: .vertical)
         .lineLimit(1...4).focused($textFocused).font(.body)
@@ -311,22 +293,14 @@ struct CaptroMediaWritingEditor: View {
       Text("\(writing.text.count)/\(writing.characterLimit) · Up to 4 lines").font(.caption).foregroundStyle(.secondary)
     }
   }
-  private func positionInCanvas(y: CGFloat) {
-    let size = CGSize(width: 1000, height: 1000 * homeRatio)
-    let source = resolvedWriting.sourceRect(in: size, fill: true)
-    place(x: (size.width / 2 - source.minX) / source.width,
-      y: (size.height * y - source.minY) / source.height, canvas: size)
-  }
-  private func place(x: CGFloat, y: CGFloat, canvas: CGSize) {
-    var value = resolvedWriting
-    let source = value.sourceRect(in: canvas, fill: true)
-    let text = value.measuredSize(mediaWidth: source.width, visibleWidth: canvas.width)
-    let minX = (12 - source.minX + text.width / 2) / source.width
-    let maxX = (canvas.width - 12 - source.minX - text.width / 2) / source.width
-    let minY = (52 - source.minY + text.height / 2) / source.height
-    let maxY = (canvas.height - 52 - source.minY - text.height / 2) / source.height
-    value.x = min(maxX, max(minX, x)); value.y = min(maxY, max(minY, y))
-    writing = value
+  private func moveWriting(in size: CGSize) -> some Gesture {
+    DragGesture(minimumDistance: 4, coordinateSpace: .global)
+      .onChanged { gesture in
+        let start = dragOrigin ?? CGPoint(x: writing.x, y: writing.y)
+        dragOrigin = start
+        writing = resolvedWriting.moved(from: start, by: gesture.translation, in: size)
+      }
+      .onEnded { _ in dragOrigin = nil }
   }
   private func select(_ index: Int) {
     guard items.indices.contains(index) else { return }
