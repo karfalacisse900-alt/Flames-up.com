@@ -8,7 +8,7 @@ struct CaptroStoryStampPresentation {
   let action: String?
 
   static func make(story: MIRAStatusPreview?) -> Self? {
-    guard let story else { return nil }
+    guard let story, story.linkedItem?.isRetiredBuyerDocument != true else { return nil }
     func clean(_ value: String?) -> String? {
       let text = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       return text.isEmpty ? nil : text
@@ -28,8 +28,6 @@ struct CaptroStoryStampPresentation {
       case "place", "review", "check_in", "checkin", "location": label = "Place"
       case "guide", "collection", "list", "album", "collaborative_album": label = "Collection"
       case "travel", "trip", "boarding_pass", "train", "flight", "bus": label = "Trip"
-      case "receipt": label = "Receipt"
-      case "invoice": label = "Invoice"
       default: label = "Post"
       }
       return Self(label: label.uppercased(), title: title,
@@ -44,7 +42,10 @@ struct CaptroStoryStampPresentation {
 }
 
 extension MIRAStoryLinkedItem {
+  var isRetiredBuyerDocument: Bool { ["receipt", "invoice"].contains(type.lowercased()) }
+
   var destinationPostID: String? {
+    guard !isRetiredBuyerDocument else { return nil }
     if let postId, !postId.isEmpty { return postId }
     return ["post", "moment", "place"].contains(type.lowercased()) && !id.isEmpty ? id : nil
   }

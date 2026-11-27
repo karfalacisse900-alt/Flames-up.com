@@ -102,6 +102,12 @@ final class PostPresentationReviewTests: XCTestCase {
       let app = launch(["--captro-presentation-review", "--review-kind=" + kind])
       app.buttons["Open Story"].tap()
       let link = app.buttons["story.openStamp"]
+      if ["receipt", "invoice"].contains(kind) {
+        XCTAssertTrue(app.buttons["Like story"].waitForExistence(timeout: 10))
+        XCTAssertFalse(link.exists)
+        app.terminate()
+        continue
+      }
       XCTAssertTrue(link.waitForExistence(timeout: 10))
       XCTAssertTrue(app.buttons["Like story"].isHittable)
       link.tap()
