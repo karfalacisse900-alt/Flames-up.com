@@ -224,3 +224,63 @@ struct CaptroMediaWritingLayer: View {
     }
   }
 }
+
+/// The form can scroll normally until a pan starts on the writing itself.
+/// Giving that pan priority at the scroll view prevents vertical drags
+/// from being cancelled halfway through. Taps still reach the text editor.
+struct CaptroWritingDragHandle: UIViewRepresentable {
+  let move: (CGSize) -> Void
+  let end: () -> Void
+
+  func makeUIView(context: Context) -> Handle {
+    let handle = Handle()
+    handle.isUserInteractionEnabled = false
+    return handle
+  }
+
+  func updateUIView(_ handle: Handle, context: Context) {
+    handle.move = move
+    handle.end = end
+  }
+
+  final class Handle: UIView, UIGestureRecognizerDelegate {
+    var move: ((CGSize) -> Void)?
+    var end: (() -> Void)?
+    private lazy var pan: UIPanGestureRecognizer = {
+      let recognizer = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+      recognizer.maximumNumberOfTouches = 1
+      recognizer.delegate = self
+      return recognizer
+    }()
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      pan.view?.removeGestureRecognizer(pan)
+      guard window != nil else { return }
+      var ancestor = superview
+      while let view = ancestor {
+        if let scroll = view as? UIScrollView {
+          scroll.addGestureRecognizer(pan)
+          scroll.panGestureRecognizer.require(toFail: pan)
+          return
+        }
+        ancestor = view.superview
+      }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      window != nil && bounds.contains(touch.location(in: self))
+    }
+
+    @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+      switch recognizer.state {
+      case .began, .changed, .ended:
+        let translation = recognizer.translation(in: window)
+        move?(CGSize(width: translation.x, height: translation.y))
+        if recognizer.state == .ended { end?() }
+      case .cancelled, .failed: end?()
+      default: break
+      }
+    }
+  }
+}
