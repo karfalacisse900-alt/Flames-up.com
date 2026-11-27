@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import test from 'node:test';
 import {videoControls} from './helpers/native-ui-contract.mjs';
 import ts from 'typescript';
-import { DIRECT_VIDEO_MAX_BYTES, orderPostMediaAssets, streamProcessingState, streamUID } from '../src/post-media.ts';
+import { uploadVideoLimit, postSoundtrackLimit, DIRECT_VIDEO_MAX_BYTES, orderPostMediaAssets, streamProcessingState, streamUID } from '../src/post-media.ts';
 
 const worker = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
 const ios = (path) => readFileSync(new URL(`../../ios_native/MIRA/Sources/MIRANative/${path}`, import.meta.url), 'utf8');
@@ -86,7 +86,7 @@ function completeRoute(video, assetOverrides = {}) {
     },
     cloudflareAccountId: () => 'account', cloudflareStreamToken: () => 'test-token',
     fetch: async () => ({ ok: true, json: async () => ({ success: true, result: video }) }),
-    streamProcessingState, POST_VIDEO_MAX_SECONDS: 60,
+    streamProcessingState, uploadVideoLimit,
     now: () => '2026-09-02T00:00:00Z',
     clampNumber: (v, min, max, fallback) => Math.min(max, Math.max(min, Number(v) || fallback)),
     clampFloat: (v) => Number(v) || 0,
@@ -136,4 +136,28 @@ test('post creation accepts both kinds; Home scrolls vertically with in-media ca
   assert.match(pager, /mediaURLs.count > 1 && !showsCoverMediaOnly/);
   videoControls(pager,ios('Components/CaptroVideoControls.swift'));
   assert.match(ios('Screens/PostDetailNativeView.swift'), /TabView\(selection: \$selectedIndex\)/);
+});
+
+test('only Home uploads receive the longer video window, and only an approved video extends its soundtrack', () => {
+  assert.equal(uploadVideoLimit('home_post'), 180);
+  assert.equal(uploadVideoLimit(undefined), 60);
+  assert.equal(uploadVideoLimit('story'), 60);
+  const photo = {media_type: 'image', duration_seconds: 200};
+  const movie = seconds => ({media_type: 'video', duration_seconds: seconds});
+  assert.equal(postSoundtrackLimit('general', [photo]), 30);
+  assert.equal(postSoundtrackLimit('general', [movie(180)]), 180);
+  assert.equal(postSoundtrackLimit('social', [photo, movie(80)]), 80);
+  assert.equal(postSoundtrackLimit('general', [movie(8), movie(17)]), 17);
+  assert.equal(postSoundtrackLimit('general', [movie(300)]), 180);
+  assert.equal(postSoundtrackLimit('event', [movie(180)]), 30);
+  assert.equal(postSoundtrackLimit('general', [movie(null)]), 30);
+});
+
+test('Stream completion verifies 3 minutes on Home and keeps the regular limit for legacy intents', async () => {
+  const video = {status: {state: 'ready'}, readyToStream: true, duration: 180};
+  const home = completeRoute(video, {metadata: {upload_context: 'home_post'}});
+  assert.equal((await home.run()).body.moderation_status, 'pending_moderation');
+  assert.deepEqual(home.events, ['patch', 'moderation']);
+  assert.equal((await completeRoute(video).run()).body.moderation_status, 'failed');
+  assert.equal((await completeRoute({...video, duration: 181}, {metadata: {upload_context: 'home_post'}}).run()).body.moderation_status, 'failed');
 });

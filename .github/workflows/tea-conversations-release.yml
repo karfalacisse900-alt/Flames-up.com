@@ -1,4 +1,4 @@
-name: Release Tea Conversations API
+name: Release Home video and soundtrack API
 on:
   workflow_call:
     inputs:
@@ -80,11 +80,11 @@ jobs:
           node scripts/app-store/verify-security-schema.mjs
           node backend-cf/scripts/verify-reliability-schema.mjs
           node backend-cf/scripts/verify-creator-earnings-schema.mjs
-      - name: Exercise retirement and badge submission on disposable staging accounts
+      - name: Publish private video soundtracks and read saved offsets on staging
         working-directory: backend-cf
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: node scripts/staging-launch-security.mjs --professional-retirement
+        run: node scripts/staging-launch-security.mjs --home-video-sound
       - name: Compile Worker
         working-directory: backend-cf
         run: npx wrangler deploy --env production --dry-run --outdir "$RUNNER_TEMP/tea-worker" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
@@ -106,7 +106,7 @@ jobs:
           DEPLOY: 'true'
         run: |
           node scripts/verify-tea-release.mjs
-          npx wrangler deploy --env production --keep-vars --message "Professional application retirement $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
+          npx wrangler deploy --env production --keep-vars --message "Home video and soundtrack $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
       - name: Verify preserved production bindings and record deployed version
         if: ${{ inputs.deploy }}
         env:

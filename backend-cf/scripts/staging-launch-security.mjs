@@ -19,10 +19,11 @@ const admin=()=>({...headers(service),apikey:service,Prefer:'return=representati
 const insert=(table,body)=>req(base+'/rest/v1/'+table,{method:'POST',headers:admin(),body:JSON.stringify(body)},[201]);
 const call=(path,token,method='GET',body,statuses=[200])=>req(api+path,{method,headers:headers(token??anon),...(body?{body:JSON.stringify(body)}:{})},statuses);
 async function check(name,fn){await fn();evidence.push(name);console.log('PASS '+name);}
+const videoSoundOnly = process.argv.includes('--home-video-sound');
 const retirementOnly = process.argv.includes('--professional-retirement');
 async function run() {
 try {
- if (!retirementOnly) {
+ if (!retirementOnly && !videoSoundOnly) {
  const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
  if(state.n===0){
   let schema=await readFile(join(process.env.RUNNER_TEMP,'captro-schema.sql'),'utf8');
@@ -51,6 +52,30 @@ try {
   const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
   users.at(-1).token=session.access_token;
   await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
+ }
+ if (videoSoundOnly) {
+  // The fixture is an approved media record on the isolated staging project.
+  // The real candidate Worker must bind that record and persist the clip via /posts.
+  const owner = users[0];
+  for (const [type, assetSeconds, requested, expected] of [
+    ['video',180,180,180], ['video',80,180,80], ['video',180,2,2], ['image',null,2,5], ['image',null,180,30]
+  ]) {
+   await check(type+' '+assetSeconds+'s, requested '+requested+'s, saved 45s + '+expected+'s', async () => {
+    const mediaId=randomUUID(), key=randomUUID().replaceAll('-','');
+    const url=type==='video'?'cfstream:'+key:'https://example.invalid/'+key+'.jpg';
+    await insert('app_media_assets',{id:mediaId,user_id:owner.id,media_type:type,storage_provider:type==='video'?'stream':'images',
+      storage_key:key,private_url:url,public_url:url,upload_status:'uploaded',moderation_status:'approved',duration_seconds:assetSeconds});
+    const body={post_type:'general',images:[url],media_types:[type],media_asset_ids:[mediaId],
+      visibility:'private',client_request_id:randomUUID(),audio_provider:'audius',audio_track_id:'staging-sound',
+      audio_title:'Staging clip',audio_start_time:45,audio_duration:requested};
+    const published=await call('/posts',owner.token,'POST',body,[200,201]);
+    assert.ok(published.id);
+    const saved=await call('/posts/'+encodeURIComponent(published.id),owner.token);
+    assert.equal(saved.audio_start_time,45);
+    assert.equal(saved.audio_duration,expected);
+   });
+  }
+  return;
  }
  if (retirementOnly) {
   const [visitor, owner] = users;
@@ -175,6 +200,14 @@ try {
 } finally {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){
+  if (videoSoundOnly) {
+   assert.match(u.id,/^[a-f0-9-]{36}$/i);
+   for (const [table,column] of [['app_media_assets','user_id'],['app_posts','app_user_id'],['app_users','id']]) {
+    await req(base+'/rest/v1/'+table+'?'+column+'=eq.'+u.id,{method:'DELETE',headers:admin()},[200,204]);
+   }
+   await req(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()},[200,204]);
+   continue;
+  }
   if (retirementOnly) {
    // Remove only the synthetic role and revision created by this process. Preserve
    // the badge submission's append-only audit and its synthetic subject on staging.
