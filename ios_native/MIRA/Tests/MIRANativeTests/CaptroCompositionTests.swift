@@ -77,7 +77,16 @@ final class CaptroCompositionTests: XCTestCase {
     let cases = ["club": "Club", "group_access": "Group", "meetup": "Meetup",
       "event": "Event", "party": "Party", "ticket": "Ticket", "booking": "Booking",
       "deal": "Deal", "local_offer": "Offer", "place": "Place", "guide": "Collection",
-      "travel": "Trip", "receipt": "Receipt", "invoice": "Invoice"]
+      "travel": "Trip"]
+    for type in ["receipt", "invoice"] {
+      let json: [String: Any] = ["id": "story", "linkedItem": [
+        "id": "document", "postId": "former-receipt-post", "type": type, "title": "Original title"]]
+      let story = try JSONDecoder().decode(MIRAStatusPreview.self, from: JSONSerialization.data(withJSONObject: json))
+      let linked = try XCTUnwrap(story.linkedItem)
+      XCTAssertTrue(linked.isRetiredBuyerDocument)
+      XCTAssertNil(linked.destinationPostID)
+      XCTAssertNil(CaptroStoryStampPresentation.make(story: story))
+    }
     for (type, label) in cases {
       let json: [String: Any] = ["id": "story", "linkedItem": [
         "id": "attachment-not-post-id", "type": type, "title": "Original title"]]

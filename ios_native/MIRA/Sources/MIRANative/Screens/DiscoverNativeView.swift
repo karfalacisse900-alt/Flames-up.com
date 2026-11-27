@@ -1223,7 +1223,7 @@ struct StoryViewerNativeView: View {
     CaptroCaptureFocusView(
       captureID: currentStory?.id ?? activeGroup.id,
       positionLabel: "Story \(selectedIndex + 1) of \(stories.count)",
-      linkLabel: currentStory?.linkedItem == nil ? nil : (stamp?.title == nil ? "View post" : stamp?.label),
+      linkLabel: currentStory?.linkedItem == nil || currentStory?.linkedItem?.isRetiredBuyerDocument == true ? nil : (stamp?.title == nil ? "View post" : stamp?.label),
       linkTitle: currentStory?.linkedItem == nil ? nil : stamp?.title,
       caption: currentStory?.mediaURL == nil ? nil : currentStory?.content,
       onPrevious: goToPreviousStory,

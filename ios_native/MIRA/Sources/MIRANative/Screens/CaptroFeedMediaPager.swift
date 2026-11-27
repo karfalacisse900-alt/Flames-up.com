@@ -175,7 +175,7 @@ struct CaptroMediaPager: View {
       .onChange(of: destination) { _, next in
         guard let next, destination == next else { return }
         dueSlide = nil
-        automaticPageTurns += 1
+        if next == selectedMediaIndex + 1 { automaticPageTurns += 1 }
         selectedMediaIndex = next
       }
       .onChange(of: schedule.enabled) { _, enabled in
@@ -276,16 +276,32 @@ struct CaptroMediaPager: View {
     if let url = mediaURLs.first, showsCoverMediaOnly || mediaURLs.count == 1 {
       mediaView(url: url, index: 0)
     } else {
-      TabView(selection: $selectedMediaIndex) {
-        ForEach(slides) { slide in
-          mediaView(url: slide.url, index: slide.index)
-            .transaction { $0.animation = nil }
-            .background(CaptroCarouselDirectionGateInstaller())
-            .tag(slide.index)
+      // Manual pans and automatic turns move the same native scroll offset.
+      // Keep image and player updates outside the scroll animation.
+      GeometryReader { page in
+        ScrollView(.horizontal) {
+          LazyHStack(spacing: 0) {
+            ForEach(slides) { slide in
+              mediaView(url: slide.url, index: slide.index)
+                .transaction { $0.animation = nil }
+                .frame(width: page.size.width, height: page.size.height)
+                .background(CaptroCarouselDirectionGateInstaller())
+                .id(slide.index)
+            }
+          }
+          .scrollTargetLayout()
         }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: Binding<Int?>(
+          get: { selectedMediaIndex },
+          set: { index in
+            if let index, mediaURLs.indices.contains(index), selectedMediaIndex != index {
+              selectedMediaIndex = index
+            }
+          }), anchor: .center)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: automaticPageTurns)
       }
-      .tabViewStyle(.page(indexDisplayMode: .never))
-      .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: automaticPageTurns)
     }
   }
 

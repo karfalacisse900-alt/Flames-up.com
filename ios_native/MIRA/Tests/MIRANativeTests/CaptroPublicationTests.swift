@@ -240,6 +240,9 @@ import Combine
     let expectedA = MIRALocalJSONCache.currentScopeIdentifier
     let oldA = try post("private-a"), ownB = try post("private-b")
     await MIRAAppCacheStore.shared.saveFeed([oldA], expectedScope: expectedA)
+    let beforeSwitch = await MIRAAppCacheStore.shared.loadFeed()
+    XCTAssertEqual(beforeSwitch?.map(\.id), [oldA.id])
+
     let started = expectation(description: "cache write queued before logout")
     var release: CheckedContinuation<Void, Never>?
     let deferredWrite = Task {
@@ -255,7 +258,7 @@ import Combine
     XCTAssertEqual(accountBPosts?.map(\.id), [ownB.id])
     MIRALocalJSONCache.setAccountScope(userId: accountA)
     let accountAPosts = await MIRAAppCacheStore.shared.loadFeed()
-    XCTAssertEqual(accountAPosts?.map(\.id), [oldA.id], "Stale queued work is dropped, not written under another account")
+    XCTAssertNil(accountAPosts, "Switching accounts clears the old feed. Late work must not restore it.")
     await MIRALocalJSONCache.remove(key: "native.main.feed.v7.cache_first")
     MIRALocalJSONCache.setAccountScope(userId: accountB)
     await MIRALocalJSONCache.remove(key: "native.main.feed.v7.cache_first")
