@@ -14,7 +14,9 @@ export function guestRoute(auth,welcome,session) {
 }
 export function videoControls(pager,controls) {
  assert.match(pager,/CaptroVideoControls\([\s\S]*?isPaused:\s*Binding\(get:\s*\{\s*isVideoPaused\s*\},\s*set:\s*\{\s*isVideoPaused = \$0\s*\}\)/);
- assert.match(pager,/shouldPlay: isVideoActive && !isVideoPaused/);
+ assert.match(pager,/let shouldPlay = isVideo && isVideoActive && !isVideoPaused && !showsSound/);
+ assert.match(pager,/selectedMediaIndex == index && abs\(geometry\.frame\(in: \.named\(pagerSpace\)\)\.minX\) <= 1/);
+ assert.match(pager,/shouldPlay: shouldPlay,/);
  assert.match(controls,/id: "play"\)\s*\{\s*isPaused\.toggle\(\)\s*\}/);
  assert.match(controls,/id: "mute"\)\s*\{\s*isMuted\.toggle\(\)\s*\}/);
  assert.match(controls,/\.frame\(width: 44, height: 44\)/);

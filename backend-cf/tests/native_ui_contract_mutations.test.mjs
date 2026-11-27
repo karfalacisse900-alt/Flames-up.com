@@ -12,5 +12,6 @@ test('updated wiring coverage rejects a broken guest route, inert playback, disc
  assert.throws(()=>guestRoute(auth.replace('onGuest: { session.continueAsGuest() }','onGuest: {}'),welcome,session));
  assert.throws(()=>guestRoute(auth,welcome,session.replace(/clearSessionState\(\)\s+setGuestMode\(true\)/,'setGuestMode(true)')));
  assert.throws(()=>videoControls(pager,controls.replace('isPaused.toggle()','_ = isPaused')));
+ assert.throws(()=>videoControls(pager.replace('shouldPlay: shouldPlay,','shouldPlay: true,'),controls));
  assert.throws(()=>detailFavorites(details,favorites.replace('Button { Task { await store.toggle(post) } } label:', 'Button {} label:')));
 });

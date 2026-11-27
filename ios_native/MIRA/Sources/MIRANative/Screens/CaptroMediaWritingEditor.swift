@@ -210,7 +210,7 @@ struct CaptroMediaWritingEditor: View {
           .contentShape(Rectangle())
           .onTapGesture { panel = "text"; textFocused = true }
           .allowsHitTesting(!adjustsCrop)
-          .highPriorityGesture(moveWriting(in: size))
+          .background { if !adjustsCrop { writingDrag(in: size) } }
           .accessibilityLabel("Move or edit writing")
           .position(x: rect.midX, y: rect.midY)
       }
@@ -252,7 +252,7 @@ struct CaptroMediaWritingEditor: View {
       .background(value.readability && hasText ? (value.color == "black" || value.color == "green" ? Color.white : Color.black) : .clear)
       .overlay { if value.readability && hasText { Rectangle().strokeBorder(value.color == "black" || value.color == "green" ? Color.black : Color.white, lineWidth: 1) } }
       .focused($textFocused)
-      .highPriorityGesture(moveWriting(in: size))
+      .background(writingDrag(in: size))
       .position(x: rect.midX, y: rect.midY)
       .accessibilityLabel("Cover headline")
       .accessibilityIdentifier("mediaWriting.text")
@@ -293,14 +293,12 @@ struct CaptroMediaWritingEditor: View {
       Text("\(writing.text.count)/\(writing.characterLimit) · Up to 4 lines").font(.caption).foregroundStyle(.secondary)
     }
   }
-  private func moveWriting(in size: CGSize) -> some Gesture {
-    DragGesture(minimumDistance: 4, coordinateSpace: .global)
-      .onChanged { gesture in
-        let start = dragOrigin ?? CGPoint(x: writing.x, y: writing.y)
-        dragOrigin = start
-        writing = resolvedWriting.moved(from: start, by: gesture.translation, in: size)
-      }
-      .onEnded { _ in dragOrigin = nil }
+  private func writingDrag(in size: CGSize) -> some View {
+    CaptroWritingDragHandle(move: { translation in
+      let start = dragOrigin ?? CGPoint(x: writing.x, y: writing.y)
+      dragOrigin = start
+      writing = resolvedWriting.moved(from: start, by: translation, in: size)
+    }, end: { dragOrigin = nil })
   }
   private func select(_ index: Int) {
     guard items.indices.contains(index) else { return }

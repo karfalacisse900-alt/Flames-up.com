@@ -50,12 +50,11 @@ struct CaptroPostFramingEditor: View {
         .frame(width: max(44, rect.width + writing.backingInset * 2),
                height: max(44, rect.height + writing.backingInset * 2))
         .contentShape(Rectangle())
-        .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
-          .onChanged { gesture in
-            let start = writingOrigin ?? CGPoint(x: writing.x, y: writing.y)
-            writingOrigin = start
-            items[selected].mediaWriting = writing.moved(from: start, by: gesture.translation, in: viewport)
-          }.onEnded { _ in writingOrigin = nil })
+        .background(CaptroWritingDragHandle(move: { translation in
+          let start = writingOrigin ?? CGPoint(x: writing.x, y: writing.y)
+          writingOrigin = start
+          items[selected].mediaWriting = writing.moved(from: start, by: translation, in: viewport)
+        }, end: { writingOrigin = nil }))
         .onTapGesture { tool = writing.schemaVersion == 2 ? .cover : .text }
         .accessibilityLabel("Edit or move writing")
         .position(x: (size.width - viewport.width) / 2 + rect.midX,
