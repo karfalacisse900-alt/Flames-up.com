@@ -136,7 +136,8 @@ test('post creation accepts both kinds; Home scrolls vertically with in-media ca
   assert.match(ios('Screens/PostDetailNativeView.swift'), /muted: post.suppressesOriginalAudio \|\| isMuted/);
   assert.match(ios('Screens/CaptroFullscreenMediaViewer.swift'), /muted: post.suppressesOriginalAudio/);
   assert.doesNotMatch(pager, /isVideoMuted = true/);
-  assert.match(pager, /shouldPlay: isVideoActive && !isVideoPaused/);
+  assert.match(pager, /\.scrollTargetBehavior\(\.paging\)/);
+  assert.match(pager, /\.scrollPosition\(id:/);
   assert.match(pager, /mediaURLs.count > 1 && !showsCoverMediaOnly/);
   videoControls(pager,ios('Components/CaptroVideoControls.swift'));
   assert.match(ios('Screens/PostDetailNativeView.swift'), /TabView\(selection: \$selectedIndex\)/);
