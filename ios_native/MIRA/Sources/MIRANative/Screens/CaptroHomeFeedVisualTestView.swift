@@ -686,7 +686,8 @@ private enum CaptroHomeFeedVisualFixtures {
   // production account, or fabricated playback success is involved.
   static func video() async throws -> URL {
     if ProcessInfo.processInfo.arguments.contains("--qa-muted-carousel") {
-      guard let movie = Bundle.main.url(forResource: "qa-carousel-mute-clip", withExtension: "mp4") else {
+      let fixture = ProcessInfo.processInfo.arguments.contains("--qa-audible") ? "qa-carousel-tone-clip" : "qa-carousel-mute-clip"
+      guard let movie = Bundle.main.url(forResource: fixture, withExtension: "mp4") else {
         throw CocoaError(.fileNoSuchFile)
       }
       return movie

@@ -321,23 +321,28 @@ final class HomeFullBleedTests: XCTestCase {
   }
 
   func testManualSoundOnMixedCarousel() {
-    let app = launch(["--captro-visual-mixed-carousel", "--qa-muted-carousel"])
+    let app = launch(["--captro-visual-mixed-carousel", "--qa-muted-carousel", "--qa-audible"])
     let page = app.otherElements["home.post.page.mixed-carousel"]
-    XCTAssertTrue(page.waitForExistence(timeout: 25))
     let media = page.otherElements["home.post.media"].firstMatch
+    // The last page stays put while the runner synchronizes. Start manual
+    // gestures there so accessibility queries cannot race the first auto turn.
+    guard page.staticTexts["Photo 4 of 4"].waitForExistence(timeout: 70) else { return XCTFail("Carousel did not settle at its last page") }
     let frame = page.frame
-    for index in 2...4 {
-      carouselDrag(media, forward: true, velocity: .fast, diagonal: false)
-      XCTAssertTrue(page.staticTexts["Photo \(index) of 4"].waitForExistence(timeout: 5))
-      if index == 3 {
-        let mute = page.buttons["home.video.mute"]
-        if mute.label == "Unmute video" { mute.tap() }
-        XCTAssertEqual(mute.label, "Mute video")
-      }
-      XCTAssertEqual(page.frame.minY, frame.minY, accuracy: 1)
-      XCTAssertEqual(page.frame.height, frame.height, accuracy: 1)
-      capture(app, "carousel-manual-\(index)")
-    }
+    carouselDrag(media, forward: false, velocity: .fast, diagonal: false)
+    let mute = page.buttons["home.video.mute"]
+    guard mute.waitForExistence(timeout: 4) else { return XCTFail("Previous page did not open the video") }
+    if mute.label == "Unmute video" { mute.tap() }
+    XCTAssertEqual(mute.label, "Mute video")
+    capture(app, "carousel-video-sound-on")
+    carouselDrag(media, forward: false, velocity: .fast, diagonal: false)
+    XCTAssertTrue(page.staticTexts["Photo 2 of 4"].waitForExistence(timeout: 3))
+    carouselDrag(media, forward: true, velocity: .fast, diagonal: false)
+    XCTAssertTrue(mute.waitForExistence(timeout: 4))
+    carouselDrag(media, forward: true, velocity: .fast, diagonal: false)
+    XCTAssertTrue(page.staticTexts["Photo 4 of 4"].waitForExistence(timeout: 4))
+    XCTAssertEqual(page.frame.minY, frame.minY, accuracy: 1)
+    XCTAssertEqual(page.frame.height, frame.height, accuracy: 1)
+    capture(app, "carousel-manual-last")
   }
   func testLocalMixedCarouselAutomaticallyAdvancesWhileMuted() {
     let app = launch(["--captro-visual-mixed-carousel", "--qa-muted-carousel"])
