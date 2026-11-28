@@ -60,6 +60,12 @@ test('API scopes applications to actor and denies private review endpoints',asyn
   for(const path of ['/admin/verification','/admin/verification/other'])assert.equal((await app.request(path)).status,403);
   assert.equal((await app.request('/verification/apply',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...form,id:randomUUID()})})).status,200);
   assert.equal(calls.at(-1).p_target,'self');assert.equal(calls.at(-1).p_actor,'self');
+  assert.equal(calls.at(-1).p_action,'submit');
+  assert.deepEqual(calls.at(-1).p_data.evidence,{method:'applicant_supplied'});
+  assert.deepEqual(calls.at(-1).p_data.links,form.links);
+  assert.equal((await app.request('/verification/tiktok/start',{method:'POST',body:'{}'})).status,503);
+  assert.equal((await app.request('/verification/apply',{method:'POST',body:JSON.stringify({...form,id:randomUUID(),tiktok_proof:'unconfirmed'})})).status,400);
+  assert.equal((await app.request('/verification/apply',{method:'POST',body:'null'})).status,400);
   assert.equal((await app.request('/verification/apply',{method:'POST',body:'bad-json'})).status,400);
   admin=true;assert.equal((await app.request('/admin/verification')).status,200);
 });
