@@ -35,6 +35,11 @@ note = dict(id=uid(20), title="A sketch walk on Sunday?", body="Anyone up for an
 replies=[dict(id=uid(30),body="Count me in. I can bring extra pencils.",author=authors[1],createdAt=ago(26)),
          dict(id=uid(31),body="Ten works for me. See you at the steps!",author=authors[2],createdAt=ago(19))]
 
+notes = [note,
+    dict(note, id=uid(21), title="What are you working on?", body="I just finished a three-color print. I’d love to see what everyone else has been making.", author=authors[1], createdAt=ago(100), replyCount=0, engagementCount=0),
+    dict(note, id=uid(22), title="A little photo challenge", body="Try taking a picture of the same corner at three different times of day. What changes?", author=authors[2], createdAt=ago(155), replyCount=0, engagementCount=0),
+]
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p=urlsplit(self.path).path
@@ -42,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
             file=root/p.split("/")[-1]
             return self.reply(file.read_bytes(), "image/png" if file.suffix==".png" else "image/jpeg")
         if p in ("/api/posts/feed","/api/posts/world-board"): result=dict(posts=posts,hasMore=False)
-        elif p=="/api/tea/conversations": result=dict(items=[note])
+        elif p=="/api/tea/conversations": result=dict(items=notes)
         elif p=="/api/tea/conversations/"+note["id"]: result=note
         elif p=="/api/tea/conversations/"+note["id"]+"/replies": result=dict(items=replies)
         elif p.startswith("/api/users/"):

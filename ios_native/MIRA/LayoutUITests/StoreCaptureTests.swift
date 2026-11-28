@@ -9,7 +9,6 @@ final class StoreCaptureTests: XCTestCase {
     guest.tap()
     let first = app.descendants(matching: .any).matching(identifier: "home.post.page.239fc311-20e6-4100-9000-000000000010").firstMatch
     XCTAssertTrue(first.waitForExistence(timeout: 25))
-    let second = app.descendants(matching: .any).matching(identifier: "home.post.page.239fc311-20e6-4100-9000-000000000011").firstMatch
     func capture(_ name: String) {
       RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
       let attachment = XCTAttachment(screenshot: app.screenshot())
@@ -17,31 +16,29 @@ final class StoreCaptureTests: XCTestCase {
       attachment.lifetime = .keepAlways
       add(attachment)
     }
-    capture("01-share-photos-and-videos")
     app.tabBars.buttons["Notes"].tap()
     let row = app.buttons["tea.conversation.239fc311-20e6-4100-9000-000000000020"]
-    XCTAssertTrue(row.waitForExistence(timeout: 20))
+    XCTAssertTrue(row.waitForExistence(timeout: 25))
     XCTAssertFalse(app.buttons["Activities by city"].exists)
-    row.tap()
-    let reply = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "extra pencils")).firstMatch
-    XCTAssertTrue(reply.waitForExistence(timeout: 15))
-    capture("03-see-whos-interested")
-    app.buttons["tea.detail.back"].tap()
+    capture("04-notes-feed")
+
     app.tabBars.buttons["Home"].tap()
-    for _ in 0..<4 {
-      if second.exists, second.frame.minY < app.frame.height * 0.21 { break }
-      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.77))
-      let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.33))
-      start.press(forDuration: 0.06, thenDragTo: end)
-    }
-    XCTAssertTrue(second.exists)
-    capture("02-feed-alternate")
-    let stamp = second.buttons["captro.editorialCard"].firstMatch
-    if stamp.isHittable {
-      stamp.tap()
-      let detail = app.descendants(matching: .any).matching(identifier: "post.detail.media").firstMatch
-      XCTAssertTrue(detail.waitForExistence(timeout: 10))
-    }
-    capture("02-show-what-you-make")
+    app.buttons["home.create.post"].tap()
+    let editor = app.textViews["composer.writing"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 12))
+    editor.tap()
+    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
+    editor.typeText("Trying out the colors for my next print.")
+    app.buttons["composer.gallery"].tap()
+    let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo,'")).firstMatch
+    XCTAssertTrue(photo.waitForExistence(timeout: 15))
+    let origin = app.frame.origin
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: photo.frame.midX - origin.x, dy: photo.frame.midY - origin.y)).tap()
+    let add = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Add' OR label == 'Done'")).firstMatch
+    XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+    add.tap()
+    XCTAssertTrue(app.buttons["composer.edit"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+    XCTAssertTrue(app.buttons["composer.create"].isEnabled)
+    capture("02-create-post")
   }
 }
