@@ -70,6 +70,13 @@ try {
   assert.ok(manifest.ok && (await manifest.text()).startsWith('#EXTM3U'),'Owner cannot play fixture');
   assert.ok(!storyFor(await call('/statuses',other.token)));
   assert.ok(!storyFor(await req(api+'/statuses/public')));
+  const publicStory=await call('/statuses',owner.token,'POST',{image:url,visibility:'public',media_type:'video',duration:15});
+  const guestGroups=await req(api+'/statuses/public');
+  const publicRow=guestGroups.flatMap(group=>group.statuses).find(row=>row.id===publicStory.id);
+  assert.ok(publicRow && publicRow.image!==url);
+  const guestManifest=await fetch(publicRow.image);
+  assert.ok(guestManifest.ok && (await guestManifest.text()).startsWith('#EXTM3U'));
+  console.log('PASS staging public Story: guest rail returns playable signed URL for the synthetic public fixture.');
   console.log('PASS staging private Story: publish approved fixture, owner rail and signed playback, excluded from other and guest rails.');
   return;
  }

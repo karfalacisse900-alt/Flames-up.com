@@ -18,7 +18,7 @@ with videos as (
 )
 select uid, count(*)::int as story_count,
   bool_or(restricted) as restricted,
-  count(distinct asset_id) = 1 and bool_and(owned is true) and bool_and(restricted) and
+  count(distinct asset_id) = 1 and bool_and(owned is true) and (bool_and(restricted) or not bool_or(restricted)) and
   not exists(select 1 from public.app_media_assets extra where extra.storage_provider='stream' and extra.storage_key=a.uid and
     (nullif(extra.legacy_post_id,'') is not null or extra.id not in (select b.asset_id from assets b where b.uid=a.uid))) and
   not exists(select 1 from public.app_posts p where position(a.uid in p.media::text)>0
@@ -28,6 +28,7 @@ select uid, count(*)::int as story_count,
       (position(b.asset_id in p.metadata::text)>0 or position(b.asset_id in p.media::text)>0 or position(b.asset_id in p.media_dimensions::text)>0)))
   and not exists(select 1 from public.app_messages m where position(a.uid in m.media_url)>0 or position(a.uid in m.media::text)>0)
   and not exists(select 1 from public.app_group_messages m where position(a.uid in m.media_url)>0 or position(a.uid in m.media::text)>0)
+  and not exists(select 1 from public.app_post_objects o where position(a.uid in o.public_data::text)>0)
   as exclusive
 from assets a group by uid`;
 async function inventory(){
@@ -40,16 +41,20 @@ return response.json();
 }
 const rows=await inventory();
 const creds={account:env.CLOUDFLARE_ACCOUNT_ID,token:env.CLOUDFLARE_STREAM_TOKEN || env.CLOUDFLARE_MEDIA_API_TOKEN || env.CLOUDFLARE_API_TOKEN};
-const counts={stories:0,protected:0,publicOnly:0,exclusiveUnsigned:0,ambiguous:0,providerUnconfirmed:0};
+const counts={stories:0,protected:0,publicOnly:0,sharedPublic:0,exclusiveUnsigned:0,ambiguous:0,providerUnconfirmed:0};
 for(const row of rows){
   counts.stories+=row.story_count;
-  if(!row.restricted){counts.publicOnly++;continue;}
+  if(!row.restricted){
+    counts.publicOnly++;
+    // Public Story-only videos also expire. Public media shared elsewhere must retain its original access.
+    if(!row.exclusive){counts.sharedPublic++;continue;}
+  }
   if(!row.uid){ counts.ambiguous++; continue; }
   try {
     if(await requiresSignedStoryPlayback(creds,row.uid))counts.protected++;
     else if(row.exclusive && process.argv.includes('--protect')){
       // Refresh the cross-reference check immediately before changing this one asset.
-      const fresh=(await inventory()).find(record=>record.uid===row.uid && record.restricted && record.exclusive);
+      const fresh=(await inventory()).find(record=>record.uid===row.uid && record.exclusive);
       if(!fresh){counts.ambiguous++; continue;}
       const result=await fetch(`https://api.cloudflare.com/client/v4/accounts/${creds.account}/stream/${row.uid}`,{
         method:'POST',headers:{Authorization:`Bearer ${creds.token}`,'Content-Type':'application/json'},
