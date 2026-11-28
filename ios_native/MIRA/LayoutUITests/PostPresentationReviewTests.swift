@@ -134,8 +134,10 @@ final class PostPresentationReviewTests: XCTestCase {
     app.buttons["Open Story"].tap()
     XCTAssertTrue(app.buttons["story.openStamp"].waitForExistence(timeout: 15))
     XCTAssertTrue(app.buttons["story.openStamp"].isHittable)
-    XCTAssertGreaterThanOrEqual(app.buttons["Close story"].frame.height, 44)
-    XCTAssertGreaterThanOrEqual(app.buttons["story.openStamp"].frame.height, 44)
+    for button in [app.buttons["Close story"], app.buttons["story.openStamp"]] {
+      // Accessibility converts pixel-aligned coordinates back to floating-point points.
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44 - 0.001)
+    }
     XCTAssertTrue(app.buttons["Like story"].isHittable)
     capture(app, "story-club-large-text")
     app.buttons["Close story"].tap()
