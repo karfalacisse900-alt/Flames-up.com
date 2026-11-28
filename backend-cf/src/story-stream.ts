@@ -12,7 +12,7 @@ async function streamRequest(credentials: StreamCredentials, uid: string, suffix
   const request = fetch(`https://api.cloudflare.com/client/v4/accounts/${credentials.account}/stream/${uid}${suffix}`, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${credentials.token}`, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8_000), redirect: 'error',
+    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8_000), redirect: 'manual',
   });
   const response = await request.catch(() => { throw new StoryStreamError('stream_network'); });
   if (!response.ok) throw new StoryStreamError((suffix ? 'token_http_' : 'privacy_http_') + response.status);
