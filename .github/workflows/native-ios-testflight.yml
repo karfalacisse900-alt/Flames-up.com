@@ -1,5 +1,10 @@
 name: Prepare approved Captro store draft
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      read_testflight_status:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -14,7 +19,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
+      - name: Check processed builds and internal tester availability
+        if: ${{ inputs.read_testflight_status }}
+        env:
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+        run: node scripts/app-store/testflight-status.mjs
       - name: Prepare and read back the editable iOS listing
+        if: ${{ !inputs.read_testflight_status }}
         env:
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
