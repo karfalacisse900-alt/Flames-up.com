@@ -506,11 +506,11 @@ public enum MIRANativeMediaEditorExporter {
     }
   }
 
-  public static func exportVideo(media: MIRAPickedMedia, recipe: MIRANativeEditRecipe) async throws -> MIRAPickedMedia {
+  public static func exportVideo(media: MIRAPickedMedia, recipe: MIRANativeEditRecipe, homePost: Bool = false) async throws -> MIRAPickedMedia {
     let start = DispatchTime.now()
     do {
       let edited = try await Task.detached(priority: .userInitiated) {
-        try await exportVideoDetached(media: media, recipe: recipe)
+        try await exportVideoDetached(media: media, recipe: recipe, homePost: homePost)
       }.value
       logExport(label: "video", start: start, bytes: edited.data.count)
       return edited
@@ -520,7 +520,7 @@ public enum MIRANativeMediaEditorExporter {
     }
   }
 
-  private static func exportVideoDetached(media: MIRAPickedMedia, recipe: MIRANativeEditRecipe) async throws -> MIRAPickedMedia {
+  private static func exportVideoDetached(media: MIRAPickedMedia, recipe: MIRANativeEditRecipe, homePost: Bool) async throws -> MIRAPickedMedia {
     let inputURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
     let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
     try media.data.write(to: inputURL, options: .atomic)
@@ -573,10 +573,14 @@ public enum MIRANativeMediaEditorExporter {
 
     let videoComposition = AVMutableVideoComposition()
     videoComposition.renderSize = renderSize
-    let recordedInterval = try await sourceVideoTrack.load(.minFrameDuration)
-    let fps = try await sourceVideoTrack.load(.nominalFrameRate)
-    let interval = fps.isFinite && fps > 0 ? 1 / Double(fps) : recordedInterval.seconds
-    videoComposition.frameDuration = CMTime(seconds: interval.isFinite ? max(1.0 / 30, interval) : 1.0 / 30, preferredTimescale: 60000)
+    if homePost {
+      let recordedInterval = try await sourceVideoTrack.load(.minFrameDuration)
+      let fps = try await sourceVideoTrack.load(.nominalFrameRate)
+      let interval = fps.isFinite && fps > 0 ? 1 / Double(fps) : recordedInterval.seconds
+      videoComposition.frameDuration = CMTime(seconds: interval.isFinite ? max(1.0 / 30, interval) : 1.0 / 30, preferredTimescale: 60000)
+    } else {
+      videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
+    }
     videoComposition.instructions = [instruction]
 
     if !recipe.textLayers.isEmpty {
@@ -616,7 +620,7 @@ public enum MIRANativeMediaEditorExporter {
       )
     }
 
-    guard let exportSession = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+    guard let exportSession = AVAssetExportSession(asset: composition, presetName: homePost ? AVAssetExportPreset1920x1080 : AVAssetExportPresetHighestQuality) else {
       throw MIRANativeMediaEditorError.exportFailed
     }
     exportSession.outputURL = outputURL

@@ -960,7 +960,7 @@ public struct RemoteMediaView: View {
           }
           MIRACachedImage(url: networkBudget.reducesData && prefersPreviewForDataSaver ? (resolvedPlaceholderURL ?? url) : url,
             fallbackURLs: [url] + resolvedFallbackURLs + [resolvedPlaceholderURL].compactMap { $0 },
-            maxPixelSize: min(maxPixelSize, networkBudget.imagePixelLimit),
+            maxPixelSize: networkBudget.reducesData ? min(maxPixelSize, networkBudget.imagePixelLimit) : maxPixelSize,
             allowsRetry: true, showsLoadingStatus: !plainBackground, statusRect: imageStatusRect, onLoadFailure: onMediaFailure, onImageLoaded: reportRatio) { image in
             image.resizable().aspectRatio(contentMode: contentMode)
           } placeholder: {

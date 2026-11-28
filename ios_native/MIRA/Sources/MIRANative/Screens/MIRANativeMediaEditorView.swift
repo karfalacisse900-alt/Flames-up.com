@@ -44,7 +44,7 @@ public struct MIRANativeMediaEditorView: View {
       mediaType: mediaType,
       aspectRatio: .original
     ))
-    _activePanel = State(initialValue: startWithTrim && media.kind == .video ? .trim : .crop)
+    _activePanel = State(initialValue: startWithTrim && media.kind == .video ? .trim : (mode == .post ? .adjustments : .crop))
   }
 
   public var body: some View {
@@ -518,7 +518,7 @@ public struct MIRANativeMediaEditorView: View {
   private var availableRatios: [MIRANativeEditorAspectRatio] {
     switch mode {
     case .post:
-      return [.portrait4x5, .square1x1, .portrait3x4, .landscape16x9]
+      return []
     case .story:
       return [.original, .story9x16, .portrait3x4, .portrait4x5, .portrait2x3, .square1x1, .landscape16x9]
     }
@@ -588,7 +588,7 @@ public struct MIRANativeMediaEditorView: View {
     do {
       let edited: MIRAPickedMedia
       if media.kind == .video {
-        edited = try await MIRANativeMediaEditorExporter.exportVideo(media: media, recipe: recipe)
+        edited = try await MIRANativeMediaEditorExporter.exportVideo(media: media, recipe: recipe, homePost: mode == .post)
       } else {
         edited = try await MIRANativeMediaEditorExporter.exportPhoto(media: media, recipe: recipe)
       }
