@@ -27,7 +27,7 @@ import { normalizeCreationIntent, normalizeCreationTime, compositionCharacterCou
 // Captro Cloudflare Workers API — Hono + Supabase Postgres + Cloudflare Images/R2/Stream
 // Deploy: wrangler deploy --env production --keep-vars
 import { Hono } from 'hono';
-import { requiresSignedStoryPlayback, signStoryPlayback } from './story-stream';
+import { requiresSignedStoryPlayback, signStoryPlayback, StoryStreamError } from './story-stream';
 import { allowedCloudflareDirectUploadUrl, cloudflareTusCreationHeaders } from './media-upload';
 import { cors } from 'hono/cors';
 import bcrypt from 'bcryptjs';
@@ -18520,8 +18520,10 @@ api.post('/statuses', authMiddleware, async (c) => {
           return c.json({ code: 'STORY_VIDEO_REUPLOAD_REQUIRED', detail: 'Update Captro and attach your video again to protect Story playback.' }, 409);
         }
         creatorPlayback = (await signStoryPlayback(credentials, uid, Date.parse(expiresAt))) + '/manifest/video.m3u8';
-      } catch {
-        return c.json({ code: 'STORY_PLAYBACK_UNAVAILABLE', detail: 'Video protection could not be confirmed. Try posting again.' }, 503);
+      } catch (error) {
+        const reason = error instanceof StoryStreamError ? error.code : 'stream_runtime';
+        console.warn(JSON.stringify({ event: 'story_protection_unavailable', reason }));
+        return c.json({ code: 'STORY_PLAYBACK_UNAVAILABLE', reason, detail: 'Video protection could not be confirmed. Try posting again.' }, 503);
       }
     }
   }

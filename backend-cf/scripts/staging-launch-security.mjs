@@ -9,7 +9,7 @@ assert.equal(process.env.GITHUB_ACTIONS,'true');
 const evidence=[],users=[];let worker,service,anon;
 async function req(url,init={},statuses=[200]) {
  const r=await fetch(url,{...init,signal:AbortSignal.timeout(60000)});const body=await r.json().catch(()=>null);
- if(!statuses.includes(r.status))throw Error(`${new URL(url).pathname}: HTTP ${r.status} ${String(body?.code??body?.error_code??'').slice(0,80)}`);
+ if(!statuses.includes(r.status))throw Error(`${new URL(url).pathname}: HTTP ${r.status} ${String(body?.code??body?.error_code??'').slice(0,80)} ${/^([a-z_]+)([0-9]{3})?$/.test(body?.reason??'')?body.reason:''}`);
  return body;
 }
 const management=(path,body)=>req(`https://api.supabase.com/v1/projects/${ref}/${path}`,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.SUPABASE_ACCESS_TOKEN,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})},[200,201]);
