@@ -10,7 +10,9 @@ final class MediaWritingTests: XCTestCase {
     let format = app.segmentedControls["post.crop.format"]
     app.buttons["Crop"].tap()
     XCTAssertTrue(format.waitForExistence(timeout: 10))
-    XCTAssertTrue(format.buttons["4:5"].isSelected, "Tall source defaults to the supported 4:5 crop")
+    XCTAssertTrue(format.buttons["Original"].isSelected, "An untouched portrait keeps its original framing")
+    format.buttons["4:5"].tap()
+    XCTAssertTrue(format.buttons["4:5"].isSelected)
     let canvas = app.descendants(matching: .any)["post.crop.preview"].firstMatch
     XCTAssertTrue(canvas.exists)
     canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
