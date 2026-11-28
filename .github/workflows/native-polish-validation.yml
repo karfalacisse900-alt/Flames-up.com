@@ -5,7 +5,7 @@ permissions:
 jobs:
   capture:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v6
       - run: brew install xcodegen
@@ -19,7 +19,7 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl ui "$device" appearance light
           xcrun simctl status_bar "$device" override --time '9:41' --batteryState discharging --batteryLevel 100
-          xcrun simctl addmedia "$device" scripts/store-capture/still-life.jpg
+          xcrun simctl addmedia "$device" scripts/store-capture/still-life.jpg scripts/store-capture/portrait.mp4
           cd "$RUNNER_TEMP"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=StoreCapture-Private-Test-Root -keyout ca.key -out ca.pem >/dev/null 2>&1
           openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout host.key -out host.csr >/dev/null 2>&1

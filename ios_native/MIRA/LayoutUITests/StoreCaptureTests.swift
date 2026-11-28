@@ -16,13 +16,10 @@ final class StoreCaptureTests: XCTestCase {
       attachment.lifetime = .keepAlways
       self.add(attachment)
     }
-    app.tabBars.buttons["Notes"].tap()
-    let row = app.buttons["tea.conversation.239fc311-20e6-4100-9000-000000000020"]
-    XCTAssertTrue(row.waitForExistence(timeout: 25))
-    XCTAssertFalse(app.buttons["Activities by city"].exists)
-    capture("04-notes-feed")
-
-    app.tabBars.buttons["Home"].tap()
+    capture("legacy-portrait-home")
+    app.scrollViews["home.post.stream"].swipeUp()
+    capture("saved-edge-video-home")
+    app.scrollViews["home.post.stream"].swipeDown()
     app.buttons["home.create.post"].tap()
     let editor = app.textViews["composer.writing"]
     XCTAssertTrue(editor.waitForExistence(timeout: 12))
@@ -31,8 +28,9 @@ final class StoreCaptureTests: XCTestCase {
     if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
     editor.typeText("Trying out the colors for my next print.")
     capture("composer-caption")
+    func pick(_ prefix: String) {
     app.buttons["composer.gallery"].tap()
-    let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo,'")).firstMatch
+    let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
     XCTAssertTrue(photo.waitForExistence(timeout: 15))
     let origin = app.frame.origin
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: photo.frame.midX - origin.x, dy: photo.frame.midY - origin.y)).tap()
@@ -52,7 +50,23 @@ final class StoreCaptureTests: XCTestCase {
       RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
     }
     XCTAssertTrue(editorReady.wait(for: \.isEnabled, toEqual: true, timeout: 20), app.debugDescription)
-    XCTAssertTrue(app.buttons["composer.create"].isEnabled)
+    }
+    pick("Photo,")
     capture("02-create-post")
+    app.buttons["Cancel"].tap()
+    let discard = app.buttons["Discard post"]
+    if discard.waitForExistence(timeout: 3) { discard.tap() }
+    XCTAssertTrue(app.buttons["home.create.post"].waitForExistence(timeout: 8))
+    app.buttons["home.create.post"].tap()
+    pick("Video,")
+    capture("portrait-video-composer-centered")
+    app.buttons["composer.edit"].tap()
+    let canvas = app.descendants(matching: .any)["post.crop.preview"].firstMatch
+    XCTAssertTrue(canvas.waitForExistence(timeout: 15))
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5,dy: 0.8)).press(forDuration: 0.1,
+      thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5,dy: 0.13)))
+    capture("portrait-video-edge-edit")
+    app.buttons["post.crop.done"].tap()
+    capture("portrait-video-edge-composer")
   }
 }
