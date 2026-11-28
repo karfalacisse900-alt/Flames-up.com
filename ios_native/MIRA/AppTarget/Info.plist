@@ -24,6 +24,12 @@
   <string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key>
   <string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>LSApplicationQueriesSchemes</key>
+  <array>
+    <string>tiktokopensdk</string>
+    <string>snssdk1233</string>
+    <string>snssdk1180</string>
+  </array>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

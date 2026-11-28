@@ -1,128 +1,218 @@
 import SwiftUI
+import TikTokOpenAuthSDK
+import TikTokOpenSDKCore
 
-struct CaptroBadgeApplication: Decodable {
-  let status: String
-  let displayName: String
-  let reason: String
+private struct CaptroBadgeApplication: Decodable {
+  let status, displayName, reviewerMessage: String
   let links: [String]
-  let reviewerMessage: String
   let version: Int
+}
+private struct BadgeProvider: Decodable {
+  let clientKey, redirectUri: String
 }
 private struct CaptroBadgeState: Decodable {
   let application: CaptroBadgeApplication?
   let isVerified: Bool
+  let profileName: String?
+  let tiktok: BadgeProvider?
 }
 private struct CaptroBadgeRequest: Encodable {
   let id: String
   let version: Int
   let displayName, reason: String
   let links: [String]
+  let tiktokProof: String?
+}
+private struct ConnectedProfile: Decodable {
+  let handle, profileUrl, proof: String
 }
 
 @MainActor struct CaptroVerificationView: View {
+  static let returnURL = "https://captro-site.pages.dev/verification/tiktok/return"
+  static func handleReturn(_ url: URL) -> Bool {
+    guard url.scheme == "https", url.host == "captro-site.pages.dev", url.path == "/verification/tiktok/return" else { return false }
+    _ = TikTokURLHandler.handleOpenURL(url)
+    return true
+  }
   let api: MIRAAPIClient
   @State private var state: CaptroBadgeState?
-  @State private var name = ""
-  @State private var reason = ""
-  @State private var links = ""
+  @State private var profileName = ""
+  @State private var link = ""
+  @State private var enteringLink = false
+  @State private var connected: ConnectedProfile?
+  @State private var auth: TikTokAuthRequest?
   @State private var busy = false
   @State private var error: String?
-  @State private var confirmed = false
   @State private var pending: CaptroBadgeRequest?
+  @State private var owner: String?
+
+  private var provider: BadgeProvider? {
+    guard let value = state?.tiktok, value.redirectUri == Self.returnURL,
+          Bundle.main.object(forInfoDictionaryKey: "TikTokClientKey") as? String == value.clientKey,
+          Bundle.main.object(forInfoDictionaryKey: "CaptroBadgeReturnURL") as? String == Self.returnURL else { return nil }
+    return value
+  }
   private var editable: Bool {
     guard let state else { return false }
     return !state.isVerified && !["under_review","approved"].contains(state.application?.status ?? "")
   }
-  private var parsedLinks: [String] { links.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
-  private var valid: Bool {
-    !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.count <= 120 &&
-    reason.trimmingCharacters(in: .whitespacesAndNewlines).count >= 10 && reason.count <= 1500 &&
-    parsedLinks.count <= 3 && parsedLinks.allSatisfy { CaptroTeaLink($0) != nil }
-  }
-  var body: some View {
-    Form {
-      Section {
-        Text("Apply for a verified account badge. Captro reviews each application. Approval does not enable payments or professional features.")
-          .font(.subheadline)
-        Text("Your application and review messages are private. Only the approved badge is public on your profile, posts and replies.")
-          .font(.footnote).foregroundStyle(.secondary)
-      }
-      if let state {
-        Section("Status") {
-          HStack {
-            Text(state.isVerified ? "Approved" : statusName(state.application?.status))
-            CaptroVerifiedBadge(verified: state.isVerified)
-          }
-          if let message = state.application?.reviewerMessage, !message.isEmpty { Text(message).font(.subheadline) }
-        }
-        if editable {
-          Section("Application") {
-            TextField("Public name or business name", text: $name)
-              .accessibilityIdentifier("verification.name")
-            TextField("Tell reviewers who you are and why this account should be verified", text: $reason, axis: .vertical).lineLimit(3...8)
-              .accessibilityIdentifier("verification.reason")
-            TextField("Supporting HTTPS links (optional, one per line)", text: $links, axis: .vertical)
-              .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(2...4)
-            Text("Up to three links. Do not send passwords, banking information or identity documents here.").font(.footnote).foregroundStyle(.secondary)
-          }.disabled(busy || pending != nil)
-          Button(pending == nil ? "Submit application" : "Retry submission") { Task { await submit() } }
-            .disabled(busy || (!valid && pending == nil))
-        }
-      } else if busy { ProgressView("Loading verification") }
-      if confirmed { Text("Application received. Your account stays unchanged while it is reviewed.").font(.subheadline) }
-      if let error {
-        Section {
-          Text(error).foregroundStyle(.secondary)
-          if pending == nil { Button("Retry") { Task { await load() } }.disabled(busy) }
-        }
-      }
-    }.navigationTitle("Account verification").navigationBarTitleDisplayMode(.inline)
-      .scrollContentBackground(.hidden).background(MIRATheme.Color.appBackground)
-      .task { await load() }
-      .refreshable { await load() }
-  }
-  private func statusName(_ status: String?) -> String {
-    switch status {
+  private var showLink: Bool { enteringLink || provider == nil }
+  private var linkURL: URL? { CaptroTeaLink(link.trimmingCharacters(in:.whitespacesAndNewlines))?.url }
+  private var status: String {
+    if state?.isVerified == true { return "Approved" }
+    switch state?.application?.status {
     case "under_review": return "Under review"
-    case "needs_changes": return "Needs changes"
-    case "declined": return "Declined"
-    case "revoked": return "Badge removed"
     case "approved": return "Approved"
-    default: return "Not submitted"
+    case "needs_changes": return "More info needed"
+    case "declined": return "Not approved"
+    case "revoked": return "Badge removed"
+    default: return ""
     }
   }
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        Text(connected != nil ? "Review your request" : editable || state == nil ? "Request a badge" : status)
+          .font(.title.bold())
+        if !status.isEmpty && editable { Text(status).font(.headline) }
+        if let message = state?.application?.reviewerMessage, !message.isEmpty { Text(message) }
+        if editable {
+          Text(connected != nil ? "Confirm this is the profile you want us to review." : showLink
+               ? "Share a public link to your profile or work." : "Connect your TikTok profile so we can confirm you manage it.")
+            .foregroundStyle(.secondary)
+          Divider()
+          if let connected {
+            HStack {
+              VStack(alignment: .leading) {
+                Text("TikTok account connected").font(.headline)
+                Text("@" + connected.handle).foregroundStyle(.secondary)
+              }
+              Spacer()
+              Button("Change") { self.connected = nil; startConnection() }
+                .disabled(busy || pending != nil)
+            }
+          } else {
+            LabeledContent("Profile name", value: profileName)
+            if showLink {
+              TextField("https://", text: $link).keyboardType(.URL).textInputAutocapitalization(.never)
+                .autocorrectionDisabled().accessibilityLabel("Public profile or work link")
+                .accessibilityIdentifier("verification.link").disabled(busy || pending != nil)
+            }
+          }
+          Divider()
+          Label("Your request is private.", systemImage: "lock").foregroundStyle(.secondary)
+        }
+        if let error { Text(error).foregroundStyle(.secondary).accessibilityIdentifier("verification.error") }
+        if state == nil {
+          if busy { ProgressView() } else { Button("Retry") { Task { await load() } } }
+        }
+      }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
+    }
+    .safeAreaInset(edge:.bottom) {
+      if editable {
+        VStack(spacing: 8) {
+          Button {
+            if showLink || connected != nil { Task { await submit() } } else { startConnection() }
+          } label: {
+            Text(pending != nil ? "Retry request" : connected != nil || showLink ? "Send request" : "Connect TikTok")
+              .font(.headline).frame(maxWidth:.infinity,minHeight:48)
+          }.buttonStyle(.borderedProminent).tint(.primary)
+            .disabled(busy || (showLink && connected == nil && linkURL == nil) || profileName.isEmpty)
+          if provider != nil && connected == nil {
+            Button(showLink ? "Connect TikTok instead" : "Use a public link instead") {
+              cancelConnection()
+              enteringLink.toggle(); error = nil
+            }.frame(minHeight:44).disabled(pending != nil || (busy && auth == nil))
+          }
+        }.padding(.horizontal,20).padding(.vertical,8).background(MIRATheme.Color.appBackground)
+      }
+    }
+    .background(MIRATheme.Color.appBackground).navigationTitle("Account verification").navigationBarTitleDisplayMode(.inline)
+    .task(id: api.presentationScope) {
+      cancelConnection(); state = nil; pending = nil; connected = nil; link = ""; profileName = ""; enteringLink = false
+      owner = api.presentationScope; await load()
+    }
+    .onDisappear { cancelConnection() }
+  }
+  private func cancelConnection() {
+    if let auth { TikTokAPI.remove(requestID: auth.requestID); self.auth = nil; busy = false }
+  }
   private func load() async {
-    guard !busy else { return }
-    busy = true; error = nil
     let scope = api.presentationScope
-    defer { busy = false }
+    busy = true; error = nil
+    defer { if scope == api.presentationScope { busy = false } }
     do {
       let result: CaptroBadgeState = try await api.getFresh("/verification/me")
-      guard scope == api.presentationScope, !Task.isCancelled else { return }
-      if state == nil, let application = result.application {
-        name = application.displayName; reason = application.reason; links = application.links.joined(separator: "\n")
+      var name = result.profileName ?? result.application?.displayName
+      if name?.isEmpty != false {
+        let user: MIRAUser = try await api.getFresh("/auth/me")
+        name = user.fullName?.isEmpty == false ? user.fullName : user.displayName
       }
-      state = result
-    } catch { self.error = "Could not load verification. Try again." }
+      guard scope == api.presentationScope, !Task.isCancelled else { return }
+      state = result; profileName = name ?? ""
+      if link.isEmpty { link = result.application?.links.first ?? "" }
+    } catch { if scope == api.presentationScope { error = "Couldn’t load verification. Try again." } }
+  }
+  private func startConnection() {
+    guard let provider, !busy, owner == api.presentationScope else { return }
+    connected = nil; error = nil; busy = true
+    let scope = api.presentationScope
+    let request = TikTokAuthRequest(scopes:["user.info.basic","user.info.profile"],redirectURI:provider.redirectUri)
+    auth = request
+    Task {
+      do {
+        struct Start: Decodable { let state: String }
+        let result: Start = try await api.post("/verification/tiktok/start",body:["challenge":request.pkce.codeChallenge])
+        guard auth === request, scope == api.presentationScope else { return }
+        request.state = result.state
+        let opened = request.send { response in
+          Task { @MainActor in
+            guard auth === request, scope == api.presentationScope else { return }
+            guard let response = response as? TikTokAuthResponse, response.errorCode == .noError,
+                  response.state == result.state, let code = response.authCode, !code.isEmpty else {
+              cancelConnection(); error = "TikTok wasn’t connected. Try again or use a public link."; return
+            }
+            do {
+              let profile: ConnectedProfile = try await api.post("/verification/tiktok/finish",
+                body:["state":result.state,"code":code,"verifier":request.pkce.codeVerifier])
+              guard auth === request, scope == api.presentationScope else { return }
+              connected = profile; cancelConnection()
+            } catch {
+              guard auth === request, scope == api.presentationScope else { return }
+              cancelConnection(); error = "Couldn’t confirm the TikTok profile. Try again or use a public link."
+            }
+          }
+        }
+        if !opened { cancelConnection(); error = "Couldn’t open TikTok. Try again or use a public link." }
+      } catch {
+        guard auth === request, scope == api.presentationScope else { return }
+        cancelConnection(); error = "Couldn’t start the connection. Try again or use a public link."
+      }
+    }
   }
   private func submit() async {
-    guard !busy, editable, valid || pending != nil else { return }
-    if pending == nil { pending = .init(id: UUID().uuidString, version: state?.application?.version ?? 0, displayName: name, reason: reason, links: parsedLinks) }
+    guard editable, !busy, owner == api.presentationScope else { return }
+    let scope = api.presentationScope
+    if pending == nil {
+      guard let url = connected?.profileUrl ?? linkURL?.absoluteString else { return }
+      pending = .init(id: UUID().uuidString,version:state?.application?.version ?? 0,displayName:profileName,
+        reason:"Public profile submitted for review.",links:[url],tiktokProof:connected?.proof)
+    }
     guard let request = pending else { return }
     busy = true; error = nil
-    let scope = api.presentationScope
     do {
       struct Result: Decodable { let ok: Bool }
-      let result: Result = try await api.post("/verification/apply", body: request)
-      guard scope == api.presentationScope else { busy = false; return }
+      let result: Result = try await api.post("/verification/apply",body:request)
+      guard scope == api.presentationScope else { return }
       guard result.ok else { throw MIRAAPIError.emptyResponse }
-      pending = nil; confirmed = true; busy = false
-      await load()
+      pending = nil; connected = nil; state = nil; await load()
     } catch {
-      if case MIRAAPIError.server(let status, _, let detail) = error, [400,403,409].contains(status) {
-        pending = nil; self.error = detail ?? "Refresh your application and try again."
-      } else { self.error = "Submission was not confirmed. Retry safely to check or send the same application." }
+      guard scope == api.presentationScope else { return }
       busy = false
+      if case MIRAAPIError.server(let status,_,_) = error, [400,403,409].contains(status) {
+        pending = nil; connected = nil; await load()
+        if editable { self.error = "Check your link or reconnect your profile before sending again." }
+      } else { self.error = "Submission wasn’t confirmed. Retry to send the same request." }
     }
   }
 }

@@ -4,6 +4,7 @@
       {
         "appIDs": ["56C9MBK53P.com.captro.app"],
         "components": [
+          { "/": "/verification/tiktok/return", "comment": "Return to the pending badge application." },
           { "/": "/tea-invite/*", "comment": "Invitation capability only; the API validates membership and admission separately." },
           {
             "/": "/support-creator/return",

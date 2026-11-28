@@ -343,7 +343,11 @@ public struct MIRANativeRootView: View {
       guard let token = notification.object as? String else { return }
       registerPushToken(token)
     }
+    .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+      if let url = activity.webpageURL { _ = CaptroVerificationView.handleReturn(url) }
+    }
     .onOpenURL { url in
+      if CaptroVerificationView.handleReturn(url) { return }
       if CaptroSettingsLink.matches(url) || CaptroSupportPolicy.returnPurchase(url) != nil {
         profileLink = nil
         teaInvite = nil

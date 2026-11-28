@@ -1,3 +1,4 @@
+import { badgeTikTokConfig, startBadgeConnection, finishBadgeConnection, verifiedBadgeEvidence } from './tiktok-badge.ts';
 import { discussionLinks, DiscussionInputError } from './tea-conversations.ts';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function badgeInput(action: string, value: any) {
@@ -31,11 +32,31 @@ export function mountAccountBadges(api:any,d:Deps) {
     const actor=d.actor(c);
     const [rows,users]=await Promise.all([
       d.query(c,'app_badge_applications',{filters:{user_id:d.eq(actor)},limit:1}),
-      d.query(c,'app_users',{select:'is_verified',filters:{id:d.eq(actor)},limit:1})]);
-    return c.json({application:safe(rows[0]),is_verified:users[0]?.is_verified===true});
+      d.query(c,'app_users',{select:'is_verified,full_name,username',filters:{id:d.eq(actor)},limit:1})]);
+    const config=badgeTikTokConfig(c.env);
+    return c.json({application:safe(rows[0]),is_verified:users[0]?.is_verified===true,
+      profile_name:users[0]?.full_name||users[0]?.username,
+      tiktok:config ? {client_key:config.key,redirect_uri:config.redirect} : null});
   }));
+  for (const step of ['start','finish'] as const) {
+    api.post('/verification/tiktok/'+step,d.auth,wrap(async(c:any)=>{
+      const config=badgeTikTokConfig(c.env);
+      if(!config) return c.json({detail:'TikTok connection is unavailable.'},503);
+      const value=await c.req.json(), actor=d.actor(c);
+      return c.json(step==='start' ? await startBadgeConnection(config,actor,value?.challenge)
+        : await finishBadgeConnection(config,actor,value));
+    }));
+  }
   api.post('/verification/apply',d.auth,wrap(async(c:any)=>{
-    const {id,...data}=badgeInput('submit',await c.req.json());
+    const {tiktok_proof:proof,...input}=await c.req.json();
+    const {id,...validated}=badgeInput('submit',input);
+    let data:Record<string,unknown>={...validated,evidence:{method:'applicant_supplied'}};
+    if(proof!==undefined) {
+      const config=badgeTikTokConfig(c.env);
+      if(!config) return c.json({detail:'Use a public link to apply.'},400);
+      const evidence=await verifiedBadgeEvidence(config,d.actor(c),proof);
+      data={...validated,reason:'Connected TikTok profile submitted for review.',links:[evidence.url],evidence};
+    }
     return c.json(await d.rpc(c,'captro_badge_mutate',{p_actor:d.actor(c),p_target:d.actor(c),p_action:'submit',p_id:id,p_data:data}));
   }));
   api.get('/admin/verification',d.auth,wrap(async(c:any)=>{

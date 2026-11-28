@@ -11,6 +11,7 @@ let package = Package(
     .library(name: "MIRACoreCpp", targets: ["MIRACoreCpp"])
   ],
   dependencies: [
+    .package(url: "https://github.com/tiktok/tiktok-opensdk-ios.git", exact: "2.5.0"),
     .package(url: "https://github.com/google/GoogleSignIn-iOS.git", exact: "9.1.0"),
     .package(url: "https://github.com/stripe/stripe-ios.git", exact: "26.9.0"),
     .package(url: "https://github.com/supabase/supabase-swift.git", exact: "2.49.0")
@@ -24,6 +25,8 @@ let package = Package(
       name: "MIRANative",
       dependencies: [
         "MIRACoreCpp",
+        .product(name: "TikTokOpenAuthSDK", package: "tiktok-opensdk-ios"),
+        .product(name: "TikTokOpenSDKCore", package: "tiktok-opensdk-ios"),
         .product(name: "GoogleSignIn", package: "GoogleSignIn-iOS"),
         .product(name: "StripeConnect", package: "stripe-ios"),
         .product(name: "StripeIdentity", package: "stripe-ios"),

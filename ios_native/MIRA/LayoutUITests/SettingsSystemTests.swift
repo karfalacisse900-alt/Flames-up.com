@@ -124,14 +124,12 @@ final class SettingsSystemTests: XCTestCase {
     let app = launch(["--captro-quality-settings"])
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15))
     tapRow("Verification badge", app: app)
-    let name = app.textFields["verification.name"]
-    XCTAssertTrue(name.waitForExistence(timeout: 8))
-    name.tap()
-    name.typeText("Test Creator")
-    let reason = app.descendants(matching: .any).matching(identifier: "verification.reason").firstMatch
-    reason.tap()
-    reason.typeText("This account publishes my original work.")
-    tapRow("Submit application", app: app)
+    let link = app.textFields["verification.link"]
+    XCTAssertTrue(link.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["Connect TikTok"].exists)
+    XCTAssertFalse(app.buttons["Send request"].isEnabled)
+    link.tap(); link.typeText("https://example.com/portfolio")
+    tapRow("Send request", app: app)
     XCTAssertTrue(app.staticTexts["Under review"].waitForExistence(timeout: 8))
   }
 

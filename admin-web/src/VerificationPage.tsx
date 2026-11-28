@@ -3,7 +3,7 @@ import { request } from "./api";
 import { safePreviewURL } from "./console-state";
 import "./professional.css";
 type Application = {user_id:string;display_name:string;reason:string;links:string[];status:string;version:number;reviewer_message:string};
-type Detail = {application:Application|null;history:{id:string;actor_id:string;action:string;created_at:string;request:{data:{message?:string;note?:string}}}[]};
+type Detail = {application:Application|null;history:{id:string;actor_id:string;action:string;created_at:string;request:{data:{message?:string;note?:string;evidence?:{method:string;handle?:string}}}}[]};
 const label=(s:string)=>s.replaceAll("_"," ");
 export function VerificationPage({token,canWrite}:{token:string;canWrite:boolean}) {
   const [status,setStatus]=useState("under_review"),[offset,setOffset]=useState(0),[next,setNext]=useState<number|null>(null);
@@ -18,6 +18,7 @@ export function VerificationPage({token,canWrite}:{token:string;canWrite:boolean
   useEffect(()=>{let alive=true;setDetail(undefined);setDetailError("");setAction("");setMessage("");setNote("");
     if(selected) request<Detail>(`/admin/verification/${encodeURIComponent(selected)}`,token).then(r=>{if(alive)setDetail(r);}).catch(e=>{if(alive)setDetailError(e.message);});
     return()=>{alive=false;};},[token,selected,refresh]);
+  const proof=detail?.history.find(item=>item.action==="submit")?.request.data.evidence;
   async function decide(){
     if(busy||!detail?.application||!selected||!action)return;
     const data={version:detail.application.version,message,note},key=JSON.stringify([selected,action,data]);
@@ -37,7 +38,7 @@ export function VerificationPage({token,canWrite}:{token:string;canWrite:boolean
     <section className="console-panel professional-panel" aria-label="Verification application">
       {detailError&&<p role="alert">{detailError}<button disabled={busy} onClick={()=>setRefresh(x=>x+1)}>Reload application</button></p>}
       {!selected?<p>Select an application.</p>:!detail?<p role="status">Loading application…</p>:!detail.application?<p>Application no longer available.</p>:<>
-        <h2>{detail.application.display_name}</h2><p>{detail.application.reason}</p>
+        <h2>{detail.application.display_name}</h2><p>{proof?.method==="tiktok_connected" ? "Connected through TikTok · @"+proof.handle : "Applicant-supplied evidence"}</p><p>{detail.application.reason}</p>
         <ul>{detail.application.links.map(url=><li key={url}><a href={safePreviewURL(url)} target="_blank" rel="noopener noreferrer">{url}</a></li>)}</ul>
         <p>Status: {label(detail.application.status)}</p>{detail.application.reviewer_message&&<p>Applicant message: {detail.application.reviewer_message}</p>}
         {canWrite&&["under_review","approved"].includes(detail.application.status)&&<fieldset disabled={busy}>
