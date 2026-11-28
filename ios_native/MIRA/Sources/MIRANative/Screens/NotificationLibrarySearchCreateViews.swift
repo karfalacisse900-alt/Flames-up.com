@@ -1068,7 +1068,15 @@ public struct CreatePostNativeView: View {
   }
   private var mediaItems: [MIRAPickedMedia] {
     get { draft.mediaItems }
-    nonmutating set { draft.mediaItems = newValue }
+    nonmutating set {
+      guard activityType == nil else { draft.mediaItems = newValue; return }
+      let ratio = newValue.first?.postFraming?.displayAspectRatio
+      draft.mediaItems = newValue.map { item in
+        var item = item
+        item.postFraming = item.postFraming?.homeFrame(albumRatio: ratio)
+        return item
+      }
+    }
   }
   @State private var pickerItems: [PhotosPickerItem] = []
   @State private var pendingFramingItems: [MIRAPickedMedia] = []
@@ -1544,7 +1552,7 @@ public struct CreatePostNativeView: View {
               .background(.black.opacity(0.65), in: Capsule()).padding(8).allowsHitTesting(false)
           }
         }
-    }.aspectRatio(1.9, contentMode: .fit).accessibilityIdentifier("composer.preview")
+    }.aspectRatio(activityType == nil ? (mediaItems.first?.postFraming?.displayAspectRatio ?? 0.8) : 1.9, contentMode: .fit).accessibilityIdentifier("composer.preview")
   }
 
   private var nameLabel: String { selectedStampKind == .deal ? "Deal title" : selectedStampKind.displayName + " name" }

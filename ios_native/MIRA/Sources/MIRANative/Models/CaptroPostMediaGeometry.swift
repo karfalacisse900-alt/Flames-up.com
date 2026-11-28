@@ -19,10 +19,9 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
   public static let ratios: [Double] = [0.8, 1, 0.75, 16.0 / 9]
   public static func selectedRatio(for source: Double) -> Double {
     guard source.isFinite, source > 0 else { return 0.8 }
-    if source < 0.75 - 0.01 { return 0.8 }
-    // A 4:3 source is equidistant in log-space: retain landscape orientation.
-    if abs(source - 4.0 / 3) < 0.00001 { return 16.0 / 9 }
-    return ratios.min { abs(log($0 / source)) < abs(log($1 / source)) } ?? 0.8
+    // Allow for one-pixel rounding in oriented camera dimensions.
+    if let match = ratios.first(where: { abs($0 - source) / $0 <= 0.002 }) { return match }
+    return source > 1 ? 16.0 / 9 : 0.8
   }
   public init(sourceAspectRatio: Double, displayAspectRatio: Double? = nil, cropX: Double = 0.5, cropY: Double = 0.5) {
     self.sourceAspectRatio = sourceAspectRatio.isFinite && sourceAspectRatio > 0 ? sourceAspectRatio : 0.8
@@ -35,6 +34,19 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
     result.version = 2
     result.displayAspectRatio = result.sourceAspectRatio
     return result
+  }
+
+  func homeFrame(albumRatio: Double? = nil) -> Self {
+    var frame = self
+    frame.version = 1
+    frame.displayAspectRatio = Self.selectedRatio(for: albumRatio ?? displayAspectRatio)
+    return frame
+  }
+
+  var feedPixelTarget: CGFloat {
+    if displayAspectRatio == 1 { return 1080 }
+    if displayAspectRatio == 0.75 { return 1440 }
+    return displayAspectRatio > 1 ? 1920 : 1350
   }
 
   public func viewport(in size: CGSize, isVideo: Bool) -> CGSize {
@@ -65,6 +77,11 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
 }
 
 extension MIRAPost {
+  func homeMediaGeometry(at index: Int) -> CaptroPostMediaGeometry {
+    let cover = mediaGeometry(at: 0)
+    return (index == 0 ? cover : mediaGeometry(at: index)).homeFrame(albumRatio: cover.displayAspectRatio)
+  }
+
   /// All carousel slides share the selected post format; each retains its own
   /// source geometry and focal position. Details uses this same contract.
   public func mediaGeometry(at index: Int) -> CaptroPostMediaGeometry {

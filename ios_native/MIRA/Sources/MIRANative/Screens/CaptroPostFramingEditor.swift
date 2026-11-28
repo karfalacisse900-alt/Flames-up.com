@@ -100,11 +100,8 @@ struct CaptroPostFramingEditor: View {
               }.font(.subheadline).labelStyle(.iconOnly).frame(minHeight: 44)
               if showingCrop {
               Picker("Post format", selection: Binding(get: { geometry.displayAspectRatio }, set: { ratio in
-                items[selected].postFraming?.displayAspectRatio = ratio
+                for index in items.indices { items[index].postFraming?.displayAspectRatio = ratio }
               })) {
-                if items[selected].kind == .image && !CaptroPostMediaGeometry.ratios.contains(geometry.sourceAspectRatio) {
-                  Text("Original").tag(geometry.sourceAspectRatio)
-                }
                 Text("4:5").tag(0.8); Text("1:1").tag(1.0); Text("3:4").tag(0.75); Text("16:9").tag(16.0 / 9)
               }.pickerStyle(.segmented).accessibilityIdentifier("post.crop.format")
               Text("Drag to frame. Your original stays unchanged.")
@@ -184,6 +181,7 @@ struct CaptroPostFramingEditor: View {
                  source.kind == .video || prepared.postFraming?.sourceAspectRatio == prior.sourceAspectRatio {
                 prepared.postFraming = prior
               }
+              prepared.postFraming = prepared.postFraming?.homeFrame(albumRatio: source.postFraming?.displayAspectRatio)
               prepared.mediaWriting = source.mediaWriting
               if !originals.contains(source) { originals.append(source) }
               items[index] = prepared
@@ -200,6 +198,11 @@ struct CaptroPostFramingEditor: View {
       guard !prepared.isEmpty, prepared.allSatisfy({ $0.sourceDimension?.originalAspectRatio != nil }) else {
         failure = "Couldn’t read this media’s dimensions. Cancel and select it again."
         return
+      }
+      let albumRatio = prepared.first?.postFraming?.displayAspectRatio
+      for index in prepared.indices {
+        let frame = prepared[index].postFraming?.homeFrame(albumRatio: albumRatio)
+        prepared[index].postFraming = frame
       }
       items = prepared; ready = true
     }

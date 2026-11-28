@@ -315,10 +315,11 @@ struct CaptroMediaPager: View {
     let shouldPlay = isVideo && isVideoActive && !isVideoPaused && !showsSound &&
       (showsCoverMediaOnly || mediaURLs.count == 1 ||
         (selectedMediaIndex == index && abs(geometry.frame(in: .named(pagerSpace)).minX) <= 1))
-    CaptroPostMediaView(url: url, geometry: post.mediaGeometry(at: index), size: geometry.size,
+    CaptroPostMediaView(url: url, geometry: post.homeMediaGeometry(at: index), size: geometry.size,
       isVideo: isVideo, placeholderURL: isVideo ? mediaPlaceholderURL(for: index, mediaURL: url) : nil,
       shouldPlay: shouldPlay,
       muted: post.suppressesOriginalAudio || isVideoMuted, writing: post.mediaWriting(at: index), caption: post.caption ?? post.content,
+      maxPixelSize: post.homeMediaGeometry(at: index).feedPixelTarget,
       imageDelivery: post.imageDelivery(at: index, dataSaver: false),
       preparedPreview: previews[MIRAPost.mediaIdentity(url)],
       onDecodedPreview: { image in
@@ -353,7 +354,7 @@ struct CaptroMediaPager: View {
     let floor: CGFloat = mediaURLs.contains(where: \.isVideoURL) ? 64 : 0
     // Keep published writing fixed. Move only the stamp/real continuation, not
     // the image or artwork, if the creator deliberately chose a low position.
-    let bottom = post.mediaWriting(at: 0).map { post.mediaGeometry(at: 0).applying(to: $0).textRect(in: size, fill: true).maxY } ?? 0
+    let bottom = post.mediaWriting(at: 0).map { post.homeMediaGeometry(at: 0).applying(to: $0).textRect(in: size, fill: true).maxY } ?? 0
     return max(floor, bottom > 0 ? bottom + (mediaURLs.contains(where: { $0.isVideoURL }) ? 64 : 12) : 0)
   }
 
@@ -468,7 +469,8 @@ struct CaptroMediaPager: View {
     // Speculation may be cancelled/denied. Once the slide is due it is a visible
     // request and uses the same bounded pipeline and variants as its renderer.
     let priority: MIRAImageLoadAdmission.Priority = request.due ? .visible : .prefetch
-    let fullPixels = min(MIRAMediaSizing.feedTargetHeight, budget.imagePixelLimit)
+    let target = post.homeMediaGeometry(at: index).feedPixelTarget
+    let fullPixels = budget.reducesData ? min(target, budget.imagePixelLimit) : target
     func image(_ path: String?, pixels: CGFloat) async throws -> UIImage? {
       guard !Task.isCancelled, let path, let url = URL(string: path) else { return nil }
       switch await MIRAImageLoadPipeline.shared.outcome(for: url, maxPixelSize: pixels,
