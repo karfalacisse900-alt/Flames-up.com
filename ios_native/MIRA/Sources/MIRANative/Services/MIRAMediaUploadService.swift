@@ -170,6 +170,15 @@ public struct MIRAPickedMedia: Hashable {
 public enum MIRAMediaUploadTarget: Hashable {
   case general
   case feedPost
+  case story
+
+  var videoUploadContext: String? {
+    switch self {
+    case .general: return nil
+    case .feedPost: return "home_post"
+    case .story: return "story"
+    }
+  }
 }
 
 public struct MIRAMediaUploadResult: Hashable {
@@ -339,7 +348,7 @@ public final class MIRAMediaUploadService {
             height: actualHeight,
             durationSeconds: durationSeconds,
             resumable: mediaType == "video" ? true : nil,
-            uploadContext: target == .feedPost ? "home_post" : nil
+            uploadContext: mediaType == "video" ? target.videoUploadContext : (target == .feedPost ? "home_post" : nil)
           )
         )
         if intent.uploadMethod == "cloudflare_stream_tus" {
