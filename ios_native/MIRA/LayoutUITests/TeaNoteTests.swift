@@ -8,6 +8,12 @@ final class TeaNoteTests: XCTestCase {
     XCTAssertTrue(app.buttons[id("tea.conversation.",101)].waitForExistence(timeout:10))
     return app
   }
+  private func openNewNote(_ app: XCUIApplication) {
+    app.buttons["tea.compose"].tap()
+    let write = app.buttons["Write a Note"]
+    XCTAssertTrue(write.waitForExistence(timeout: 8))
+    write.tap()
+  }
   private func id(_ prefix: String, _ number: Int) -> String { prefix + "00000000-0000-4000-8000-" + String(format:"%012d",number) }
   private func shot(_ name: String, _ app: XCUIApplication) {
     let item = XCTAttachment(screenshot:app.screenshot()); item.name = name; item.lifetime = .keepAlways; add(item)
@@ -46,7 +52,7 @@ final class TeaNoteTests: XCTestCase {
   }
   func testPlainNoteAndOptionalActionComposer() {
     let app = launch()
-    app.buttons["tea.compose"].tap()
+    openNewNote(app)
     XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"tea.compose.title").firstMatch.waitForExistence(timeout:8))
     let title = field("tea.compose.title",app); title.tap(); title.typeText("A plain Note")
     let body = field("tea.compose.body",app); body.tap(); body.typeText("A question for everyone.")
@@ -66,7 +72,7 @@ final class TeaNoteTests: XCTestCase {
   }
   func testInlineComposerPanelsPreserveDraftAndSave() {
     let app = launch()
-    app.buttons["tea.compose"].tap()
+    openNewNote(app)
     let title = field("tea.compose.title", app)
     XCTAssertTrue(title.waitForExistence(timeout: 8)); title.tap(); title.typeText("Nightlife NYC")
     let body = field("tea.compose.body", app)
@@ -87,7 +93,7 @@ final class TeaNoteTests: XCTestCase {
   }
   func testInlineComposerLargeText() {
     let app = launch(largeText: true)
-    app.buttons["tea.compose"].tap()
+    openNewNote(app)
     let title = field("tea.compose.title", app)
     XCTAssertTrue(title.waitForExistence(timeout: 8))
     title.tap(); title.typeText("A longer neighborhood Note title")

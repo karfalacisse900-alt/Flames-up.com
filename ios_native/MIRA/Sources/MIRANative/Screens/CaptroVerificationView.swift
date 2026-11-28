@@ -151,7 +151,7 @@ private struct ConnectedProfile: Decodable {
       guard scope == api.presentationScope, !Task.isCancelled else { return }
       state = result; profileName = name ?? ""
       if link.isEmpty { link = result.application?.links.first ?? "" }
-    } catch { if scope == api.presentationScope { error = "Couldn’t load verification. Try again." } }
+    } catch { if scope == api.presentationScope { self.error = "Couldn’t load verification. Try again." } }
   }
   private func startConnection() {
     guard let provider, !busy, owner == api.presentationScope else { return }
@@ -170,7 +170,7 @@ private struct ConnectedProfile: Decodable {
             guard auth === request, scope == api.presentationScope else { return }
             guard let response = response as? TikTokAuthResponse, response.errorCode == .noError,
                   response.state == result.state, let code = response.authCode, !code.isEmpty else {
-              cancelConnection(); error = "TikTok wasn’t connected. Try again or use a public link."; return
+              cancelConnection(); self.error = "TikTok wasn’t connected. Try again or use a public link."; return
             }
             do {
               let profile: ConnectedProfile = try await api.post("/verification/tiktok/finish",
@@ -179,14 +179,14 @@ private struct ConnectedProfile: Decodable {
               connected = profile; cancelConnection()
             } catch {
               guard auth === request, scope == api.presentationScope else { return }
-              cancelConnection(); error = "Couldn’t confirm the TikTok profile. Try again or use a public link."
+              cancelConnection(); self.error = "Couldn’t confirm the TikTok profile. Try again or use a public link."
             }
           }
         }
-        if !opened { cancelConnection(); error = "Couldn’t open TikTok. Try again or use a public link." }
+        if !opened { cancelConnection(); self.error = "Couldn’t open TikTok. Try again or use a public link." }
       } catch {
         guard auth === request, scope == api.presentationScope else { return }
-        cancelConnection(); error = "Couldn’t start the connection. Try again or use a public link."
+        cancelConnection(); self.error = "Couldn’t start the connection. Try again or use a public link."
       }
     }
   }
