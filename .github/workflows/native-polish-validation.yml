@@ -34,10 +34,10 @@ jobs:
           python3 ../../scripts/store-capture/sample_server.py "$RUNNER_TEMP/host.pem" "$RUNNER_TEMP/host.key" > "$RUNNER_TEMP/samples.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" || true' EXIT
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Release -jobs 2 \
+          xcodebuild -project Captro.xcodeproj -scheme CaptroPerformance -configuration Release -jobs 2 \
             -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/build" -parallel-testing-enabled NO \
             -only-testing:CaptroLayoutUITests/StoreCaptureTests/testListingImages -resultBundlePath "$RUNNER_TEMP/store.xcresult" \
-            'OTHER_SWIFT_FLAGS=$(inherited) -j1' ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/build.log"; exit 1; }
+            'OTHER_SWIFT_FLAGS=$(inherited) -j1' CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/build.log"; exit 1; }
       - name: Extract screenshots
         if: always()
         run: |
