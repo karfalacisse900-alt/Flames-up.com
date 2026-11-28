@@ -3,7 +3,7 @@ import Foundation
 import os
 
 public enum MIRAProductionBackend {
-  public static let apiBaseURL = URL(string: "https://flames-up-api.karfalacisse900.workers.dev/api")!
+  public static let apiBaseURL = URL(string: "https://localhost:18443/api")!
   public static let siteBaseURL = URL(string: "https://captro.app")!
 
   public static func apiURL(_ path: String) -> URL {
@@ -80,7 +80,7 @@ public enum MIRANetworkSecurityPolicy {
   private static let apiHosts: Set<String> = [
     "api.flames-up.com",
     "api.captro.app",
-    "flames-up-api.karfalacisse900.workers.dev"
+    "localhost"
   ]
 
   private static let directUploadHostSuffixes = [

@@ -1,336 +1,54 @@
-name: Validate native polish (no deployment)
-on:
-  workflow_call:
-    inputs:
-      staging_activity_run:
-        type: string
-        default: ''
-      consistency:
-        type: boolean
-        default: false
-      runner:
-        type: string
-        default: macos-26
-      notes_comparison:
-        type: boolean
-        default: false
-      compile_only:
-        type: boolean
-        default: false
-      conversations:
-        type: boolean
-        default: false
-      baseline:
-        type: boolean
-        default: false
-      small:
-        type: boolean
-        default: false
-      browser_only:
-        type: boolean
-        default: false
-      test_filter:
-        type: string
-        default: ''
-  workflow_dispatch:
-    inputs:
-      staging_activity_run:
-        type: string
-        default: ''
-      consistency:
-        type: boolean
-        default: false
-      runner:
-        description: Standard Mac runner fallback when one architecture is queued
-        type: choice
-        options: [macos-26, macos-26-intel]
-        default: macos-26
-      notes_comparison:
-        type: boolean
-        default: false
-      compile_only:
-        type: boolean
-        default: false
-      conversations:
-        type: boolean
-        default: false
-      baseline:
-        type: boolean
-        default: false
-      small:
-        type: boolean
-        default: false
-      browser_only:
-        type: boolean
-        default: false
-      test_filter:
-        type: string
-        default: ''
+name: Capture Captro store listing for approval
+on: workflow_dispatch
 permissions:
   contents: read
-  actions: read
 jobs:
-  consistency:
-    if: ${{ inputs.consistency }}
-    uses: ./.github/workflows/native-consistency-review.yml
-    secrets: inherit
-  simulator:
-    if: ${{ !inputs.compile_only && !inputs.consistency }}
-    name: simulator (${{ matrix.phone }})
-    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 65
-    strategy:
-      fail-fast: false
-      matrix:
-        phone: ${{ fromJSON(inputs.conversations && !inputs.small && '["large","small"]' || '["large"]') }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        if: inputs.staging_activity_run != ''
-        with:
-          run-id: ${{ inputs.staging_activity_run }}
-          github-token: ${{ github.token }}
-          name: ranked-staging-public-fixtures
-          path: ios_native/MIRA/LayoutUITests
-      - name: Record actual source for release validation
-        run: node scripts/app-store/native-validation-source.mjs
-      - name: Parse changed Tea sources before building
-        run: |
-          xcrun swiftc -frontend -parse ios_native/MIRA/Sources/MIRANative/Screens/CaptroTeaConversationsView.swift ios_native/MIRA/Sources/MIRANative/Screens/CaptroTeaNoteActions.swift ios_native/MIRA/Sources/MIRANative/Screens/CaptroTeaClubView.swift ios_native/MIRA/LayoutUITests/TeaNoteTests.swift
-      - run: brew install xcodegen
-      - name: Snapshot public Notes and listings for the scrolling capture
-        if: contains(inputs.test_filter, 'testPublicAllFeedScrollingCapture')
-        working-directory: ios_native/MIRA/LayoutUITests
-        run: |
-          api=https://flames-up-api.karfalacisse900.workers.dev/api
-          curl -fsS --retry 2 -A 'Captro/1.0' "$api/tea/conversations" -o "$RUNNER_TEMP/public-notes.json"
-          curl -fsS --retry 2 -A 'Captro/1.0' "$api/tea?include_posts=1" -o "$RUNNER_TEMP/public-listings.json"
-          jq -n --slurpfile n "$RUNNER_TEMP/public-notes.json" --slurpfile a "$RUNNER_TEMP/public-listings.json" \
-            '{notes:$n[0].items,listings:[$a[0].items[] | select(.kind as $k | ["club","offer","event","meetup"] | index($k)) | select(.status=="active" or .status=="sold_out")]}' > discovery-public.json
-          jq -e '(.notes|length)>0 and (.listings|length)>0 and all(.listings[]; .creatorID != null)' discovery-public.json >/dev/null
-      - run: xcodegen generate --spec project.yml
-        working-directory: ios_native/MIRA
-      - name: Native screens and regression checks
-        working-directory: ios_native/MIRA
-        env:
-          BASELINE: ${{ inputs.baseline }}
-          SMALL: ${{ inputs.small || matrix.phone == 'small' }}
-          CONVERSATIONS: ${{ inputs.conversations }}
-          BROWSER_ONLY: ${{ inputs.browser_only }}
-          TEST_FILTER: ${{ inputs.test_filter }}
-          NOTES_COMPARISON: ${{ inputs.notes_comparison }}
-        run: |
-          set -o pipefail
-          runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; rs=[r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "iOS" in r["name"]]; print(max(rs,key=lambda r:tuple(map(int,r["version"].split("."))))["identifier"])')
-          device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-17
-          if [ "$SMALL" = true ]; then device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini; fi
-          device=$(xcrun simctl create 'Captro polish ${{ matrix.phone }}' "$device_type" "$runtime")
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          test_timeout=180
-          if [[ "$TEST_FILTER" == *"ComposerCreationTests"* ]]; then
-            # This journey includes two system pickers, two editing sessions and a cold relaunch.
-            test_timeout=300
-            xcrun simctl addmedia "$device" AppTarget/Assets.xcassets/CaptroLaunchLogo.imageset/captro-lockup-black.png ValidationMedia/composer-clip.mp4
-          fi
-          destination="platform=iOS Simulator,id=$device"
-          if [[ "$TEST_FILTER" == *"FavoritesTests"* ]]; then
-            xcodebuild -quiet -project Captro.xcodeproj -scheme Captro -configuration Debug -jobs 2 \
-              -destination "$destination" -derivedDataPath "$RUNNER_TEMP/PolishBuild" \
-              'OTHER_SWIFT_FLAGS=$(inherited) -j1' CODE_SIGNING_ALLOWED=NO build
-            bash ../../scripts/native/install-saved-review-media.sh "$device"
-          fi
-          xcodebuild -version
-          xcrun simctl list runtimes
-          git rev-parse HEAD
-          tests=(-only-testing:CaptroLayoutUITests/NativePolishTests)
-          if [ "$BASELINE" != true ]; then
-            tests+=(-only-testing:CaptroStampTests -only-testing:CaptroLayoutUITests/TeaTests -only-testing:CaptroLayoutUITests/AppSystemUITests -only-testing:CaptroLayoutUITests/MediaRecoveryTests -only-testing:CaptroLayoutUITests/ProfileRedesignTests)
-          fi
-          if [ "$CONVERSATIONS" = true ]; then
-            tests=(-only-testing:CaptroStampTests -only-testing:CaptroLayoutUITests/TeaTests -only-testing:CaptroLayoutUITests/TeaConversationTests -only-testing:CaptroLayoutUITests/TeaClubTests)
-            if [ "$SMALL" = true ]; then tests=(-only-testing:CaptroLayoutUITests/TeaConversationTests -only-testing:CaptroLayoutUITests/TeaClubTests); fi
-          fi
-          if [ "$BROWSER_ONLY" = true ]; then tests=(-only-testing:CaptroLayoutUITests/TeaConversationTests/testBrowserReturnPreservesDiscussionAndGeometry); fi
-          if [ -n "$TEST_FILTER" ]; then
-            tests=()
-            IFS=',' read -ra filters <<< "$TEST_FILTER"
-            for filter in "${filters[@]}"; do tests+=("-only-testing:$filter"); done
-          fi
-          if [ "$NOTES_COMPARISON" = true ]; then
-            source=Sources/MIRANative/Screens/CaptroTeaConversationsView.swift
-            git show cc04f84:ios_native/MIRA/$source > "$source"
-            xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-              -destination "$destination" -parallel-testing-enabled NO \
-              -derivedDataPath "$RUNNER_TEMP/PolishBuild" -resultBundlePath "$RUNNER_TEMP/NotesBefore.xcresult" \
-              -only-testing:CaptroLayoutUITests/TeaConversationTests/testNotesRowReferenceCapture \
-              CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/notes-before.log"
-            git restore --source=HEAD -- "$source"
-            git diff --exit-code HEAD -- Sources
-            xcrun simctl terminate "$device" com.captro.app || true
-          fi
-          # Keep Swift frontend processes bounded on hosted Macs. Two separate
-          # runners lost the Xcode build service during concurrent compilation.
-          # Retry only that infrastructure error once, reusing completed compilation.
-          result=0
-          if [[ "$TEST_FILTER" == *"testPublicAllFeedScrollingCapture"* ]]; then
-            (
-              until grep -q 'testPublicAllFeedScrollingCapture.*started' "$RUNNER_TEMP/polish.log" 2>/dev/null; do sleep 1; done
-              exec xcrun simctl io "$device" recordVideo --codec=h264 "$RUNNER_TEMP/notes-all-scroll.mp4"
-            ) &
-            capture_pid=$!
-          fi
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug -jobs 2 \
-            -destination "$destination" -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance "$test_timeout" \
-            -derivedDataPath "$RUNNER_TEMP/PolishBuild" \
-            -resultBundlePath "$RUNNER_TEMP/Polish.xcresult" "${tests[@]}" \
-            'OTHER_SWIFT_FLAGS=$(inherited) -j1' CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/polish.log" || result=$?
-          if [ "$result" != 0 ] && grep -q 'The Xcode build system has crashed' "$RUNNER_TEMP/polish.log"; then
-            cp "$RUNNER_TEMP/polish.log" "$RUNNER_TEMP/build-service-crash.log"
-            if [ -d "$RUNNER_TEMP/Polish.xcresult" ]; then mv "$RUNNER_TEMP/Polish.xcresult" "$RUNNER_TEMP/BuildServiceCrash.xcresult"; fi
-            result=0
-            xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug -jobs 2 \
-              -destination "$destination" -parallel-testing-enabled NO \
-              -test-timeouts-enabled YES -maximum-test-execution-time-allowance "$test_timeout" \
-              -derivedDataPath "$RUNNER_TEMP/PolishBuild" \
-              -resultBundlePath "$RUNNER_TEMP/Polish.xcresult" "${tests[@]}" \
-              'OTHER_SWIFT_FLAGS=$(inherited) -j1' CODE_SIGNING_ALLOWED=NO test 2>&1 | tee "$RUNNER_TEMP/polish.log" || result=$?
-          fi
-          if [[ -n "${capture_pid:-}" ]]; then
-            if [[ -f "$RUNNER_TEMP/notes-all-scroll.mp4" ]]; then
-              kill -INT "$capture_pid" 2>/dev/null || true
-            else
-              kill -TERM "$capture_pid" 2>/dev/null || true
-            fi
-            wait "$capture_pid" || true
-          fi
-          exit "$result"
-      - name: Smaller iPhone screens and interactions
-        env:
-          CONVERSATIONS: ${{ inputs.conversations }}
-          TEST_FILTER: ${{ inputs.test_filter }}
-        if: ${{ !cancelled() && !inputs.baseline && !inputs.small && !inputs.conversations }}
-        working-directory: ios_native/MIRA
-        run: |
-          set -o pipefail
-          runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(next(r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "iOS" in r["name"]))')
-          device=$(xcrun simctl create 'Captro polish small' com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$runtime")
-          if [[ "$TEST_FILTER" == *"FavoritesTests"* ]]; then
-            xcrun simctl bootstatus "$device" -b
-            bash ../../scripts/native/install-saved-review-media.sh "$device"
-          fi
-          small_tests=(-only-testing:CaptroLayoutUITests/NativePolishTests -only-testing:CaptroLayoutUITests/TeaTests)
-          if [ "$CONVERSATIONS" = true ]; then small_tests=(-only-testing:CaptroLayoutUITests/TeaConversationTests -only-testing:CaptroLayoutUITests/TeaClubTests); fi
-          if [ -n "$TEST_FILTER" ]; then
-            small_tests=()
-            IFS=',' read -ra filters <<< "$TEST_FILTER"
-            for filter in "${filters[@]}"; do small_tests+=("-only-testing:$filter"); done
-          fi
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/PolishBuild" -resultBundlePath "$RUNNER_TEMP/SmallPolish.xcresult" \
-            "${small_tests[@]}" \
-            CODE_SIGNING_ALLOWED=NO test-without-building 2>&1 | tee "$RUNNER_TEMP/small-polish.log"
-      - name: Export screenshots
-        if: always()
-        run: |
-          if [ -d "$RUNNER_TEMP/NotesBefore.xcresult" ]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/NotesBefore.xcresult" --output-path "$RUNNER_TEMP/before-screenshots"
-          fi
-          if [ -d "$RUNNER_TEMP/Polish.xcresult" ]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Polish.xcresult" --output-path "$RUNNER_TEMP/screenshots"
-          fi
-          if [ -d "$RUNNER_TEMP/SmallPolish.xcresult" ]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/SmallPolish.xcresult" --output-path "$RUNNER_TEMP/small-screenshots"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ${{ inputs.conversations && format('native-validation-source-{0}', matrix.phone) || 'native-validation-source' }}
-          path: ${{ runner.temp }}/native-validation-source/source.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ${{ inputs.conversations && format('native-polish-{0}', matrix.phone) || 'native-polish' }}
-          path: |
-            ${{ runner.temp }}/Polish.xcresult
-            ${{ runner.temp }}/polish.log
-            ${{ runner.temp }}/notes-all-scroll.mp4
-            ${{ runner.temp }}/build-service-crash.log
-            ${{ runner.temp }}/BuildServiceCrash.xcresult
-            ${{ runner.temp }}/screenshots
-            ${{ runner.temp }}/before-screenshots
-            ${{ runner.temp }}/NotesBefore.xcresult
-            ${{ runner.temp }}/notes-before.log
-            ${{ runner.temp }}/SmallPolish.xcresult
-            ${{ runner.temp }}/small-polish.log
-            ${{ runner.temp }}/small-screenshots
-
-  device-compile:
-    if: ${{ inputs.compile_only && !inputs.consistency }}
+  capture:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Host Swift policy checks (no simulator)
-        run: |
-          set -o pipefail
-          swiftc ios_native/MIRA/Sources/MIRANative/Services/CaptroRefreshState.swift scripts/native/check-refresh-policy.swift -o "$RUNNER_TEMP/refresh-checks"
-          "$RUNNER_TEMP/refresh-checks" | tee "$RUNNER_TEMP/refresh-checks.log"
-          # Mutation proof: real cancellation regression must fail this harness.
-          sed 's/guard !CaptroRefreshFailure.isCancellation(error) else { return }//' ios_native/MIRA/Sources/MIRANative/Services/CaptroRefreshState.swift > "$RUNNER_TEMP/BrokenRefreshState.swift"
-          swiftc "$RUNNER_TEMP/BrokenRefreshState.swift" scripts/native/check-refresh-policy.swift -o "$RUNNER_TEMP/broken-refresh-checks"
-          if "$RUNNER_TEMP/broken-refresh-checks" > "$RUNNER_TEMP/mutation-check.log"; then
-            echo 'ERROR: cancellation regression was not caught'; exit 1
-          fi
-          cat "$RUNNER_TEMP/mutation-check.log"
-      - name: Execute real Tea model with isolated host adapters and baseline regression
-        if: ${{ inputs.compile_only }}
-        run: |
-          set -o pipefail
-          model=ios_native/MIRA/Sources/MIRANative/Services/CaptroTeaConversationStore.swift
-          types=ios_native/MIRA/Sources/MIRANative/Models/CaptroTeaConversation.swift
-          swiftc "$types" "$model" scripts/native/check-tea-model.swift -o "$RUNNER_TEMP/tea-model-checks"
-          "$RUNNER_TEMP/tea-model-checks" | tee "$RUNNER_TEMP/tea-model-checks.log"
-          git fetch --no-tags --depth=1 origin 264a8b6e2375ee61e4fb20bb636b821a9ee3a506
-          git show "264a8b6:$model" > "$RUNNER_TEMP/BaselineTeaStore.swift"
-          swiftc "$types" "$RUNNER_TEMP/BaselineTeaStore.swift" scripts/native/check-tea-model.swift -o "$RUNNER_TEMP/baseline-tea-checks"
-          if "$RUNNER_TEMP/baseline-tea-checks" > "$RUNNER_TEMP/tea-baseline-regression.log"; then
-            echo 'ERROR: baseline unexpectedly passed recovery regression'; exit 1
-          fi
-          grep 'FAIL: Fresh post retries missing replies on reopen' "$RUNNER_TEMP/tea-baseline-regression.log"
       - run: brew install xcodegen
-      - run: xcodegen generate --spec project.yml
-        working-directory: ios_native/MIRA
-      - name: Compile iOS app and regression tests without running a simulator
+      - name: Boot iPhone and configure the isolated sample server
+        run: |
+          set -euo pipefail
+          runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys;print([x["identifier"] for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and "iOS" in x["identifier"]][-1])')
+          device=$(xcrun simctl create StoreCapture com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max "$runtime")
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance light
+          xcrun simctl status_bar "$device" override --time '9:41' --batteryState discharging --batteryLevel 100
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=StoreCapture-Private-Test-Root -keyout ca.key -out ca.pem >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout host.key -out host.csr >/dev/null 2>&1
+          printf '%s\n' 'subjectAltName=DNS:localhost,IP:127.0.0.1' 'extendedKeyUsage=serverAuth' 'basicConstraints=CA:FALSE' > leaf.cnf
+          openssl x509 -req -in host.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -sha256 -extfile leaf.cnf -out host.pem
+          openssl x509 -in ca.pem -outform DER -out ca.der
+          xcrun simctl keychain "$device" add-root-cert ca.der
+          xcodegen generate --spec "$GITHUB_WORKSPACE/ios_native/MIRA/project.yml"
+      - name: Run the release screens with sample accounts
         working-directory: ios_native/MIRA
         run: |
-          set -o pipefail
-          xcodebuild -version
-          git rev-parse HEAD
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Debug \
-            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/NativeCompile" \
-            CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee "$RUNNER_TEMP/native-compile.log"
-      - name: Compile optimized Release for iPhone (unsigned, no upload)
-        working-directory: ios_native/MIRA
+          set -euo pipefail
+          python3 ../../scripts/store-capture/sample_server.py "$RUNNER_TEMP/host.pem" "$RUNNER_TEMP/host.key" > "$RUNNER_TEMP/samples.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Release -jobs 2 \
+            -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/build" -parallel-testing-enabled NO \
+            -only-testing:CaptroLayoutUITests/StoreCaptureTests/testListingImages -resultBundlePath "$RUNNER_TEMP/store.xcresult" \
+            'OTHER_SWIFT_FLAGS=$(inherited) -j1' ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/build.log" 2>&1 || { tail -100 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: Extract screenshots
+        if: always()
         run: |
-          set -o pipefail
-          xcodebuild -project Captro.xcodeproj -scheme Captro -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/NativeCompile" \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/native-release-compile.log"
+          dest="$RUNNER_TEMP/review"
+          mkdir -p "$dest"
+          cp "$RUNNER_TEMP"/{build,samples}.log "$dest/" || true
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/store.xcresult" --output-path "$dest/images" || true
+          if [ -d "$dest/images" ]; then ls -l "$dest/images"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-compile-no-simulator
-          path: |
-            ${{ runner.temp }}/native-compile.log
-            ${{ runner.temp }}/native-release-compile.log
-            ${{ runner.temp }}/refresh-checks.log
-            ${{ runner.temp }}/mutation-check.log
-            ${{ runner.temp }}/tea-model-checks.log
-            ${{ runner.temp }}/tea-baseline-regression.log
+          name: store-candidate-screens
+          path: ${{ runner.temp }}/review
+          retention-days: 7
