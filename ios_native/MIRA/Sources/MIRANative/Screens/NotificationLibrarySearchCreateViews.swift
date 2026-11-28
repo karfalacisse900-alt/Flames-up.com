@@ -4632,7 +4632,7 @@ public struct CreateStoryNativeView: View {
       var uploaded: String?
       let capturedVideoDuration = try await media?.validatedVideoDuration()
       if let media {
-        uploaded = try await MIRAMediaUploadService(api: api).upload(
+        uploaded = try await MIRAMediaUploadService(api: api, target: .story).upload(
           media,
           onUploadProgress: { fraction in
             Task { @MainActor in

@@ -27,6 +27,7 @@ import { normalizeCreationIntent, normalizeCreationTime, compositionCharacterCou
 // Captro Cloudflare Workers API — Hono + Supabase Postgres + Cloudflare Images/R2/Stream
 // Deploy: wrangler deploy --env production --keep-vars
 import { Hono } from 'hono';
+import { requiresSignedStoryPlayback, signStoryPlayback, StoryStreamError } from './story-stream';
 import { allowedCloudflareDirectUploadUrl, cloudflareTusCreationHeaders } from './media-upload';
 import { cors } from 'hono/cors';
 import bcrypt from 'bcryptjs';
@@ -14127,10 +14128,18 @@ function mediaAssetPreviewUrl(env: Env, asset: any): string {
   return safeMediaReference(asset?.public_url) || safeMediaReference(asset?.private_url);
 }
 
-function moderationSampleUrls(env: Env, asset: any): string[] {
+function storyStreamCredentials(env: Env) {
+  return { account: cloudflareAccountId(env), token: cloudflareStreamToken(env) };
+}
+
+async function moderationSampleUrls(env: Env, asset: any): Promise<string[]> {
   if (asset.media_type === 'video' && cleanText(asset.storage_provider, 40) === 'stream') {
     const key = cleanText(asset.storage_key, 220);
-    return [0, 25, 50, 75, 95].map((pct) => `https://videodelivery.net/${key}/thumbnails/thumbnail.jpg?time=${pct}p&height=720`);
+    const signed = parseJsonObject(asset.metadata).upload_context === 'story' || cloudflareStreamRequireSignedUrls(env);
+    const origin = signed
+      ? await signStoryPlayback(storyStreamCredentials(env), key, Date.now() + 600_000)
+      : `https://videodelivery.net/${key}`;
+    return [0, 25, 50, 75, 95].map((pct) => `${origin}/thumbnails/thumbnail.jpg?time=${pct}p&height=720`);
   }
   if (asset.media_type === 'image' && cleanText(asset.storage_provider, 40) === 'images') {
     const key = cleanText(asset.storage_key, 220);
@@ -14359,11 +14368,11 @@ async function processSupabaseMediaModerationJob(env: Env, message: MediaModerat
     const sampleScores: MediaModerationScores[] = [];
     const rawSamples: any[] = [];
     let modelName = 'heuristic';
-    for (const sampleUrl of moderationSampleUrls(env, asset)) {
+    for (const sampleUrl of await moderationSampleUrls(env, asset)) {
       const result = await runWorkersAiImageModeration(env, sampleUrl, caption);
       modelName = result.modelName;
       sampleScores.push(result.scores);
-      rawSamples.push({ sample_url: sampleUrl.replace(/\?.*/, ''), result: scrubLogMetadata(result.raw) });
+      rawSamples.push({ sample_index: rawSamples.length, result: scrubLogMetadata(result.raw) });
     }
     if (!sampleScores.length) {
       sampleScores.push(defaultModerationScores({ ...textSafetyHeuristics(caption), confidence: 0.55 }));
@@ -18110,6 +18119,38 @@ api.post('/comments/:commentId/hide', authMiddleware, async (c) => {
 });
 
 // Statuses
+// Call only after the guest or signed-in visibility check. Never sign a submitted URL
+// without matching it to an approved upload belonging to this Story's author.
+async function visibleStoryResponse(c: any, rows: any[], viewerId: string) {
+  c.header('Cache-Control', 'private, no-store');
+  const keys = [...new Set(rows.map(row => cloudflareStreamUid(row.image)).filter(Boolean))];
+  if (!keys.length) return c.json(groupStatusRows(rows.filter(row => row.media_type !== 'video'), viewerId));
+  const assets = await supabaseAdminQueryRows(c, 'app_media_assets', {
+    select: 'user_id,storage_key',
+    filters: { storage_provider: 'eq.stream', media_type: 'eq.video', moderation_status: 'eq.approved', storage_key: postgrestInFilter(keys) },
+    limit: keys.length * 2,
+  });
+  const owned = new Set(assets.map(asset => asset.user_id + ':' + asset.storage_key));
+  const playable = rows.slice();
+  let nextIndex = 0;
+  async function prepare() {
+    while (nextIndex < rows.length) {
+      const index = nextIndex++;
+      const row = rows[index];
+      const uid = cloudflareStreamUid(row.image);
+      if (!uid && row.media_type !== 'video') continue;
+      playable[index] = null;
+      if (!uid || !owned.has(row.user_id + ':' + uid)) continue;
+      try {
+        const base = await signStoryPlayback(storyStreamCredentials(c.env), uid, Date.parse(row.expires_at));
+        playable[index] = { ...row, image: base + '/manifest/video.m3u8' };
+      } catch { /* Fail closed for this video while keeping the rest of the rail. */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, keys.length) }, prepare));
+  return c.json(groupStatusRows(playable.filter(Boolean), viewerId));
+}
+
 function groupStatusRows(rows: any[], viewerId: string) {
   const grouped = new Map<string, any>();
   for (const s of rows) {
@@ -18204,7 +18245,7 @@ function supabaseStoryToStatusRow(row: any, user: any, likesCount = 0, likedByMe
 
 function supabaseStoryIsVisibleToViewer(row: any, user: any, viewerId: string, blockedIds: Set<string>, followingIds: Set<string>, friendsOnly = false): boolean {
   const storyUserId = publicId(row?.user_id, 120);
-  if (!storyUserId) return false;
+  if (!storyUserId || !user || !['private', 'public', 'followers', 'friends'].includes(row.visibility)) return false;
   const viewerOwnStory = storyUserId === viewerId;
   if (!viewerOwnStory && blockedIds.has(storyUserId)) return false;
   if (!viewerOwnStory && !supabaseUserIsActive(user)) return false;
@@ -18213,13 +18254,13 @@ function supabaseStoryIsVisibleToViewer(row: any, user: any, viewerId: string, b
   if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) return false;
   const clubId = publicId((parseJsonObject(row?.metadata) as any).club_id, 120);
   const visibility = normalizeVisibility(row?.visibility);
-  if (clubId) return visibility !== 'private';
+  if (clubId && visibility !== 'public' && !viewerOwnStory) return false;
   if (viewerOwnStory) return !friendsOnly;
   if (visibility === 'private') return false;
   const followsAuthor = followingIds.has(storyUserId);
   if (friendsOnly) return followsAuthor;
   if (visibility === 'followers' || visibility === 'friends') return followsAuthor;
-  return !user?.is_private;
+  return user.is_private === false || followsAuthor;
 }
 
 async function supabaseReadVisibleStories(c: any, viewerId: string, friendsOnly = false): Promise<any[]> {
@@ -18452,6 +18493,8 @@ api.post('/statuses', authMiddleware, async (c) => {
   const user = users.get(userId) || {};
   const createdAt = now();
   const submittedMediaUrl = cleanText(b.image || '', 2200);
+  let creatorPlayback = '';
+  if (storyIsVideo && !submittedMediaUrl) return c.json({ detail: 'Choose a video first.' }, 400);
   if (submittedMediaUrl) {
     const ownedAssets = await supabaseAdminQueryRows(c, 'app_media_assets', {
       select: 'id,media_type,moderation_status,public_url,storage_provider,storage_key',
@@ -18464,6 +18507,23 @@ api.post('/statuses', authMiddleware, async (c) => {
     );
     if (!approvedAsset || (storyIsVideo ? approvedAsset.media_type !== 'video' : approvedAsset.media_type !== 'image')) {
       return c.json({ detail: 'Upload and approve your own photo or video before posting this status.' }, 400);
+    }
+    if (storyIsVideo) {
+      const uid = String(approvedAsset.storage_key || '');
+      if (approvedAsset.storage_provider !== 'stream' || uid !== cloudflareStreamUid(submittedMediaUrl)) {
+        return c.json({ detail: 'Attach a new Story video from Captro.' }, 409);
+      }
+      try {
+        const credentials = storyStreamCredentials(c.env);
+        if (!await requiresSignedStoryPlayback(credentials, uid)) {
+          return c.json({ code: 'STORY_VIDEO_REUPLOAD_REQUIRED', detail: 'Update Captro and attach your video again to protect Story playback.' }, 409);
+        }
+        creatorPlayback = (await signStoryPlayback(credentials, uid, Date.parse(expiresAt))) + '/manifest/video.m3u8';
+      } catch (error) {
+        const reason = error instanceof StoryStreamError ? error.code : 'stream_runtime';
+        console.warn(JSON.stringify({ event: 'story_protection_unavailable', reason }));
+        return c.json({ code: 'STORY_PLAYBACK_UNAVAILABLE', reason, detail: 'Video protection could not be confirmed. Try posting again.' }, 503);
+      }
     }
   }
   const mediaUrl = String(b.image || '').startsWith('cfstream:')
@@ -18507,7 +18567,7 @@ api.post('/statuses', authMiddleware, async (c) => {
 
   return c.json({
     id, user_id: userId, content: storyContent,
-    image: mediaUrl, location_name: cleanText(b.location_name, 120), linked_item: verifiedLinkedItem,
+    image: creatorPlayback || mediaUrl, location_name: cleanText(b.location_name, 120), linked_item: verifiedLinkedItem,
     club_id: clubId || null, club_name: clubName || null,
     background_color: b.background_color, text_color: b.text_color,
     visibility, user_username: publicUsernameFor(user), user_full_name: user?.full_name, user_profile_image: user?.avatar_url || user?.profile_image,
@@ -18536,7 +18596,7 @@ api.get('/statuses/public', async (c) => {
     return [supabaseStoryToStatusRow(row, author)];
   });
   c.header('Cache-Control', 'no-store');
-  return c.json(groupStatusRows(visible, ''));
+  return visibleStoryResponse(c, visible, '');
 });
 
 api.get('/statuses', authMiddleware, async (c) => {
@@ -18544,7 +18604,7 @@ api.get('/statuses', authMiddleware, async (c) => {
   const supabaseRequired = requireSupabasePrimaryDatabase(c, 'stories_read');
   if (supabaseRequired) return supabaseRequired;
   const rows = await supabaseReadVisibleStories(c, userId);
-  return c.json(groupStatusRows(rows, userId));
+  return visibleStoryResponse(c, rows, userId);
 });
 
 api.get('/statuses/friends', authMiddleware, async (c) => {
@@ -18552,7 +18612,7 @@ api.get('/statuses/friends', authMiddleware, async (c) => {
   const supabaseRequired = requireSupabasePrimaryDatabase(c, 'friends_stories_read');
   if (supabaseRequired) return supabaseRequired;
   const rows = await supabaseReadVisibleStories(c, userId, true);
-  return c.json(groupStatusRows(rows, userId));
+  return visibleStoryResponse(c, rows, userId);
 });
 
 api.post('/statuses/:statusId/like', authMiddleware, async (c) => {
@@ -19947,7 +20007,7 @@ api.post('/media/upload-intent', authMiddleware, async (c) => {
     storageProvider = 'images';
   } else {
     const maxDurationSeconds = uploadVideoLimit(body.upload_context ?? body.uploadContext);
-    const requireSignedURLs = cloudflareStreamRequireSignedUrls(c.env);
+    const requireSignedURLs = (body.upload_context ?? body.uploadContext) === 'story' || cloudflareStreamRequireSignedUrls(c.env);
     if (body.resumable === true) {
       const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/stream?direct_user=true`, {
         method: 'POST',
@@ -20001,7 +20061,7 @@ api.post('/media/upload-intent', authMiddleware, async (c) => {
     width: body.width == null ? null : clampNumber(body.width, 1, 10000, 0),
     height: body.height == null ? null : clampNumber(body.height, 1, 10000, 0),
     durationSeconds: body.duration_seconds == null && body.durationSeconds == null ? null : clampFloat(body.duration_seconds ?? body.durationSeconds, 0, 3600, 0),
-    metadata: { source: 'media_upload_intent', ...((body.upload_context ?? body.uploadContext) === 'home_post' ? { upload_context: 'home_post' } : {}) },
+    metadata: { source: 'media_upload_intent', ...(['home_post', 'story'].includes(body.upload_context ?? body.uploadContext) ? { upload_context: body.upload_context ?? body.uploadContext } : {}) },
   };
   await supabaseInsertMediaAsset(c, assetInput);
   await supabaseInsertModerationEvent(c, mediaId, 'upload_intent_created', {
@@ -26001,7 +26061,7 @@ api.get('/stream/video/:videoUid', authMiddleware, async (c) => {
     const accountId = cloudflareAccountId(c.env);
     const token = cloudflareStreamToken(c.env);
     if (!accountId || !token) return c.json({ detail: 'Cloudflare Stream is not configured.' }, 503);
-    const cacheKey = `stream:video:${uid}`;
+    const cacheKey = `stream:public-video:v2:${uid}`;
     const cached: any = c.env.KV ? await c.env.KV.get(cacheKey, 'json').catch(() => null) : null;
     if (cached && cached.ready !== false && cached.hls) {
       const response = c.json(cached);
@@ -26015,6 +26075,7 @@ api.get('/stream/video/:videoUid', authMiddleware, async (c) => {
     const data: any = await res.json();
     if (!data.success || !data.result) return c.json({ detail: 'Video not found' }, 404);
     const v = data.result;
+    if (v.requireSignedURLs !== false) return c.json({ detail: 'Video not found' }, 404);
     const state = cleanText(v.status?.state || '', 40).toLowerCase();
     const fallbackHls = streamPlaybackUrl(`cfstream:${uid}`);
     const fallbackThumbnail = streamThumbnailUrl(`cfstream:${uid}`);
