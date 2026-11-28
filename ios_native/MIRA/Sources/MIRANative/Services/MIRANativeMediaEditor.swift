@@ -425,7 +425,8 @@ public enum MIRANativeMediaEditorRenderer {
 
   private static func targetSize(for sourceSize: CGSize, recipe: MIRANativeEditRecipe) -> CGSize {
     if let exportSize = recipe.aspectRatio.exportSize {
-      return exportSize
+      let scale = min(1, min(sourceSize.width / exportSize.width, sourceSize.height / exportSize.height))
+      return CGSize(width: max(1, (exportSize.width * scale).rounded(.down)), height: max(1, (exportSize.height * scale).rounded(.down)))
     }
     let side = max(sourceSize.width, sourceSize.height)
     guard side > 0 else { return CGSize(width: 1080, height: 1440) }
@@ -572,7 +573,10 @@ public enum MIRANativeMediaEditorExporter {
 
     let videoComposition = AVMutableVideoComposition()
     videoComposition.renderSize = renderSize
-    videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
+    let recordedInterval = try await sourceVideoTrack.load(.minFrameDuration)
+    let fps = try await sourceVideoTrack.load(.nominalFrameRate)
+    let interval = fps.isFinite && fps > 0 ? 1 / Double(fps) : recordedInterval.seconds
+    videoComposition.frameDuration = CMTime(seconds: interval.isFinite ? max(1.0 / 30, interval) : 1.0 / 30, preferredTimescale: 60000)
     videoComposition.instructions = [instruction]
 
     if !recipe.textLayers.isEmpty {

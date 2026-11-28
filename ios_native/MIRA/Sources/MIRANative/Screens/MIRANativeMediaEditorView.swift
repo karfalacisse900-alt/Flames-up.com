@@ -27,7 +27,6 @@ public struct MIRANativeMediaEditorView: View {
   @State private var draftText = ""
   @State private var isExporting = false
   @State private var errorMessage: String?
-  @State private var didManuallySelectAspectRatio = false
 
   public init(
     media: MIRAPickedMedia,
@@ -41,21 +40,9 @@ public struct MIRANativeMediaEditorView: View {
     self.onClose = onClose
     self.onComplete = onComplete
     let mediaType: MIRANativeEditorMediaType = media.kind == .video ? .video : .photo
-    let initialAspectRatio: MIRANativeEditorAspectRatio
-    if mode == .story {
-      // An intentional creator selection may crop later; opening the editor
-      // must not silently reframe the original recording or photo.
-      initialAspectRatio = .original
-    } else if let image = UIImage(data: media.data), image.size.width > 0, image.size.height > 0 {
-      initialAspectRatio = MIRANativeEditorAspectRatio(
-        postAspectRatio: .nearest(width: Double(image.size.width), height: Double(image.size.height))
-      )
-    } else {
-      initialAspectRatio = .portrait3x4
-    }
     _recipe = State(initialValue: MIRANativeEditRecipe(
       mediaType: mediaType,
-      aspectRatio: initialAspectRatio
+      aspectRatio: .original
     ))
     _activePanel = State(initialValue: startWithTrim && media.kind == .video ? .trim : .crop)
   }
@@ -282,7 +269,6 @@ public struct MIRANativeMediaEditorView: View {
         HStack(spacing: 10) {
           ForEach(availableRatios, id: \.self) { ratio in
             Button {
-              didManuallySelectAspectRatio = true
               recipe.aspectRatio = ratio
             } label: {
               Text(ratio.title)
@@ -532,7 +518,7 @@ public struct MIRANativeMediaEditorView: View {
   private var availableRatios: [MIRANativeEditorAspectRatio] {
     switch mode {
     case .post:
-      return [.landscape16x9, .landscape4x3, .portraitPointSixFive, .portrait4x5, .portrait3x4, .square1x1]
+      return [.portrait4x5, .square1x1, .portrait3x4, .landscape16x9]
     case .story:
       return [.original, .story9x16, .portrait3x4, .portrait4x5, .portrait2x3, .square1x1, .landscape16x9]
     }
@@ -574,20 +560,6 @@ public struct MIRANativeMediaEditorView: View {
       let duration = try await asset.load(.duration)
       let seconds = max(0, CMTimeGetSeconds(duration))
       videoDurationSeconds = seconds
-      if mode == .post,
-         !didManuallySelectAspectRatio,
-         let track = try await asset.loadTracks(withMediaType: .video).first {
-        let naturalSize = try await track.load(.naturalSize)
-        let transform = try await track.load(.preferredTransform)
-        let transformed = naturalSize.applying(transform)
-        let width = abs(transformed.width)
-        let height = abs(transformed.height)
-        if width > 0, height > 0 {
-          recipe.aspectRatio = MIRANativeEditorAspectRatio(
-            postAspectRatio: .nearest(width: Double(width), height: Double(height))
-          )
-        }
-      }
       if recipe.trimEndSeconds <= recipe.trimStartSeconds {
         recipe.trimEndSeconds = seconds
       }

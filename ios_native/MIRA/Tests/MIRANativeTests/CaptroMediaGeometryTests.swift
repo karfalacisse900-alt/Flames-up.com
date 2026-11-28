@@ -140,6 +140,24 @@ final class CaptroMediaGeometryTests: XCTestCase {
     XCTAssertEqual(post.feedFrameHeightToWidthRatio, 1.25)
   }
 
+  func testHomeMapsLegacyOriginalPhotoToCompactAlbumWithoutChangingStoredCrop() throws {
+    let post = try JSONDecoder().decode(MIRAPost.self, from: Data("""
+      {"id":"old","images":["https://example.com/photo.jpg","https://example.com/clip.mp4"],"mediaDimensions":[
+        {"width":1080,"height":1920,"framing":{"version":2,"sourceAspectRatio":0.5625,"displayAspectRatio":0.5625,"cropX":0.5,"cropY":0.98}},
+        {"width":1920,"height":1080,"framing":{"version":1,"sourceAspectRatio":1.7777778,"displayAspectRatio":1,"cropX":0.03,"cropY":0.5}}]}
+      """.utf8))
+    for index in 0..<2 {
+      let frame = post.homeMediaGeometry(at: index)
+      XCTAssertEqual(frame.displayAspectRatio, 0.8)
+      let size = frame.size(width: 400)
+      XCTAssertEqual(frame.viewport(in: size, isVideo: index == 1), size)
+      XCTAssertTrue(frame.sourceRect(in: size).contains(CGRect(origin: .zero, size: size)))
+    }
+    XCTAssertEqual(post.homeMediaGeometry(at: 0).cropY, 0.98)
+    XCTAssertEqual(post.homeMediaGeometry(at: 1).cropX, 0.03)
+    XCTAssertEqual(post.mediaGeometry(at: 0).displayAspectRatio, 0.5625)
+  }
+
   func testSingleMediaIdentityMatchesExistingCanonicalIDs() throws {
     let post = try framedPost(0.8)
     for index in post.feedMediaURLs.indices {

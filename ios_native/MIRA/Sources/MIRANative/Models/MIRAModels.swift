@@ -304,7 +304,7 @@ public struct MIRAPost: Codable, Identifiable, Hashable {
   /// Feed geometry belongs to the post, not the currently selected slide.
   /// Missing legacy dimensions fall back to the first media URL's hint.
   public var feedFrameHeightToWidthRatio: CGFloat {
-    1 / mediaGeometry(at: 0).displayAspectRatio
+    1 / homeMediaGeometry(at: 0).displayAspectRatio
   }
 
   public var placeDisplayName: String? {
