@@ -41,7 +41,8 @@ if(info) {
 } else {console.error('No editable app information',infos.map(i=>i.attributes.appStoreState));process.exitCode=1}
 const loc=await localization('appStoreVersions/'+version.id+'/appStoreVersionLocalizations');
 await step('description, release notes, website and support',()=>patchVerify(loc,{description:copy.description,whatsNew:'New Notes are simpler to write. You can include a link and request a verification badge with a public profile or portfolio link.',supportUrl:copy.supportUrl,marketingUrl:copy.marketingUrl}));
-await step('three approved screenshots',async()=>{
+if(process.argv.includes('--metadata-only')) process.exit(process.exitCode || 0);
+await step('approved screenshots',async()=>{
   const sets=await list('appStoreVersionLocalizations/'+loc.id+'/appScreenshotSets');
   let set=sets.find(s=>s.attributes.screenshotDisplayType==='APP_IPHONE_67');
   if(!set)set=(await api('appScreenshotSets','POST',{type:'appScreenshotSets',attributes:{screenshotDisplayType:'APP_IPHONE_67'},relationships:{appStoreVersionLocalization:relation(loc)}})).data;

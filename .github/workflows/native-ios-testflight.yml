@@ -2,6 +2,10 @@ name: Prepare approved Captro store draft
 on:
   workflow_dispatch:
     inputs:
+      metadata_only:
+        description: Stage the listing text before the final screenshots are available
+        type: boolean
+        default: false
       read_testflight_status:
         type: boolean
         default: false
@@ -32,4 +36,4 @@ jobs:
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-        run: node scripts/app-store/prepare-store-draft.mjs
+        run: node scripts/app-store/prepare-store-draft.mjs ${{ inputs.metadata_only && '--metadata-only' || '' }}
