@@ -7,7 +7,16 @@
   "privacyPolicyUrl": "https://captro-site.pages.dev/legal/privacy/",
   "screenshotTitles": [
     "Share photos and videos",
+    "Create a post",
     "Show what you make",
+    "Explore Notes",
     "See who’s interested"
+  ],
+  "screenshotFiles": [
+    "01-share-photos-and-videos.png",
+    "02-create-post.png",
+    "03-show-what-you-make.png",
+    "04-notes-feed.png",
+    "05-see-whos-interested.png"
   ]
 }

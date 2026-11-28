@@ -2,6 +2,10 @@ name: Prepare approved Captro store draft
 on:
   workflow_dispatch:
     inputs:
+      submit_for_review:
+        description: Submit version 1.0.1 build 885.1 to Apple after the listing is verified
+        type: boolean
+        default: false
       metadata_only:
         description: Stage the listing text before the final screenshots are available
         type: boolean
@@ -36,4 +40,4 @@ jobs:
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-        run: node scripts/app-store/prepare-store-draft.mjs ${{ inputs.metadata_only && '--metadata-only' || '' }}
+        run: node scripts/app-store/prepare-store-draft.mjs ${{ inputs.metadata_only && '--metadata-only' || '' }} ${{ inputs.submit_for_review && '--submit' || '' }}
