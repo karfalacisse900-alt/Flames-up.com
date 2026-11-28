@@ -5,6 +5,10 @@ import {findApp} from './find-app.mjs';
 const directory=new URL('./en-US-1.0.1/',import.meta.url);
 const copy=JSON.parse(await readFile(new URL('listing.json',directory),'utf8'));
 const versionString='1.0.1';
+const candidateBuild=process.env.CAPTRO_REVIEW_BUILD || '';
+if (process.argv.includes('--submit') && !/^\d+\.\d+$/.test(candidateBuild)) {
+  throw Error('Select the verified TestFlight build before submitting.');
+}
 const jwtPart=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
 function token() {
   const iat=Math.floor(Date.now()/1000);
@@ -85,12 +89,12 @@ await step('approved screenshots',async()=>{
 
 if (process.argv.includes('--submit') && !process.exitCode) {
   const query = new URLSearchParams({
-    'filter[app]':app.id, 'filter[version]':'885.1', 'filter[preReleaseVersion.version]':versionString,
+    'filter[app]':app.id, 'filter[version]':candidateBuild, 'filter[preReleaseVersion.version]':versionString,
     'filter[preReleaseVersion.platform]':'IOS', 'filter[expired]':'false', 'filter[processingState]':'VALID',
   });
   const builds = await list('builds?' + query);
-  if (builds.length !== 1) throw Error('Apple did not return the exact processed build 1.0.1 (885.1).');
-  if (builds[0].attributes.buildAudienceType === 'INTERNAL_ONLY') throw Error('Build 885.1 is restricted to internal TestFlight distribution.');
+  if (builds.length !== 1) throw Error('Apple did not return the selected processed build '+candidateBuild);
+  if (builds[0].attributes.buildAudienceType === 'INTERNAL_ONLY') throw Error('Build '+candidateBuild+' is restricted to internal TestFlight distribution.');
   const buildPath = 'appStoreVersions/' + version.id + '/relationships/build';
   await api(buildPath, 'PATCH', {type:'builds',id:builds[0].id});
   if ((await list(buildPath))?.id !== builds[0].id) throw Error('Build assignment was not confirmed.');

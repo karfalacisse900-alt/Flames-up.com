@@ -3,9 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       submit_for_review:
-        description: Submit version 1.0.1 build 885.1 to Apple after the listing is verified
+        description: Submit the selected 1.0.1 build to Apple after verifying the listing
         type: boolean
         default: false
+      candidate_build:
+        description: Exact processed build number containing the approved Home framing changes
+        type: string
+        default: ''
       metadata_only:
         description: Stage the listing text before the final screenshots are available
         type: boolean
@@ -37,6 +41,7 @@ jobs:
       - name: Prepare and read back the editable iOS listing
         if: ${{ !inputs.read_testflight_status }}
         env:
+          CAPTRO_REVIEW_BUILD: ${{ inputs.candidate_build }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
