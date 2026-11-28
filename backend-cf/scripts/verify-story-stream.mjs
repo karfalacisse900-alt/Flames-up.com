@@ -44,6 +44,11 @@ try {
     const unsignedResponse=await fetch('https://videodelivery.net/'+fixture+path,{signal:AbortSignal.timeout(15000)});
     assert.ok([401,403,404].includes(unsignedResponse.status),'Fixture accepted an unsigned request, HTTP '+unsignedResponse.status);
   }
+  if(process.argv.includes('--staging')){
+    execFileSync(process.execPath,['scripts/staging-launch-security.mjs','--private-story'],{
+      cwd:new URL('../',import.meta.url),stdio:'inherit',env:{...env,STORY_FIXTURE_UID:fixture}
+    });
+  }
   console.log('PASS synthetic Story: iOS TUS upload, signed-only origin, signed manifest and moderation sample, unsigned requests denied.');
 }finally{
   await rm(dir,{recursive:true,force:true});

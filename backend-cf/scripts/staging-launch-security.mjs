@@ -19,11 +19,12 @@ const admin=()=>({...headers(service),apikey:service,Prefer:'return=representati
 const insert=(table,body)=>req(base+'/rest/v1/'+table,{method:'POST',headers:admin(),body:JSON.stringify(body)},[201]);
 const call=(path,token,method='GET',body,statuses=[200])=>req(api+path,{method,headers:headers(token??anon),...(body?{body:JSON.stringify(body)}:{})},statuses);
 async function check(name,fn){await fn();evidence.push(name);console.log('PASS '+name);}
+const storyOnly = process.argv.includes('--private-story');
 const videoSoundOnly = process.argv.includes('--home-video-sound');
 const retirementOnly = process.argv.includes('--professional-retirement');
 async function run() {
 try {
- if (!retirementOnly && !videoSoundOnly) {
+ if (!retirementOnly && !videoSoundOnly && !storyOnly) {
  const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
  if(state.n===0){
   let schema=await readFile(join(process.env.RUNNER_TEMP,'captro-schema.sql'),'utf8');
@@ -43,7 +44,7 @@ try {
   kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
- await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
+ await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(storyOnly ? {CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_STREAM_TOKEN:process.env.CLOUDFLARE_STREAM_TOKEN} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
  worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--local','--ip','127.0.0.1','--port','8788'],{stdio:['ignore','ignore','ignore'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
  let ready=false;for(let i=0;i<60;i++){ready=await fetch(api,{signal:AbortSignal.timeout(1000)}).then(r=>r.ok).catch(()=>false);if(ready)break;await sleep(1000);}assert.ok(ready,'Local candidate Worker starts');
  for(const label of ['a','b']) {
@@ -52,6 +53,25 @@ try {
   const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
   users.at(-1).token=session.access_token;
   await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
+ }
+ if (storyOnly) {
+  const [owner,other] = users;
+  const uid=process.env.STORY_FIXTURE_UID;
+  assert.match(uid,/^[a-f0-9]{32}$/);
+  const url='https://videodelivery.net/'+uid+'/manifest/video.m3u8';
+  await insert('app_media_assets',{id:randomUUID(),user_id:owner.id,storage_provider:'stream',storage_key:uid,
+    media_type:'video',upload_status:'uploaded',moderation_status:'approved',public_url:url,metadata:{upload_context:'story'}});
+  const story=await call('/statuses',owner.token,'POST',{image:url,visibility:'private',media_type:'video',duration:15});
+  assert.ok(story.id && story.image && story.image!==url);
+  const storyFor=groups=>groups.flatMap(group=>group.statuses).find(row=>row.id===story.id);
+  const visible=storyFor(await call('/statuses',owner.token));
+  assert.ok(visible && visible.image!==url);
+  const manifest=await fetch(visible.image);
+  assert.ok(manifest.ok && (await manifest.text()).startsWith('#EXTM3U'),'Owner cannot play fixture');
+  assert.ok(!storyFor(await call('/statuses',other.token)));
+  assert.ok(!storyFor(await req(api+'/statuses/public')));
+  console.log('PASS staging private Story: publish approved fixture, owner rail and signed playback, excluded from other and guest rails.');
+  return;
  }
  if (videoSoundOnly) {
   // The fixture is an approved media record on the isolated staging project.
@@ -206,9 +226,9 @@ try {
 } finally {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){
-  if (videoSoundOnly) {
+  if (videoSoundOnly || storyOnly) {
    assert.match(u.id,/^[a-f0-9-]{36}$/i);
-   for (const [table,column] of [['app_media_assets','user_id'],['app_posts','app_user_id'],['app_users','id']]) {
+   for (const [table,column] of [['app_stories','user_id'],['app_media_assets','user_id'],['app_posts','app_user_id'],['app_users','id']]) {
     await req(base+'/rest/v1/'+table+'?'+column+'=eq.'+u.id,{method:'DELETE',headers:admin()},[200,204]);
    }
    await req(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()},[200,204]);
