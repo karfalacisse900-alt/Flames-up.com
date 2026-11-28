@@ -13,6 +13,8 @@ final class MediaWritingTests: XCTestCase {
       XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 25))
       app.buttons[label].tap()
       XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+      XCTAssertGreaterThan(canvas.frame.width, 140, "The gesture must span the media viewport")
+      XCTAssertGreaterThan(canvas.frame.height, 130, "A text label is too small to serve as the canvas")
       canvas.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.14,
         thenDragTo: canvas.coordinate(withNormalizedOffset: .init(dx: x, dy: y)))
       capture(app, "direct-drag-" + label)
