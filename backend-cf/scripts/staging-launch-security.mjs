@@ -19,12 +19,13 @@ const admin=()=>({...headers(service),apikey:service,Prefer:'return=representati
 const insert=(table,body)=>req(base+'/rest/v1/'+table,{method:'POST',headers:admin(),body:JSON.stringify(body)},[201]);
 const call=(path,token,method='GET',body,statuses=[200])=>req(api+path,{method,headers:headers(token??anon),...(body?{body:JSON.stringify(body)}:{})},statuses);
 async function check(name,fn){await fn();evidence.push(name);console.log('PASS '+name);}
+const badgeOnly = process.argv.includes('--badge-link');
 const storyOnly = process.argv.includes('--private-story');
 const videoSoundOnly = process.argv.includes('--home-video-sound');
 const retirementOnly = process.argv.includes('--professional-retirement');
 async function run() {
 try {
- if (!retirementOnly && !videoSoundOnly && !storyOnly) {
+ if (!retirementOnly && !videoSoundOnly && !storyOnly && !badgeOnly) {
  const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
  if(state.n===0){
   let schema=await readFile(join(process.env.RUNNER_TEMP,'captro-schema.sql'),'utf8');
@@ -53,6 +54,17 @@ try {
   const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
   users.at(-1).token=session.access_token;
   await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
+ }
+ if (badgeOnly) {
+  const [owner,other]=users;
+  const data={id:randomUUID(),version:0,display_name:'Staging sample',reason:'Public profile submitted for review.',links:['https://example.com/portfolio']};
+  await call('/verification/apply',owner.token,'POST',data);
+  const result=await call('/verification/me',owner.token);
+  assert.equal(result.application?.status,'under_review');
+  assert.equal(result.is_verified,false);
+  assert.equal((await call('/verification/me',other.token)).application,null);
+  console.log('PASS staging public-link application from iOS payload: under review, no badge issued, unrelated account has no request.');
+  return;
  }
  if (storyOnly) {
   const [owner,other] = users;
@@ -233,6 +245,11 @@ try {
 } finally {
  worker?.kill('SIGTERM');
  if(service)for(const u of users){
+  if (badgeOnly) {
+   // Preserve the append-only staging badge review record; remove the disposable login.
+   await req(base+'/auth/v1/admin/users/'+u.id,{method:'DELETE',headers:admin()});
+   continue;
+  }
   if (videoSoundOnly || storyOnly) {
    assert.match(u.id,/^[a-f0-9-]{36}$/i);
    for (const [table,column] of [['app_stories','user_id'],['app_media_assets','user_id'],['app_posts','app_user_id'],['app_users','id']]) {

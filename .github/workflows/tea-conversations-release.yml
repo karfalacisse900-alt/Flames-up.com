@@ -17,7 +17,24 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  badge-link:
+    if: ${{ inputs.verify_source == 'badge-link' && !inputs.deploy }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: backend-cf
+      - name: Send the release public-link form with a disposable staging account
+        working-directory: backend-cf
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/staging-launch-security.mjs --badge-link
   inspect:
+    if: ${{ inputs.verify_source != 'badge-link' }}
     runs-on: ubuntu-latest
     environment: captro-payments-live
     timeout-minutes: 12
