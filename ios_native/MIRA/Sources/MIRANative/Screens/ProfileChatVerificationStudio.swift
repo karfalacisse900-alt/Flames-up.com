@@ -480,21 +480,26 @@ public struct ProfileNativeView: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar(profileTabBarVisibility, for: .tabBar)
       .toolbar {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          ProfileToolbarDestinationButton(systemImage: "bookmark", accessibilityLabel: "Saved",
-            destination: CaptroFavoritesView(api: model.api))
-            .accessibilityIdentifier("profile.favorites")
-          ProfileToolbarDestinationButton(
-            systemImage: "bubble.left.and.bubble.right",
-            accessibilityLabel: "Chats",
-            destination: chatDestination.miraHideTabBarOnAppear()
-          )
-          ProfileToolbarDestinationButton(
-            systemImage: "gearshape",
-            accessibilityLabel: "Settings",
-            destination: settingsDestination
-          )
+        let tools = ToolbarItem(placement: .topBarTrailing) {
+          HStack(spacing: 0) {
+            ProfileToolbarDestinationButton(systemImage: "bookmark", accessibilityLabel: "Saved",
+              destination: CaptroFavoritesView(api: model.api))
+              .accessibilityIdentifier("profile.favorites")
+            ProfileToolbarDestinationButton(
+              systemImage: "bubble.left.and.bubble.right",
+              accessibilityLabel: "Chats",
+              destination: chatDestination.miraHideTabBarOnAppear()
+            )
+            ProfileToolbarDestinationButton(
+              systemImage: "gearshape",
+              accessibilityLabel: "Settings",
+              destination: settingsDestination
+            )
+          }
         }
+        if #available(iOS 26.0, *) {
+          tools.sharedBackgroundVisibility(.hidden)
+        } else { tools }
       }
       .task {
         await MainActor.run {

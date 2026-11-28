@@ -81,6 +81,7 @@ struct CaptroPostFramingEditor: View {
                   if rect.height > size.height + 0.5 { updated.cropY = min(1, max(0, start.cropY - value.translation.height / (rect.height - size.height))) }
                   items[selected].postFraming = updated
                 }.onEnded { _ in origin = nil })
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Crop preview")
                 .accessibilityHint("Use the vertical or horizontal position adjustment below to reposition the media")
                 .accessibilityIdentifier("post.crop.preview")
