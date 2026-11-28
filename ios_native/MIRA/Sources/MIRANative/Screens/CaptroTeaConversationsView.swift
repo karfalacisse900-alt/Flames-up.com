@@ -752,9 +752,9 @@ struct CaptroTeaComposer: View {
   }
   private var optionControls: some View {
     TeaLinkFlow(spacing: 8, rowSpacing: 8) {
-      panelButton("Borough", icon: "mappin.and.ellipse", value: .borough)
+      if editing != nil { panelButton("Borough", icon: "mappin.and.ellipse", value: .borough) }
       panelButton("Link", icon: "link", value: .link)
-      panelButton("Action", icon: "arrow.right", value: .action)
+      if editing != nil { panelButton("Action", icon: "arrow.right", value: .action) }
     }.padding(.top, 8)
   }
   @ViewBuilder private var selectedPanel: some View {

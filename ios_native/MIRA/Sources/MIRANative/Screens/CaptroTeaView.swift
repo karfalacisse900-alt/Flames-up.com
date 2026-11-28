@@ -128,26 +128,16 @@ enum CaptroTeaPalette: String {
   @State private var receivedAt: Date?
   @ScaledMetric(relativeTo: .subheadline) private var filterSize: CGFloat = 14
   @State private var filter = "All"
-  @State private var city = ""
-  @State private var cityDraft = ""
-  @State private var choosingCity = false
   @State private var requestID: UUID?
-  @State private var citySnapshots: [String: ActivitySnapshot] = [:]
   @Environment(\.scenePhase) private var listScenePhase
   @State private var restoredScope: String?
   private struct ReadingPosition: Codable {
-    var filter, city: String
+    var filter: String
     var mixedOrder: [String]
     var anchor: CaptroFeedViewport.Anchor?
   }
 
-  private struct ActivitySnapshot {
-    let entries: [CaptroTeaEntry]
-    let cursor: String?
-    let receivedAt: Date?
-    let loaded: Bool
-  }
-  private var queryKey: String { api.presentationScope + ":" + city }
+  private var queryKey: String { api.presentationScope + ":" }
   private var activityViewportKey: String { "tea-list:" + queryKey + ":" + filter }
 
 
@@ -204,17 +194,9 @@ enum CaptroTeaPalette: String {
           await load(reset: true)
         }
       }
-      .alert("Activities by city", isPresented: $choosingCity) {
-        TextField("City", text: $cityDraft)
-        Button("Cancel", role: .cancel) {}
-        Button("Show activities") {
-          let value = cityDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-          if !value.isEmpty { switchCity(value); filter = "Nearby"; section = "Clubs & Events" }
-        }
-      } message: { Text("Choose a city for clubs, events and activities. This does not request your precise location or filter conversation posts.") }
       .tint(CaptroTeaStyle.accent)
       .onChange(of: viewerID) { _, _ in
-        restoredScope = nil; requestID = nil; loading = false; citySnapshots = [:]; city = ""; filter = "All"; section = "Conversations"
+        restoredScope = nil; requestID = nil; loading = false; filter = "All"; section = "Conversations"
         path = NavigationPath(); entries = []; cursor = nil; didLoad = false; receivedAt = nil; created = nil; composing = false
         creatingActivity = nil; pendingNote = false; pendingActivity = nil; createdActivity = nil; activityChoices = []; choosingActivity = false; creationError = nil
         api.teaConversations.invalidate()
@@ -306,10 +288,9 @@ enum CaptroTeaPalette: String {
         MIRAHairline(color: CaptroTeaStyle.separator)
         if section != "Conversations" {
         HStack {
-          Text(city.isEmpty ? "Clubs & Events" : "Activities in " + city)
+          Text("Clubs & Events")
             .font(.caption).foregroundStyle(.secondary)
           Spacer()
-          if section != "Conversations", !city.isEmpty { Button("Change city") { cityDraft = city; choosingCity = true }.font(.caption).frame(minHeight: 44) }
           else if section != "Conversations", filter != "Activities" {
             Button("All activities") { showAllActivities() }
               .font(.caption).frame(minHeight: 44).accessibilityIdentifier("tea.activities")
@@ -319,7 +300,7 @@ enum CaptroTeaPalette: String {
         ZStack {
           activityList
       CaptroTeaConversationsList(api: api, active: isActive && path.isEmpty && section == "Conversations", viewerID: viewerID, signIn: signIn, created: created,
-        activities: city.isEmpty ? entries : [], activityCursor: cursor, activitiesLoaded: didLoad,
+        activities: entries, activityCursor: cursor, activitiesLoaded: didLoad,
         activityError: error, loadActivities: { reset in await load(reset: reset) },
         openActivity: { if path.isEmpty { path.append($0) } }) { post in
         if path.isEmpty { path.append(post) }
@@ -344,9 +325,9 @@ enum CaptroTeaPalette: String {
 
   private func filterTabs(expanded: Bool) -> some View {
     HStack(spacing: 0) {
-      ForEach(["All", "Clubs", "Events", "Nearby"], id: \.self) { item in
+      ForEach(["All", "Clubs", "Events"], id: \.self) { item in
         Button { selectFilter(item) } label: {
-          Text(item == "Nearby" ? "Activities by city" : item).font(.system(size: filterSize, weight: filter == item ? .semibold : .regular))
+          Text(item).font(.system(size: filterSize, weight: filter == item ? .semibold : .regular))
             .foregroundStyle(filter == item ? CaptroTeaStyle.accent : MIRATheme.Color.textPrimary)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8).padding(.vertical, 10)
@@ -376,7 +357,7 @@ enum CaptroTeaPalette: String {
         }
         ForEach(discoveryEntries) { entry in
           listRow {
-            Button { if path.isEmpty { path.append(entry) } } label: { CaptroTeaRow(entry: entry, nearby: !city.isEmpty) }
+            Button { if path.isEmpty { path.append(entry) } } label: { CaptroTeaRow(entry: entry) }
               .background(CaptroFeedViewportMarker(owner: api.teaDetails.listViewport,
                 postID: entry.id, feed: activityViewportKey).allowsHitTesting(false))
               .buttonStyle(.plain)
@@ -432,7 +413,7 @@ enum CaptroTeaPalette: String {
       .foregroundStyle(CaptroTeaStyle.accent)
   }
   private func showAllActivities() {
-    switchCity(""); filter = "Activities"; section = "Clubs & Events"
+    filter = "Activities"; section = "Clubs & Events"
   }
   private func chooseActivity() async {
     guard !checkingCreation, viewerID != nil else { return }
@@ -457,7 +438,7 @@ enum CaptroTeaPalette: String {
     createdActivity = nil
     // Open the owner's existing details route, including private listings.
     // Refresh through discovery authorization; never insert a private listing.
-    requestID = nil; loading = false; receivedAt = nil; citySnapshots = [:]
+    requestID = nil; loading = false; receivedAt = nil
     api.teaDetails.invalidate()
     path.append(post)
     Task { await load(reset: true) }
@@ -475,7 +456,7 @@ enum CaptroTeaPalette: String {
     let all = section == "Conversations"
     let anchor = all ? api.teaConversations.listViewport.savedAnchor(for: "tea-list")
                      : api.teaDetails.listViewport.savedAnchor(for: activityViewportKey)
-    let position = ReadingPosition(filter: filter, city: city,
+    let position = ReadingPosition(filter: filter,
       mixedOrder: api.teaConversations.notesList().discovery.committed, anchor: anchor)
     Task { await MIRALocalJSONCache.save(position, key: "timeline.notes.reading.v1", expectedScopeIdentifier: scope) }
   }
@@ -488,9 +469,7 @@ enum CaptroTeaPalette: String {
     guard !Task.isCancelled, owner == api.presentationScope else { return }
     restoredScope = owner
     guard path.isEmpty, filter == "All", let saved,
-          ["All", "Clubs", "Events", "Activities", "Nearby"].contains(saved.filter),
-          saved.filter != "Nearby" || !saved.city.isEmpty else { return }
-    switchCity(saved.filter == "Nearby" ? saved.city : "")
+          ["All", "Clubs", "Events", "Activities"].contains(saved.filter) else { return }
     filter = saved.filter
     section = filter == "All" ? "Conversations" : "Clubs & Events"
     let model = api.teaConversations.notesList()
@@ -503,23 +482,10 @@ enum CaptroTeaPalette: String {
   }
 
   private func selectFilter(_ item: String) {
-    if item == "Nearby" { cityDraft = city; choosingCity = true; return }
-    switchCity("")
     filter = item
     section = item == "All" ? "Conversations" : "Clubs & Events"
   }
 
-  private func switchCity(_ next: String) {
-    let normalized = next.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard city != normalized else { return }
-    if citySnapshots.count >= 8, let oldest = citySnapshots.keys.sorted().first { citySnapshots.removeValue(forKey: oldest) }
-    citySnapshots[city] = ActivitySnapshot(entries: entries, cursor: cursor, receivedAt: receivedAt, loaded: didLoad)
-    requestID = nil; loading = false; error = nil
-    city = normalized
-    let snapshot = citySnapshots[city]
-    entries = snapshot?.entries ?? []; cursor = snapshot?.cursor
-    receivedAt = snapshot?.receivedAt; didLoad = snapshot?.loaded ?? false
-  }
 
   private func listRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
     content()
@@ -542,7 +508,7 @@ enum CaptroTeaPalette: String {
     let expectedQuery = queryKey
     let owner = api.presentationScope
     let diskScope = MIRALocalJSONCache.currentScopeIdentifier
-    let diskKey = "timeline.activities.v1:" + city
+    let diskKey = "timeline.activities.v1:"
     error = nil
     defer { if requestID == token { loading = false; requestID = nil } }
     if reset, !didLoad, entries.isEmpty,
@@ -553,7 +519,6 @@ enum CaptroTeaPalette: String {
     guard owner == api.presentationScope, requestID == token, queryKey == expectedQuery else { return }
     var params: [URLQueryItem] = [URLQueryItem(name: "include_posts", value: "1")]
     if !reset, let cursor { params.append(URLQueryItem(name: "cursor", value: cursor)) }
-    if !city.isEmpty { params.append(URLQueryItem(name: "city", value: city)) }
     var path = URLComponents()
     path.path = "/tea"
     if !params.isEmpty { path.queryItems = params }
@@ -569,7 +534,6 @@ enum CaptroTeaPalette: String {
         guard visited.insert(next).inserted, visited.count <= 16 else { throw MIRAAPIError.decodingFailed }
         var nextPath = URLComponents(); nextPath.path = "/tea"
         nextPath.queryItems = [URLQueryItem(name: "include_posts", value: "1"), URLQueryItem(name: "cursor", value: next)]
-        if !city.isEmpty { nextPath.queryItems?.append(URLQueryItem(name: "city", value: city)) }
         result = try await api.getFresh(nextPath.string ?? "/tea")
         refreshed += result.items
       }
@@ -581,7 +545,7 @@ enum CaptroTeaPalette: String {
       cursor = result.nextCursor
       didLoad = true
       receivedAt = Date()
-      if city.isEmpty { api.teaDetails.saveListing(entries, cursor: cursor) }
+      api.teaDetails.saveListing(entries, cursor: cursor)
       await MIRALocalJSONCache.save(CaptroTeaPage(items: entries, nextCursor: cursor), key: diskKey, expectedScopeIdentifier: diskScope)
     } catch is CancellationError {
     } catch MIRAAPIError.server(_, let code, _) where code == "TEA_INVALID_PAGE" && !reset {
@@ -602,7 +566,6 @@ enum CaptroTeaPalette: String {
 
 private struct CaptroTeaRow: View {
   let entry: CaptroTeaEntry
-  var nearby = false
 
   var body: some View {
     HStack(spacing: 10) {
@@ -614,10 +577,6 @@ private struct CaptroTeaRow: View {
           TeaTimestamp(entry: entry)
           Text("·").font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary).accessibilityHidden(true)
           Text(entry.typeLabel).font(.footnote).foregroundStyle(CaptroTeaStyle.accent)
-          if nearby {
-            Text("·").font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary).accessibilityHidden(true)
-            Text("Nearby").font(.footnote).foregroundStyle(CaptroTeaStyle.accent)
-          }
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).accessibilityHidden(true)
