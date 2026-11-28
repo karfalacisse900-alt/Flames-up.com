@@ -36,10 +36,22 @@ final class StoreCaptureTests: XCTestCase {
     XCTAssertTrue(photo.waitForExistence(timeout: 15))
     let origin = app.frame.origin
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: photo.frame.midX - origin.x, dy: photo.frame.midY - origin.y)).tap()
-    let confirmPhoto = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Add' OR label == 'Done'")).firstMatch
-    XCTAssertTrue(confirmPhoto.wait(for: \.isEnabled, toEqual: true, timeout: 8))
-    confirmPhoto.tap()
-    XCTAssertTrue(app.buttons["composer.edit"].wait(for: \.isEnabled, toEqual: true, timeout: 20))
+    // Photos can open its one-up review screen before returning the selected asset.
+    let reviewDone = app.buttons["PUOneUpBarButtonItemIdentifierAssetExplorerReviewScreenDone"]
+    let gridAdd = app.buttons.matching(NSPredicate(format: "label == 'Add' OR label BEGINSWITH 'Add ('")).firstMatch
+    let editorReady = app.buttons["composer.edit"]
+    for _ in 0..<4 {
+      if editorReady.isEnabled && editorReady.isHittable { break }
+      if reviewDone.waitForExistence(timeout: 2), reviewDone.isHittable {
+        reviewDone.tap()
+      } else if gridAdd.waitForExistence(timeout: 2), gridAdd.isHittable && gridAdd.isEnabled {
+        gridAdd.tap()
+      } else if app.buttons["Done"].isHittable {
+        app.buttons["Done"].tap()
+      }
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+    }
+    XCTAssertTrue(editorReady.wait(for: \.isEnabled, toEqual: true, timeout: 20), app.debugDescription)
     XCTAssertTrue(app.buttons["composer.create"].isEnabled)
     capture("02-create-post")
   }
