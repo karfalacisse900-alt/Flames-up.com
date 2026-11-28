@@ -1,3 +1,5 @@
+import { discussionLinks } from './tea-conversations.ts';
+
 // Login Kit is used once as private application evidence. The server never stores OAuth tokens.
 const redirect = 'https://captro-site.pages.dev/verification/tiktok/return';
 export const badgeScopes = ['user.info.basic', 'user.info.profile'];
@@ -20,17 +22,17 @@ async function key(config: Config) {
   return crypto.subtle.importKey('raw',utf8.encode(config.secret),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
 }
 async function ticket(config: Config, actor: string, purpose: string, data: object) {
-  const body = b64(utf8.encode(JSON.stringify({purpose,actor,until:Date.now()+600000,...data})));
-  const sig = await crypto.subtle.sign('HMAC',await key(config),utf8.encode('captro.badge.'+body));
+  const body = b64(utf8.encode(JSON.stringify({until:Date.now()+600000,...data})));
+  const sig = await crypto.subtle.sign('HMAC',await key(config),utf8.encode(JSON.stringify(['captro.badge',actor,purpose,body])));
   return body+'.'+b64(new Uint8Array(sig));
 }
 async function readTicket(config: Config, actor: string, purpose: string, value: unknown) {
   try {
     if (typeof value!=='string'||value.length>6000) throw Error();
     const [body,sig,extra] = value.split('.');
-    if (extra!==undefined || !sig || !await crypto.subtle.verify('HMAC',await key(config),decode(sig),utf8.encode('captro.badge.'+body))) throw Error();
+    if (extra!==undefined || !sig || !await crypto.subtle.verify('HMAC',await key(config),decode(sig),utf8.encode(JSON.stringify(['captro.badge',actor,purpose,body])))) throw Error();
     const data=JSON.parse(new TextDecoder().decode(decode(body)));
-    if(data.actor!==actor || data.purpose!==purpose || data.until<=Date.now()) throw Error();
+    if(!Number.isSafeInteger(data.until) || data.until<=Date.now()) throw Error();
     return data;
   } catch { throw Error('BADGE_INVALID'); }
 }
@@ -69,7 +71,6 @@ export async function finishBadgeConnection(config:Config, actor:string, input:a
     await post('oauth/revoke/',{token:grant.access_token}).catch(()=>undefined);
   }
 }
-import { discussionLinks } from './tea-conversations.ts';
 export async function verifiedBadgeEvidence(config:Config, actor:string, proof:unknown) {
   const {handle,url}=await readTicket(config,actor,'application',proof);
   return {method:'tiktok_connected',handle,url};

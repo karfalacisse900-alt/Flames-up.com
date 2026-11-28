@@ -48,7 +48,9 @@ export function mountAccountBadges(api:any,d:Deps) {
     }));
   }
   api.post('/verification/apply',d.auth,wrap(async(c:any)=>{
-    const {tiktok_proof:proof,...input}=await c.req.json();
+    const body=await c.req.json();
+    if (!body || typeof body!=='object' || Array.isArray(body)) throw Error('BADGE_INVALID');
+    const {tiktok_proof:proof,...input}=body;
     const {id,...validated}=badgeInput('submit',input);
     let data:Record<string,unknown>={...validated,evidence:{method:'applicant_supplied'}};
     if(proof!==undefined) {

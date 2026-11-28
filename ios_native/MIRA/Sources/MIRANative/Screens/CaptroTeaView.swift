@@ -291,7 +291,7 @@ enum CaptroTeaPalette: String {
           Text("Clubs & Events")
             .font(.caption).foregroundStyle(.secondary)
           Spacer()
-          else if section != "Conversations", filter != "Activities" {
+          if filter != "Activities" {
             Button("All activities") { showAllActivities() }
               .font(.caption).frame(minHeight: 44).accessibilityIdentifier("tea.activities")
           }
