@@ -344,14 +344,14 @@ final class HomeFullBleedTests: XCTestCase {
     }
     page.buttons["captro.editorialCard"].tap()
     let detailMedia = app.descendants(matching: .any)["post.detail.media"].firstMatch
-    let writing = app.staticTexts["post.detail.mediaWriting"].firstMatch
     XCTAssertTrue(detailMedia.waitForExistence(timeout: 5))
     XCTAssertEqual(detailMedia.frame.height / detailMedia.frame.width, 1.25, accuracy: 0.01,
       "Details must use the exact same selected framing as Home")
-    XCTAssertFalse(writing.exists)
-    XCTAssertFalse(detailMedia.staticTexts["FIRST PHOTO"].exists,
-      "Original media stays clear in Details")
-    XCTAssertFalse(app.staticTexts["FIRST PHOTO"].exists)
+    XCTAssertTrue(detailMedia.staticTexts["FIRST PHOTO"].exists,
+      "Saved cover writing uses the same media placement in Home and Details")
+    XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "FIRST PHOTO")).count, 1,
+      "Cover writing must not also become a separate detail title or caption")
+    capture(app, "mixed-carousel-details-saved-writing")
   }
 
   func testMixedCarouselAutomaticallyReachesLastSlideWithoutResizing() {
