@@ -534,7 +534,7 @@ private enum CaptroHomeFeedVisualFixtures {
             ProcessInfo.processInfo.arguments.contains("--captro-visual-long-text") ? 90 : 10),
           "images": [mediaURL.absoluteString], "feedMediaUrls": [mediaURL.absoluteString],
           "mediaDimensions": [["width": size.width, "height": size.height]],
-          "postType": "place", "createdAt": "2026-09-04T09:41:00Z",
+          "postType": "general", "createdAt": "2026-09-04T09:41:00Z",
         ]
         return try JSONDecoder().decode(MIRAPost.self, from: JSONSerialization.data(withJSONObject: json))
       }

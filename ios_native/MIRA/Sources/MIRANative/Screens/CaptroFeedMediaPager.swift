@@ -14,7 +14,15 @@ struct CaptroMediaPager: View {
   var frameSize: CGSize? = nil
   @Binding var stampReading: CaptroFeedStampReadingState
 
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  private var reduceMotion: Bool {
+#if DEBUG
+    // Exercise manual framing with the same Reduce Motion rules, separately
+    // from the auto-advance test. Slow XCTest snapshots otherwise race its timer.
+    if ProcessInfo.processInfo.arguments.contains("--captro-visual-reduce-motion") { return true }
+#endif
+    return systemReduceMotion
+  }
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ScaledMetric(relativeTo: .body) private var normalReadingBudget: CGFloat = 250
   @Environment(\.scenePhase) private var scenePhase

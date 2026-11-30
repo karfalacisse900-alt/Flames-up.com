@@ -321,7 +321,7 @@ final class HomeFullBleedTests: XCTestCase {
   }
 
   func testMixedCarouselKeepsOneFeedFrame() {
-    let app = launch(["--captro-visual-mixed-carousel"])
+    let app = launch(["--captro-visual-mixed-carousel", "--captro-visual-reduce-motion"])
     let page = app.otherElements["home.post.page.mixed-carousel"]
     XCTAssertTrue(page.waitForExistence(timeout: 20))
     let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
@@ -343,7 +343,7 @@ final class HomeFullBleedTests: XCTestCase {
       XCTAssertEqual(page.frame.height, fixedHeight, accuracy: 1)
     }
     page.buttons["captro.editorialCard"].tap()
-    let detailMedia = app.collectionViews["post.detail.media"]
+    let detailMedia = app.descendants(matching: .any)["post.detail.media"].firstMatch
     let writing = app.staticTexts["post.detail.mediaWriting"].firstMatch
     XCTAssertTrue(detailMedia.waitForExistence(timeout: 5))
     XCTAssertEqual(detailMedia.frame.height / detailMedia.frame.width, 1.25, accuracy: 0.01,
@@ -352,6 +352,19 @@ final class HomeFullBleedTests: XCTestCase {
     XCTAssertFalse(detailMedia.staticTexts["FIRST PHOTO"].exists,
       "Original media stays clear in Details")
     XCTAssertFalse(app.staticTexts["FIRST PHOTO"].exists)
+  }
+
+  func testMixedCarouselAutomaticallyReachesLastSlideWithoutResizing() {
+    // Separate from the manual geometry test: keep auto-advance enabled and
+    // require the actual photo -> photo -> video -> photo path to finish.
+    let app = launch(["--captro-visual-mixed-carousel"])
+    let page = app.otherElements["home.post.page.mixed-carousel"]
+    XCTAssertTrue(page.waitForExistence(timeout: 30))
+    let initial = page.frame
+    XCTAssertTrue(page.staticTexts["Photo 4 of 4"].waitForExistence(timeout: 30))
+    XCTAssertEqual(page.frame.height, initial.height, accuracy: 1)
+    XCTAssertEqual(page.frame.minY, initial.minY, accuracy: 2)
+    capture(app, "mixed-carousel-auto-final-slide")
   }
 
   func testVideoFillsScreenWidth() {
