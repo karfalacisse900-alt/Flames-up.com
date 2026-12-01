@@ -19,6 +19,25 @@ final class TeaNoteTests: XCTestCase {
     let item = XCTAttachment(screenshot:app.screenshot()); item.name = name; item.lifetime = .keepAlways; add(item)
   }
   private func field(_ id: String, _ app: XCUIApplication) -> XCUIElement { app.textFields[id].exists ? app.textFields[id] : app.textViews[id] }
+  func testNoteDraftSurvivesBackgroundAndComposerReopen() {
+    let app = launch()
+    openNewNote(app)
+    let title = field("tea.compose.title", app)
+    XCTAssertTrue(title.waitForExistence(timeout: 10))
+    title.tap(); title.typeText("Persistent draft " + UUID().uuidString)
+    let expected = title.value as? String
+    let body = field("tea.compose.body", app)
+    body.tap(); body.typeText("Keep these edits while I switch apps.")
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertEqual(field("tea.compose.title", app).value as? String, expected)
+    app.buttons["Cancel"].tap()
+    openNewNote(app)
+    XCTAssertEqual(field("tea.compose.title", app).value as? String, expected)
+    XCTAssertEqual(field("tea.compose.body", app).value as? String, "Keep these edits while I switch apps.")
+    shot("restored-note-draft", app)
+  }
+
   func testCastingApplicationFromRowKeepsRowClosedAndConfirmsOnlyAfterSubmit() {
     let app = launch()
     XCTAssertTrue(app.staticTexts["Notes"].exists)

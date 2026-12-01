@@ -64,7 +64,7 @@ struct CaptroTeaNoteActionResolution: Decodable {
   let listing: CaptroTeaEntry?
 }
 
-struct CaptroTeaNotePayload: Encodable {
+struct CaptroTeaNotePayload: Codable, Hashable {
   let title, body: String
   let links: [String]
   let requestID: String?

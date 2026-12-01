@@ -3,6 +3,28 @@ import UIKit
 @testable import MIRANative
 
 final class CaptroCacheIsolationTests: XCTestCase {
+  func testNoteDraftKeepsLatestEditAndRequestIdentityWithoutCrossAccountWrites() throws {
+    let owner = UUID().uuidString
+    MIRALocalJSONCache.setAccountScope(userId: owner)
+    defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
+    let scope = MIRALocalJSONCache.currentScopeIdentifier, key = "tea.composer.test." + UUID().uuidString
+    let request = UUID().uuidString
+    func payload(_ body: String) -> CaptroTeaNotePayload {
+      CaptroTeaNotePayload(title: "Draft", body: body, links: ["https://example.com"], requestID: request,
+        version: 3, borough: nil, primaryAction: nil)
+    }
+    MIRALocalJSONCache.writeDraft(payload("first"), key: key, scope: scope)
+    MIRALocalJSONCache.writeDraft(payload("latest"), key: key, scope: scope)
+    XCTAssertEqual(MIRALocalJSONCache.draft(CaptroTeaNotePayload.self, key: key, scope: scope), payload("latest"))
+    MIRALocalJSONCache.setAccountScope(userId: UUID().uuidString)
+    XCTAssertNil(MIRALocalJSONCache.draft(CaptroTeaNotePayload.self, key: key, scope: scope))
+    MIRALocalJSONCache.writeDraft(payload("wrong account"), key: key, scope: scope)
+    MIRALocalJSONCache.setAccountScope(userId: owner)
+    XCTAssertEqual(MIRALocalJSONCache.draft(CaptroTeaNotePayload.self, key: key, scope: scope), payload("latest"))
+    MIRALocalJSONCache.writeDraft(Optional<CaptroTeaNotePayload>.none, key: key, scope: scope)
+    XCTAssertNil(MIRALocalJSONCache.draft(CaptroTeaNotePayload.self, key: key, scope: scope))
+  }
+
   func testRestoredFeedSnapshotsAreQuerySpecificAndRetiredOnAccountChange() async {
     let owner = UUID().uuidString
     defer { MIRALocalJSONCache.setAccountScope(userId: nil) }

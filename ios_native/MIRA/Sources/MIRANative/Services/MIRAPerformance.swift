@@ -400,6 +400,24 @@ public enum MIRALocalJSONCache {
     SHA256.hash(data: Data(accountScope.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
+  // Small composer snapshots must finish writing before iOS suspends the app.
+  // Pin the account and serialize writes so an older edit cannot win a race.
+  public static func draft<T: Codable>(_ type: T.Type, key: String, scope: String) -> T? {
+    feedIOLock.withLock {
+      guard scope == currentScopeIdentifier, let file = cacheFileURL(for: key, scope: accountScope),
+            let data = try? Data(contentsOf: file) else { return nil }
+      return try? JSONDecoder().decode(type, from: data)
+    }
+  }
+  public static func writeDraft<T: Codable>(_ value: T?, key: String, scope: String) {
+    feedIOLock.withLock {
+      guard scope == currentScopeIdentifier, let file = cacheFileURL(for: key, scope: accountScope) else { return }
+      guard let value else { try? FileManager.default.removeItem(at: file); return }
+      guard let data = try? JSONEncoder().encode(value) else { return }
+      try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+  }
+
   public static func load<T: Decodable>(_ type: T.Type, key: String, maxAge: TimeInterval = 60 * 60 * 24,
     expectedScopeIdentifier: String? = nil) async -> T? {
     let scope = accountScope

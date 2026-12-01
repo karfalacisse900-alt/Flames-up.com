@@ -683,6 +683,12 @@ struct TeaLinkFlow: Layout {
   }
 }
 
+private struct TeaComposerDraft: Codable, Equatable {
+  var payload: CaptroTeaNotePayload
+  var pending: CaptroTeaNotePayload?
+  var linkDraft: String
+}
+
 struct CaptroTeaComposer: View {
   let api: MIRAAPIClient
   let editing: CaptroTeaConversation?
@@ -693,6 +699,9 @@ struct CaptroTeaComposer: View {
   @State private var links: [String]
   @State private var saving = false
   @State private var error: String?
+  private let draftScope: String
+  private let draftKey: String
+  @State private var completed = false
   @State private var requestID = UUID().uuidString
   @State private var submitted: CaptroTeaNotePayload?
   @State private var borough: String
@@ -704,11 +713,18 @@ struct CaptroTeaComposer: View {
 
   init(api: MIRAAPIClient, editing: CaptroTeaConversation? = nil, saved: @escaping (CaptroTeaConversation) -> Void) {
     self.api = api; self.editing = editing; self.saved = saved
-    _title = State(initialValue: editing?.title ?? "")
-    _bodyText = State(initialValue: editing?.body ?? "")
-    _links = State(initialValue: editing?.links ?? [])
-    _borough = State(initialValue: editing?.borough ?? "")
-    _action = State(initialValue: editing?.primaryAction?.input)
+    let scope = MIRALocalJSONCache.currentScopeIdentifier
+    let key = "tea.composer.draft.v1." + (editing?.id ?? "new")
+    draftScope = scope; draftKey = key
+    let draft = MIRALocalJSONCache.draft(TeaComposerDraft.self, key: key, scope: scope)
+    _title = State(initialValue: draft?.payload.title ?? editing?.title ?? "")
+    _bodyText = State(initialValue: draft?.payload.body ?? editing?.body ?? "")
+    _links = State(initialValue: draft?.payload.links ?? editing?.links ?? [])
+    _borough = State(initialValue: draft?.payload.borough ?? editing?.borough ?? "")
+    _action = State(initialValue: draft == nil ? editing?.primaryAction?.input : draft?.payload.primaryAction)
+    _requestID = State(initialValue: draft?.payload.requestID ?? UUID().uuidString)
+    _submitted = State(initialValue: draft?.pending)
+    _linkDraft = State(initialValue: draft?.linkDraft ?? "")
   }
   private var valid: Bool {
     !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.count <= 160 &&
@@ -740,6 +756,21 @@ struct CaptroTeaComposer: View {
         }
       }.interactiveDismissDisabled(saving)
     }.tint(CaptroTeaStyle.accent)
+      .onChange(of: snapshot) { _, _ in persistDraft() }
+      .onDisappear { persistDraft() }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in persistDraft() }
+      .onReceive(NotificationCenter.default.publisher(for: .captroTeaAccessChanged)) { _ in
+        if draftScope != MIRALocalJSONCache.currentScopeIdentifier { dismiss() }
+      }
+  }
+  private var snapshot: TeaComposerDraft {
+    TeaComposerDraft(payload: CaptroTeaNotePayload(title: title, body: bodyText, links: links,
+      requestID: requestID, version: editing?.version, borough: borough, primaryAction: action),
+      pending: submitted, linkDraft: linkDraft)
+  }
+  private func persistDraft() {
+    guard !completed else { return }
+    MIRALocalJSONCache.writeDraft(snapshot, key: draftKey, scope: draftScope)
   }
   private var draftFields: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -828,7 +859,7 @@ struct CaptroTeaComposer: View {
     }
   }
   @MainActor private func save() async {
-    guard valid, !saving else { return }
+    guard valid, !saving, draftScope == MIRALocalJSONCache.currentScopeIdentifier else { return }
     if submitted == nil, !linkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       error = "Tap Add to include your link, or clear it before posting."
       panel = .link
@@ -841,16 +872,19 @@ struct CaptroTeaComposer: View {
     let payload = submitted ?? CaptroTeaNotePayload(title: title.trimmingCharacters(in: .whitespacesAndNewlines), body: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
       links: links.compactMap { CaptroTeaLink($0)?.url.absoluteString }, requestID: editing == nil ? requestID : nil, version: editing?.version, borough: borough.isEmpty ? nil : borough, primaryAction: action)
     submitted = payload
+    persistDraft()
     do {
       let result: CaptroTeaConversation
       if let editing { result = try await api.put("/tea/conversations/" + editing.id, body: payload) }
       else { result = try await api.post("/tea/conversations", body: payload) }
       guard owner == api.presentationScope else { return }
+      completed = true
+      MIRALocalJSONCache.writeDraft(Optional<TeaComposerDraft>.none, key: draftKey, scope: draftScope)
       saved(result); dismiss()
     } catch {
       guard owner == api.presentationScope else { return }
       switch error {
-      case MIRAAPIError.server(let status, _, let message) where [400,403,404,409].contains(status):
+      case MIRAAPIError.server(let status, _, let message) where [400,401,403,404,409,422,429].contains(status):
         submitted = nil
         self.error = message ?? "Couldn’t save this post. Check the details and try again."
       default:
