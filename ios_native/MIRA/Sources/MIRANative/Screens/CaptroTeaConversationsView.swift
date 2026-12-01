@@ -887,6 +887,8 @@ struct CaptroTeaComposer: View {
       case MIRAAPIError.server(let status, _, let message) where [400,401,403,404,409,422,429].contains(status):
         submitted = nil
         self.error = message ?? "Couldn’t save this post. Check the details and try again."
+      case MIRAAPIError.server(let status, _, let message) where status == 503:
+        self.error = message ?? "Content checks are temporarily unavailable. Your draft is saved. Try again."
       default:
         self.error = "Post wasn’t confirmed. Retry checks the same post before making changes. Your draft is still here."
       }
