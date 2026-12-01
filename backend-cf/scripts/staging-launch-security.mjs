@@ -59,7 +59,7 @@ try {
  }
  if (notesOnly) {
   const [owner,reader]=users;
-  const payload={title:'Staging draft recovery check',body:'Anyone interested in a weekend sketch walk? Bring a notebook.',links:[],requestID:randomUUID()};
+  const payload={title:'Staging draft recovery check',body:'Anyone interested in a weekend sketch walk? Bring a notebook.',links:[],request_id:randomUUID()};
   await check('ordinary account publishes through real backup moderation',async()=>{
    const created=await call('/tea/conversations',owner.token,'POST',payload);
    assert.ok(created.id);
@@ -69,7 +69,7 @@ try {
    assert.equal(visible.id,created.id);
    const rows=await req(base+'/rest/v1/app_tea_conversations?author_id=eq.'+owner.id+'&select=id',{headers:admin()});
    assert.equal(rows.length,1);
-   const updated=await call('/tea/conversations/'+created.id,owner.token,'PUT',{...payload,title:'Updated staging draft',version:created.version});
+   const updated=await call('/tea/conversations/'+created.id,owner.token,'PUT',{title:'Updated staging draft',body:payload.body,links:payload.links,version:created.version});
    assert.equal(updated.title,'Updated staging draft');
   });
   return;
