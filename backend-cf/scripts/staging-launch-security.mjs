@@ -19,13 +19,14 @@ const admin=()=>({...headers(service),apikey:service,Prefer:'return=representati
 const insert=(table,body)=>req(base+'/rest/v1/'+table,{method:'POST',headers:admin(),body:JSON.stringify(body)},[201]);
 const call=(path,token,method='GET',body,statuses=[200])=>req(api+path,{method,headers:headers(token??anon),...(body?{body:JSON.stringify(body)}:{})},statuses);
 async function check(name,fn){await fn();evidence.push(name);console.log('PASS '+name);}
+const notesOnly = process.argv.includes('--notes-publishing');
 const badgeOnly = process.argv.includes('--badge-link');
 const storyOnly = process.argv.includes('--private-story');
 const videoSoundOnly = process.argv.includes('--home-video-sound');
 const retirementOnly = process.argv.includes('--professional-retirement');
 async function run() {
 try {
- if (!retirementOnly && !videoSoundOnly && !storyOnly && !badgeOnly) {
+ if (!notesOnly && !retirementOnly && !videoSoundOnly && !storyOnly && !badgeOnly) {
  const [state]=await sql("select count(*)::int n from pg_tables where schemaname='public'");
  if(state.n===0){
   let schema=await readFile(join(process.env.RUNNER_TEMP,'captro-schema.sql'),'utf8');
@@ -41,12 +42,13 @@ try {
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
  const config={name:'captro-staging-security',main:resolve('src/index.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
+  ...(notesOnly ? {ai:{binding:'AI',remote:true}} : {}),
   d1_databases:[{binding:'DB',database_name:'ephemeral-security',database_id:'00000000-0000-0000-0000-000000000001'}],
   kv_namespaces:[{binding:'KV',id:'00000000000000000000000000000001'}],
   vars:{ENVIRONMENT:'test',DATABASE_PRIMARY:'supabase_postgres',SUPABASE_URL:base,STRIPE_MODE:'test',FRONTEND_URL:'https://captro-site.pages.dev',CAPTRO_ACCOUNT_CLEANUP_MANIFEST:'blocked'}};
  await writeFile(join(dir,'wrangler.json'),JSON.stringify(config));
  await writeFile(join(dir,'.dev.vars'),Object.entries({SUPABASE_ANON_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,...(storyOnly ? {CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_STREAM_TOKEN:process.env.CLOUDFLARE_STREAM_TOKEN} : {}),JWT_SECRET:randomBytes(32).toString('hex')}).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join('\n'),{mode:0o600});
- worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--local','--ip','127.0.0.1','--port','8788'],{stdio:['ignore','ignore','ignore'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
+ worker=spawn(process.execPath,[resolve('node_modules/wrangler/bin/wrangler.js'),'dev','--config',join(dir,'wrangler.json'),'--ip','127.0.0.1','--port','8788'],{stdio:['ignore','ignore','ignore'],env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
  let ready=false;for(let i=0;i<60;i++){ready=await fetch(api,{signal:AbortSignal.timeout(1000)}).then(r=>r.ok).catch(()=>false);if(ready)break;await sleep(1000);}assert.ok(ready,'Local candidate Worker starts');
  for(const label of ['a','b']) {
   const email=`captro-readiness-${randomUUID()}@example.com`,password=randomBytes(24).toString('hex');
@@ -54,6 +56,23 @@ try {
   const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
   users.at(-1).token=session.access_token;
   await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
+ }
+ if (notesOnly) {
+  const [owner,reader]=users;
+  const payload={title:'Staging draft recovery check',body:'Anyone interested in a weekend sketch walk? Bring a notebook.',links:[],requestID:randomUUID()};
+  await check('ordinary account publishes through real backup moderation',async()=>{
+   const created=await call('/tea/conversations',owner.token,'POST',payload);
+   assert.ok(created.id);
+   const retry=await call('/tea/conversations',owner.token,'POST',payload);
+   assert.equal(retry.id,created.id);
+   const visible=await call('/tea/conversations/'+created.id,reader.token);
+   assert.equal(visible.id,created.id);
+   const rows=await req(base+'/rest/v1/app_tea_conversations?author_id=eq.'+owner.id+'&select=id',{headers:admin()});
+   assert.equal(rows.length,1);
+   const updated=await call('/tea/conversations/'+created.id,owner.token,'PUT',{...payload,title:'Updated staging draft',version:created.version});
+   assert.equal(updated.title,'Updated staging draft');
+  });
+  return;
  }
  if (badgeOnly) {
   const [owner,other]=users;

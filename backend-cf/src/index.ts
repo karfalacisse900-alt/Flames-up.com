@@ -20524,7 +20524,8 @@ async function teaResponseAuthors(c: any, value: any) {
 }
 
 mountTeaConversations(api, {
-  screen: (c,text,surface) => screenTeaWrite(c,text,surface,(value,kind) => screenCaptroText(c.env,value,{surface:kind})),
+  screen: (c,text,surface) => screenTeaWrite(c,text,surface,(value,kind) => screenCaptroText(c.env,value,{surface:kind}),
+    value => screenStoryWithWorkersAI(c.env.AI,value,c.env.AI_TEXT_MODERATION_MODEL || '@cf/meta/llama-guard-3-8b')),
   authors: teaResponseAuthors,
   listings: (c, ids) => teaNoteListings(teaDependencies(c, getUserId(c)), ids),
   auth: authMiddleware, optionalAuth: teaAuth,
@@ -20541,7 +20542,8 @@ mountTeaConversations(api, {
 });
 
 mountTeaClubs(api, {
-  screen: (c,text,surface) => screenTeaWrite(c,text,surface,(value,kind) => screenCaptroText(c.env,value,{surface:kind})),
+  screen: (c,text,surface) => screenTeaWrite(c,text,surface,(value,kind) => screenCaptroText(c.env,value,{surface:kind}),
+    value => screenStoryWithWorkersAI(c.env.AI,value,c.env.AI_TEXT_MODERATION_MODEL || '@cf/meta/llama-guard-3-8b')),
   authors: teaResponseAuthors,
   auth: authMiddleware,
   viewer: async c => {

@@ -12,9 +12,11 @@ export async function resolveTeaReport(rpc: (name: string, body: any) => Promise
 }
 
 export async function screenTeaWrite(c: any, text: string, surface: string,
-  screen: (text: string, surface: string) => Promise<'allow'|'review'|'unavailable'>) {
+  screen: (text: string, surface: string) => Promise<'allow'|'review'|'unavailable'>,
+  fallback?: (text: string) => Promise<'allow'|'review'|'unavailable'>) {
   if (!text.trim()) return null;
-  const decision = await screen(text, surface);
+  let decision = await screen(text, surface);
+  if (decision === 'unavailable' && fallback) decision = await fallback(text);
   if (decision === 'allow') return null;
   return c.json({code:decision === 'review' ? 'CONTENT_NOT_ALLOWED' : 'MODERATION_UNAVAILABLE',
     detail:decision === 'review' ? 'This content cannot be posted. Please review Captro’s community guidelines.' : 'Content checks are temporarily unavailable. Your draft is safe; try again.'},

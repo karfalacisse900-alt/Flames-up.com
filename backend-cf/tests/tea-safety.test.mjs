@@ -23,3 +23,14 @@ test('16+ consent requires the current attestation and a valid nonfuture time',(
  assert.equal(validAgeConsent('2026-07-03','2026-11-21T12:00:00Z'),true);
  for(const [version,time] of [[null,null],['old','2026-11-20'],['2026-07-03','bad'],['2026-07-03','2030-01-01'],['2026-07-03','2020-01-01']]) assert.equal(validAgeConsent(version,time),false);
 });
+
+test('Tea only retries unavailable screening and never overrides a rejection',async()=>{
+ const c={json:(body,status)=>({body,status})}; let calls=0;
+ const fallback=async()=>{calls++;return 'allow'};
+ assert.equal(await screenTeaWrite(c,'Synthetic note','tea_create',async()=> 'unavailable',fallback),null);
+ assert.equal(calls,1);
+ assert.equal((await screenTeaWrite(c,'Synthetic note','tea_create',async()=> 'review',fallback)).status,422);
+ assert.equal(calls,1);
+ assert.equal((await screenTeaWrite(c,'Synthetic note','tea_edit',async()=> 'unavailable',async()=> 'review')).status,422);
+ assert.equal((await screenTeaWrite(c,'Synthetic note','tea_reply',async()=> 'unavailable',async()=> 'unavailable')).status,503);
+});
