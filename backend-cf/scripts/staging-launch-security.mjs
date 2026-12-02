@@ -88,7 +88,7 @@ try {
    await call('/users/me',owner.token,'PUT',{profile_image:complete.public_url});
    const peer=await call('/users/'+owner.id,reader.token);
    assert.equal(peer.profile_image,complete.public_url);
-   const own=await call('/users/me',owner.token);
+   const own=await call('/auth/me',owner.token);
    assert.equal(own.profile_image,complete.public_url);
    console.log('PASS supplied PNG uploaded, saved, reopened and read by a second ordinary account');
    const trending=await call('/music/audius/trending?limit=1',owner.token);
