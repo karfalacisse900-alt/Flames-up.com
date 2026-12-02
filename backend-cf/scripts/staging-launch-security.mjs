@@ -21,7 +21,8 @@ const admin=()=>({...headers(service),apikey:service,Prefer:'return=representati
 const insert=(table,body)=>req(base+'/rest/v1/'+table,{method:'POST',headers:admin(),body:JSON.stringify(body)},[201]);
 const call=(path,token,method='GET',body,statuses=[200])=>req(api+path,{method,headers:headers(token??anon),...(body?{body:JSON.stringify(body)}:{})},statuses);
 async function check(name,fn){await fn();evidence.push(name);console.log('PASS '+name);}
-const homePhotoOnly = process.argv.includes('--home-photo');
+const profileOnly = process.argv.includes('--profile-avatar');
+const homePhotoOnly = process.argv.includes('--home-photo') || profileOnly;
 async function run() {
 try {
  // The Home submission probe uses the existing staging application schema via REST.
@@ -71,6 +72,43 @@ try {
   const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
   users.at(-1).token=session.access_token;
   await call('/auth/supabase',null,'POST',{access_token:session.access_token,terms_version:'2026-07-03',terms_accepted_at:new Date().toISOString(),full_name:'Captro staging '+label});
+ }
+ if (profileOnly) {
+  const [owner,reader]=users;
+  let assetKey;
+  try {
+   const bytes=await readFile(new URL('../../ios_native/MIRA/Sources/MIRANative/Resources/CaptroAvatars.xcassets/01-rust-knit.imageset/image.png',import.meta.url));
+   const intent=await call('/media/upload-intent',owner.token,'POST',{filename:'staging-avatar.png',media_type:'image',mime_type:'image/png',file_size:bytes.length,width:512,height:512},[201]);
+   const [asset]=await req(base+'/rest/v1/app_media_assets?select=storage_key&id=eq.'+intent.media_id,{headers:admin()});
+   assetKey=asset.storage_key;
+   const form=new FormData();form.set('file',new Blob([bytes],{type:'image/png'}),'staging-avatar.png');
+   assert.ok((await fetch(intent.upload_url,{method:'POST',body:form,signal:AbortSignal.timeout(60000)})).ok);
+   const complete=await call('/media/complete',owner.token,'POST',{media_id:intent.media_id,width:512,height:512,file_size:bytes.length},[200,202]);
+   assert.ok(complete.public_url,'Avatar screening must approve the uploaded PNG');
+   await call('/users/me',owner.token,'PUT',{profile_image:complete.public_url});
+   const peer=await call('/users/'+owner.id,reader.token);
+   assert.equal(peer.profile_image,complete.public_url);
+   const own=await call('/users/me',owner.token);
+   assert.equal(own.profile_image,complete.public_url);
+   console.log('PASS supplied PNG uploaded, saved, reopened and read by a second ordinary account');
+   const trending=await call('/music/audius/trending?limit=1',owner.token);
+   const track=trending.tracks[0];assert.ok(track?.id);
+   await call('/music/audius/favorites',owner.token,'POST',track);
+   const session=await req(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:anon,'Content-Type':'application/json'},body:JSON.stringify({email:owner.email,password:owner.password})});
+   const favorites=await call('/music/audius/favorites',session.access_token);
+   assert.ok(favorites.tracks.some(t=>t.id===track.id));
+   const other=await call('/music/audius/favorites',reader.token);assert.equal(other.tracks.length,0);
+   await call('/music/audius/favorites/'+encodeURIComponent(track.id),session.access_token,'DELETE');
+   assert.equal((await call('/music/audius/favorites',session.access_token)).tracks.length,0);
+   console.log('PASS music favorite survives a new session, remains private, and can be removed');
+  } finally {
+   if(assetKey) {
+    const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/images/v1/'+encodeURIComponent(assetKey),{method:'DELETE',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN}});
+    assert.ok(response.ok,'Remove only this run’s uploaded avatar fixture');
+   }
+   await fetch(base+'/rest/v1/app_favorite_sounds?user_id=eq.'+owner.id,{method:'DELETE',headers:admin()});
+  }
+  return;
  }
  if (homePhotoOnly) {
   const [author, privateAuthor] = users;
