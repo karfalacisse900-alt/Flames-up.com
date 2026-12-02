@@ -237,7 +237,7 @@ enum CaptroNextSound {
     let wanted = posts.compactMap { CaptroPostSoundtrack($0) }
     let retained = Set(wanted + [focused.flatMap { CaptroPostSoundtrack($0) }].compactMap { $0 })
     for key in Array(slots.keys) where !retained.contains(key) { discard(key) }
-    for track in wanted where slots[track] == nil {
+    for track in wanted where slots[track] == nil && !CaptroStampMusicPlayback.owns(track) {
       let slot = Slot(task: Task { try await CaptroPreparedAudio.make(track, api: api, buffer: true) })
       slots[track] = slot
       Task {
@@ -274,6 +274,8 @@ enum CaptroNextSound {
   private var firstPlayback = false
   private var generation = 0
   private static weak var activeOwner: CaptroStampMusicPlayback?
+  private var ownedTrack: CaptroPostSoundtrack?
+  static func owns(_ track: CaptroPostSoundtrack) -> Bool { activeOwner?.ownedTrack == track }
 
   static func stopActive() { activeOwner?.stop() }
 
@@ -319,6 +321,7 @@ enum CaptroNextSound {
   func start(_ track: CaptroPostSoundtrack, api: MIRAAPIClient, visibleSince: TimeInterval? = nil) async {
     Self.stopActive()
     Self.activeOwner = self
+    ownedTrack = track
     loading = true; error = nil
     let current = generation
     do {
@@ -382,6 +385,7 @@ enum CaptroNextSound {
   }
   func stop() {
     if Self.activeOwner === self { Self.activeOwner = nil }
+    ownedTrack = nil
     error = nil
     generation += 1
     sync.stop()

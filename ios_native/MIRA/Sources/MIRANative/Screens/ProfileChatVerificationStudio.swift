@@ -1702,7 +1702,9 @@ struct EditProfileNativeView: View {
   @State private var originalBio: String
   @State private var originalCity: String
   @State private var originalOpenTo: String
-  @State private var pickerItem: PhotosPickerItem?
+  @State private var showPicturePicker = false
+  @State private var avatarChoice: CaptroAvatarChoice?
+  private let pictureScope = MIRALocalJSONCache.currentScopeIdentifier
   @State private var pickedImageData: Data?
   @State private var pickedUIImage: UIImage?
   @State private var isSaving = false
@@ -1711,6 +1713,8 @@ struct EditProfileNativeView: View {
   @State private var errorMessage: String?
 
   init(user: MIRAUser?, api: MIRAAPIClient, onCancel: (() -> Void)? = nil, onSaved: @escaping (MIRAUser) -> Void) {
+    let saved = MIRALocalJSONCache.draft(CaptroSavedAvatarChoice.self, key: "profile.avatar.choice.v1", scope: MIRALocalJSONCache.currentScopeIdentifier)
+    _avatarChoice = State(initialValue: saved?.imageURL == user?.profileImage ? saved?.choice : nil)
     self.user = user
     self.api = api
     self.onCancel = onCancel
@@ -1734,7 +1738,7 @@ struct EditProfileNativeView: View {
         VStack(spacing: MIRATheme.Space.xl) {
           VStack(spacing: MIRATheme.Space.md) {
             profilePhoto
-            PhotosPicker(selection: $pickerItem, matching: .images) {
+            Button { showPicturePicker = true } label: {
               Text("Change profile picture")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(MIRATheme.Color.forest)
@@ -1795,17 +1799,11 @@ struct EditProfileNativeView: View {
           .disabled(isSaving || !hasChanges)
         }
       }
-      .onChange(of: pickerItem) { item in
-        guard let item else { return }
-        Task {
-          guard let data = try? await item.loadTransferable(type: Data.self),
-                let image = UIImage(data: data)
-          else {
-            errorMessage = "Could not read this photo."
-            return
-          }
+      .sheet(isPresented: $showPicturePicker) {
+        CaptroProfilePicturePicker(initialChoice: avatarChoice) { image, choice in
+          avatarChoice = choice
           pickedUIImage = image
-          pickedImageData = await preparedProfileImageData(from: image) ?? data
+          pickedImageData = image.pngData()
           errorMessage = nil
         }
       }
@@ -1882,8 +1880,8 @@ struct EditProfileNativeView: View {
           MIRAPickedMedia(
             data: pickedImageData,
             kind: .image,
-            fileName: "profile-\(UUID().uuidString).jpg",
-            mimeType: "image/jpeg"
+            fileName: "profile-\(UUID().uuidString).png",
+            mimeType: "image/png"
           )
         )
         if let uploadedImage, !uploadedImage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1903,6 +1901,10 @@ struct EditProfileNativeView: View {
       )
       if let freshProfileImage = updated.profileImage, !freshProfileImage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         await MIRAImagePrefetcher.prefetch(urls: [freshProfileImage], maxPixelSize: 420, limit: 1)
+      }
+      if pickedImageData != nil, let url = updated.profileImage {
+        MIRALocalJSONCache.writeDraft(CaptroSavedAvatarChoice(imageURL: url, choice: avatarChoice),
+          key: "profile.avatar.choice.v1", scope: pictureScope)
       }
       CaptroHaptics.success()
       onSaved(updated)

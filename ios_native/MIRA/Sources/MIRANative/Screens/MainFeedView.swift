@@ -277,12 +277,12 @@ final class MainFeedModel: ObservableObject {
     CaptroFeedDiagnostics.event("page_accept", feed: section.rawValue, generation: request,
       reason: startsNewOrder ? "initial_or_user_refresh" : "background_preserve_order")
     if posts != mixed { posts = mixed }
+    if startsNewOrder { prefetchInitialMediaWindow() }
     await persistCurrentFeed()
     MIRAPerformanceTimeline.markOnce("time_to_first_real_home_item", detail: "network")
     errorMessage = nil
     // Background revalidation must not replace the visible post's prewarm
     // neighborhood with the first post while the user is browsing farther down.
-    if startsNewOrder { prefetchInitialMediaWindow() }
     prefetchNextPageIfNeeded(afterInitialCount: posts.count)
   }
 
@@ -1221,7 +1221,7 @@ public struct MainFeedView: View {
       .toolbar(.hidden, for: .navigationBar)
       .toolbar(feedTabBarVisibility, for: .tabBar)
       .navigationDestination(item: $detailPost) { post in
-        PostDetailNativeView(post: post, api: model.api,
+        PostDetailNativeView(post: post, api: model.api, commentsEnabled: false,
           initiallyMuted: rowStates.state(for: post.id).stampReading.mutedMediaIDs.contains("music:" + post.id))
           .miraHideTabBarOnAppear()
       }
@@ -2156,14 +2156,7 @@ private struct MainNativePostCard: View {
         debugTap("tap_save")
         onSave()
       }
-      CompactPostAction(
-        systemImage: "bubble.left",
-        value: post.commentsCount ?? 0,
-        tint: MIRATheme.Color.textSecondary
-      ) {
-        debugTap("tap_comment")
-        onComment()
-      }
+
     }
     .layoutPriority(2)
   }

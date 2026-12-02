@@ -2904,6 +2904,10 @@ private struct MIRAAudiusMusicPickerSheet: View {
   @State private var query = ""
   @State private var tracks: [MIRAAudiusTrack] = []
   @State private var favoriteTracks: [MIRAAudiusTrack] = []
+  @State private var favoritesLoaded = false
+  @State private var favoritesError: String?
+  @State private var favoritesRevision = 0
+  @State private var favoritesScope = MIRALocalJSONCache.currentScopeIdentifier
   @State private var favoriteTrackIds: Set<String> = []
   @State private var favoriteMutationIds: Set<String> = []
   @State private var isLoading = true
@@ -3307,7 +3311,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
   }
 
   private var emptyFavoritesRow: some View {
-    HStack(spacing: MIRATheme.Space.sm) {
+    Button { Task { await loadFavorites() } } label: { HStack(spacing: MIRATheme.Space.sm) {
       Image(systemName: "heart")
         .font(.system(size: 18, weight: .semibold))
         .foregroundStyle(MIRATheme.Color.forest)
@@ -3315,10 +3319,10 @@ private struct MIRAAudiusMusicPickerSheet: View {
         .background(MIRATheme.Color.forestSoft.opacity(0.72))
         .clipShape(Circle())
       VStack(alignment: .leading, spacing: 3) {
-        Text("No favorite sounds yet")
+        Text(favoritesError ?? (favoritesLoaded ? "No favorite sounds yet" : "Loading saved music…"))
           .font(.system(size: 14, weight: .semibold))
           .foregroundStyle(MIRATheme.Color.textPrimary)
-        Text("Tap the heart on any track to save it here.")
+        Text(favoritesError == nil ? "Tap the heart on any track to save it here." : "Your saved favorites have not been removed.")
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(MIRATheme.Color.textSecondary)
       }
@@ -3326,6 +3330,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
     }
     .padding(.horizontal, MIRATheme.Space.md)
     .padding(.vertical, 10)
+    }.buttonStyle(.plain)
   }
 
   private var emptySearchRow: some View {
@@ -3556,13 +3561,25 @@ private struct MIRAAudiusMusicPickerSheet: View {
 
   @MainActor
   private func loadFavorites() async {
+    let scope = favoritesScope
+    guard scope == MIRALocalJSONCache.currentScopeIdentifier else { return }
+    if !favoritesLoaded, let cached = MIRALocalJSONCache.draft([MIRAAudiusTrack].self,
+        key: "music.favorites.v1", scope: scope) {
+      favoriteTracks = cached
+      favoriteTrackIds = Set(cached.map(\.resolvedTrackId))
+    }
+    let revision = favoritesRevision
     do {
-      let response: MIRAAudiusTrackResponse = try await api.get("/music/audius/favorites")
+      let response: MIRAAudiusTrackResponse = try await api.getFresh("/music/audius/favorites")
+      guard scope == MIRALocalJSONCache.currentScopeIdentifier, revision == favoritesRevision else { return }
       favoriteTracks = response.tracks
       favoriteTrackIds = Set(response.tracks.map(\.resolvedTrackId))
+      favoritesLoaded = true
+      favoritesError = nil
+      MIRALocalJSONCache.writeDraft(favoriteTracks, key: "music.favorites.v1", scope: scope)
     } catch {
-      favoriteTracks = []
-      favoriteTrackIds = []
+      guard scope == MIRALocalJSONCache.currentScopeIdentifier else { return }
+      favoritesError = "Couldn’t refresh saved music. Tap to retry."
     }
   }
 
@@ -3611,6 +3628,8 @@ private struct MIRAAudiusMusicPickerSheet: View {
   private func toggleFavorite(_ track: MIRAAudiusTrack) async {
     let trackId = track.resolvedTrackId
     guard !trackId.isEmpty, !favoriteMutationIds.contains(trackId) else { return }
+    guard favoritesScope == MIRALocalJSONCache.currentScopeIdentifier else { return }
+    favoritesRevision += 1
     favoriteMutationIds.insert(trackId)
     defer { favoriteMutationIds.remove(trackId) }
 
@@ -3634,6 +3653,10 @@ private struct MIRAAudiusMusicPickerSheet: View {
           body: MIRAAudiusFavoriteBody(track: track)
         )
       }
+      guard favoritesScope == MIRALocalJSONCache.currentScopeIdentifier else { return }
+      favoritesLoaded = true
+      favoritesError = nil
+      MIRALocalJSONCache.writeDraft(favoriteTracks, key: "music.favorites.v1", scope: favoritesScope)
       CaptroHaptics.light()
     } catch {
       if wasFavorite {

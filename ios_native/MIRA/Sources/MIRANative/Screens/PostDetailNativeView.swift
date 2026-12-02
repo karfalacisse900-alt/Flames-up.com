@@ -8,6 +8,7 @@ final class PostDetailModel: ObservableObject {
   @Published var post: MIRAPost
   @Published var comments: [MIRAComment] = []
   @Published private(set) var didResolveComments = false
+  let commentsEnabled: Bool
   let thread: PostThreadPresentation
   @Published var draft: String {
     didSet { if sameCommentViewer { thread.draft = draft } }
@@ -50,7 +51,8 @@ final class PostDetailModel: ObservableObject {
   private var paymentRequestKey: String?
   private var paymentStorageKey: String?
 
-  init(post: MIRAPost, api: MIRAAPIClient) {
+  init(post: MIRAPost, api: MIRAAPIClient, commentsEnabled: Bool = true) {
+    self.commentsEnabled = commentsEnabled
     self.post = post
     self.mediaSnapshot = CaptroPostMediaSnapshot(post: post)
     self.api = api
@@ -61,7 +63,7 @@ final class PostDetailModel: ObservableObject {
     self.draft = state.draft
     self.replyParentID = state.parentID
     self.commerce = post.detail?.commerce
-    if post.visibility == "public", let cached = api.presentations.cachedPublicThread(post.id) {
+    if commentsEnabled, post.visibility == "public", let cached = api.presentations.cachedPublicThread(post.id) {
       comments = cached
       didResolveComments = true
     }
@@ -261,6 +263,7 @@ final class PostDetailModel: ObservableObject {
   }
 
   func loadComments() async {
+    guard commentsEnabled else { return }
     guard sameCommentViewer else { comments = []; return }
     guard !isLoadingComments else { return }
     if let lastCommentRefresh, Date().timeIntervalSince(lastCommentRefresh) < 30 { return }
@@ -649,9 +652,9 @@ public struct PostDetailNativeView: View {
   @State private var detailVisible = false
   @State private var selectedSlide = 0
 
-  public init(post: MIRAPost, api: MIRAAPIClient, initiallyMuted: Bool = false) {
+  public init(post: MIRAPost, api: MIRAAPIClient, commentsEnabled: Bool = true, initiallyMuted: Bool = false) {
     _isMuted = State(initialValue: initiallyMuted)
-    _model = StateObject(wrappedValue: PostDetailModel(post: post, api: api))
+    _model = StateObject(wrappedValue: PostDetailModel(post: post, api: api, commentsEnabled: commentsEnabled))
   }
 
   private var detailMediaURLs: [String] {
@@ -692,8 +695,7 @@ public struct PostDetailNativeView: View {
                   .padding(.bottom, 16)
               }
 
-              commentsSection
-                .id("post-comments")
+              if model.commentsEnabled { commentsSection.id("post-comments") }
             }
             .padding(.bottom, 24)
             .background(CaptroFeedViewportMarker(owner: model.thread.viewport, postID: model.post.id,
@@ -709,7 +711,7 @@ public struct PostDetailNativeView: View {
       isPostDetail: true, videoSource: model.post.homeSlideIsVideo(at: selectedSlide) && detailMediaURLs.indices.contains(selectedSlide) ? detailMediaURLs[selectedSlide] : nil)
     .onAppear { detailVisible = true; model.thread.viewport.setActive(true) }
     .onDisappear { detailVisible = false; model.thread.viewport.setActive(false) }
-    .safeAreaInset(edge: .bottom, spacing: 0) { commentBar }
+    .safeAreaInset(edge: .bottom, spacing: 0) { if model.commentsEnabled { commentBar } }
     .background(MIRATheme.Color.editorialCream)
     .foregroundStyle(CaptroDetailStyle.ink)
     .tint(CaptroDetailStyle.accent)

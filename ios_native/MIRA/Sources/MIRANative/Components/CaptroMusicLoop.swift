@@ -40,7 +40,15 @@ final class CaptroMusicLoop {
     measured?("seek", seekStart)
     guard ready, !Task.isCancelled, self.item === item else { throw CancellationError() }
     if bufferSilently {
-      guard player.status == .readyToPlay else { throw PlaybackError.unplayable }
+      // A completed seek can precede the player status notification. Keep this
+      // positioned player instead of discarding it and resolving the track again.
+      let deadline = ProcessInfo.processInfo.systemUptime + 5
+      while player.status == .unknown && ProcessInfo.processInfo.systemUptime < deadline {
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      try Task.checkCancellation()
+      guard player.status != .failed else { throw PlaybackError.unplayable }
+      guard player.status == .readyToPlay else { return }
       let bufferStart = ProcessInfo.processInfo.systemUptime
       let buffered = await withTaskCancellationHandler {
         await player.preroll(atRate: 1)
@@ -48,7 +56,9 @@ final class CaptroMusicLoop {
         Task { @MainActor in player.cancelPendingPrerolls() }
       }
       measured?("preroll", bufferStart)
-      guard buffered, !Task.isCancelled, self.item === item else { throw CancellationError() }
+      guard !Task.isCancelled, self.item === item else { throw CancellationError() }
+      guard player.status != .failed else { throw PlaybackError.unplayable }
+      if !buffered { measured?("preroll_deferred", bufferStart) }
     }
   }
 
