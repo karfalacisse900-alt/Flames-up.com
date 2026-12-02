@@ -68,7 +68,7 @@ extension CaptroTeaReplyTarget {
   }
 }
 @MainActor final class CaptroTeaNotesListModel {
-  init(api: MIRAAPIClient, cached: CaptroTeaConversationStore.Listing?) {}
+  init<T>(api: MIRAAPIClient, cached: T?) {}
   func clear() {}
 }
 @MainActor final class CaptroTeaNoteSignal {
