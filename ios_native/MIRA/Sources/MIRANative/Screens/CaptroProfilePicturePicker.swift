@@ -116,7 +116,7 @@ struct CaptroProfilePicturePicker: View {
           PhotosPicker(selection: $photoItem, matching: .images) { Label("Choose from Photos", systemImage: "photo") }.frame(minHeight: 44)
           LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
             ForEach(CaptroAvatarArtwork.names, id: \.self) { name in
-              Button { choice = CaptroAvatarChoice(name: name); photo = nil } label: {
+              Button { choice = CaptroAvatarChoice(name: name); photo = nil; photoItem = nil } label: {
                 Image(name, bundle: .module).resizable().scaledToFit().clipShape(Circle())
                   .overlay(Circle().stroke(choice?.name == name ? MIRATheme.Color.forest : .clear, lineWidth: 2))
               }.buttonStyle(.plain).accessibilityLabel("Captro avatar \(name.dropFirst(3).replacingOccurrences(of: "-", with: " "))")
