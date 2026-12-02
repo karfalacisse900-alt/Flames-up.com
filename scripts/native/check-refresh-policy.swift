@@ -1,5 +1,11 @@
 import Foundation
 
+// Host adapter for the production error classification; no network client needed.
+enum MIRAAPIError: Error {
+  case server(status: Int, code: String?, detail: String?)
+  case badStatus(Int)
+}
+
 @main struct RefreshPolicyChecks {
   static func main() {
     let start = Date(timeIntervalSince1970: 100)
