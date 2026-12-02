@@ -8,6 +8,7 @@ import Foundation
   func select(_ value: String) {}
   func updateOrder(_ values: [String]) {}
   func setActive(_ value: Bool) {}
+  func clearSavedPositions() {}
 }
 enum MIRAAPIError: Error { case server(Int, String?, String?), badStatus(Int), decodingFailed }
 struct MIRAUser: Decodable {
@@ -57,6 +58,24 @@ enum MIRAApplePerformanceLogger {
     return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: response))
   }
   func put<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T { try await getFresh(path) }
+}
+
+// Presentation-only dependencies outside this host model test.
+struct CaptroTeaEntry: Decodable {}
+extension CaptroTeaReplyTarget {
+  func contains(_ other: CaptroTeaReplyTarget) -> Bool {
+    version == other.version && start <= other.start && end >= other.end
+  }
+}
+@MainActor final class CaptroTeaNotesListModel {
+  init(api: MIRAAPIClient, cached: CaptroTeaConversationStore.Listing?) {}
+  func clear() {}
+}
+@MainActor final class CaptroTeaNoteSignal {
+  init(post: CaptroTeaConversation, api: MIRAAPIClient) {}
+  func clear() {}
+  func hydrate(_ post: CaptroTeaConversation, readStartedAt: Date) {}
+  func acceptEngagement(_ count: Int?, at: String?) {}
 }
 
 @main struct TeaModelChecks {

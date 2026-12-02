@@ -1,0 +1,107 @@
+{
+  "count": 20,
+  "originals_byte_identical": true,
+  "mask_outside_transparency": false,
+  "checks": [
+    {
+      "avatar": "01-rust-knit",
+      "source_sha256": "974260be2a1cd8ed41d06b62711580bc1fc0325d6b52b60194fd117ad6e18175",
+      "paper_pixels": 118040
+    },
+    {
+      "avatar": "02-amber-frames",
+      "source_sha256": "4e504e1bc88ae137f7e589d1b8d015d927c44b53c1f47f8dc7e8805339b7615c",
+      "paper_pixels": 112169
+    },
+    {
+      "avatar": "03-blue-scarf",
+      "source_sha256": "2eb9bf74127496ce0a880e0b3f61b5ad4849d7dfd6e88b9997636974ae5f00b7",
+      "paper_pixels": 98268
+    },
+    {
+      "avatar": "04-rugby-green",
+      "source_sha256": "26fd9d89fa8bb66a6b59e58b570d92dc79df941c9f60c9ef7d52923fcd56c05d",
+      "paper_pixels": 111031
+    },
+    {
+      "avatar": "05-lavender-kerchief",
+      "source_sha256": "436b8cb91558ef29163d1bd78bb055eb5090ad96e4f26c529e5649853afef1e1",
+      "paper_pixels": 100778
+    },
+    {
+      "avatar": "06-gold-jacket",
+      "source_sha256": "06c6a783d419a4badb2aa592c3f60bb718715d0913ec3d9065d007d9205f7dc0",
+      "paper_pixels": 108979
+    },
+    {
+      "avatar": "07-brick-headscarf",
+      "source_sha256": "a91a1134dc8797be0af1b9ebad6f42957bb11c02dd9b986d2425d43deccec6d5",
+      "paper_pixels": 100305
+    },
+    {
+      "avatar": "08-sage-braid",
+      "source_sha256": "8e412f7c09d62ac6f6f0d04b47e97c65b272a2115dd8cf00fd9e8844fd0355db",
+      "paper_pixels": 104460
+    },
+    {
+      "avatar": "09-brass-hoops",
+      "source_sha256": "bad843dc0bb89e35a669ed49a2edff6f7c718710d30408bc43e2ae8e905378b4",
+      "paper_pixels": 101950
+    },
+    {
+      "avatar": "10-rose-jacket",
+      "source_sha256": "6c1171842246ca3e69a09d679c5a10ac525939ffe97e8e3241169e866c57c020",
+      "paper_pixels": 99951
+    },
+    {
+      "avatar": "31-sailor-collar",
+      "source_sha256": "bf557b562f6813837730d7772ec812030e1cf7c71a60fc85ad20ff981fc76170",
+      "paper_pixels": 92905
+    },
+    {
+      "avatar": "32-ochre-vest",
+      "source_sha256": "f8d8d4b36c15469aedf361c2d7e055f5dfb89ab849ccdf85dab7733086f0581a",
+      "paper_pixels": 97586
+    },
+    {
+      "avatar": "33-forest-beret",
+      "source_sha256": "8c08bc57ebadef10275c700e021d9d45c1e8013a6faf3741fdefb7c01f314780",
+      "paper_pixels": 90503
+    },
+    {
+      "avatar": "34-cherry-frames",
+      "source_sha256": "69ac2aaa695b757ccca86bdfca27533449583c7173f72049f517e7508467c772",
+      "paper_pixels": 101364
+    },
+    {
+      "avatar": "35-cream-bow",
+      "source_sha256": "8c833bc45a98bc801f17399f9d16d9e0773ad6f3958a063845b430956da510ae",
+      "paper_pixels": 78659
+    },
+    {
+      "avatar": "36-stitched-sun",
+      "source_sha256": "795e690cf451659cce812c275003090f12f953d9eeeed39d53c22408a57c3aa3",
+      "paper_pixels": 104582
+    },
+    {
+      "avatar": "37-blue-neckerchief",
+      "source_sha256": "f4d6681000f2486bd1577e6776a202258c1185779025cef43393b1456277549d",
+      "paper_pixels": 66142
+    },
+    {
+      "avatar": "38-moss-cap",
+      "source_sha256": "443c82040cb528bf9f5a11df2bb7cacacddadcb5f3fb40d35c2e3a5b678c0fb1",
+      "paper_pixels": 98015
+    },
+    {
+      "avatar": "39-cobalt-coat",
+      "source_sha256": "f19e14e20f4d07733b9677aa78c02b3fadc61d94b46ebbf4e7f1e577e85e9291",
+      "paper_pixels": 83789
+    },
+    {
+      "avatar": "40-mustard-braid",
+      "source_sha256": "9e0e7c4c1b84a77a3aa3badb7870c762f03756aeec001d948bfbfa144c80429b",
+      "paper_pixels": 93744
+    }
+  ]
+}
