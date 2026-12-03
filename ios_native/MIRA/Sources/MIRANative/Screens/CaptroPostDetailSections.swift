@@ -105,8 +105,9 @@ struct CaptroPostDetailSections: View {
     var content = post.captroEditorialCardContent
     // A tagged-place/legacy stamp may reuse the caption as its description.
     // The complete caption is already rendered once above the stamp.
-    if content.description == post.detailCaption { content.description = nil }
-    if content.summaryText == post.detailCaption { content.summaryText = nil }
+    if content.description == post.detailCaption || post.repeatsCoverWriting(content.description ?? "") { content.description = nil }
+    if content.summaryText == post.detailCaption || post.repeatsCoverWriting(content.summaryText ?? "") { content.summaryText = nil }
+    if post.repeatsCoverWriting(content.title) { content.title = "" }
     return content
   }
 
