@@ -3,7 +3,7 @@ import XCTest
 
 final class CaptroPostDetailsTests: XCTestCase {
   func testLegacyCoverWritingDoesNotBecomeDetailCaption() throws {
-    var post = try decode(["id": "legacy", "caption": "Cover words"])
+    var post = try decode(["id": "legacy", "caption": "Cover words", "images": ["https://example.com/photo.jpg"]])
     var writing = CaptroMediaWriting()
     writing.text = "Cover words"
     post.editorOverlays = [CaptroMediaWritingEnvelope(type: "media_writing", mediaIndex: 0, writing: writing)]
