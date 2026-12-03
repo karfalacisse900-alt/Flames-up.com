@@ -19,7 +19,7 @@ enum CaptroEditorialCardType: String, CaseIterable, Equatable {
 
 struct CaptroEditorialCardContent {
   let type: CaptroEditorialCardType
-  let title: String
+  var title: String
   var subtitle: String? = nil
   var chipText: String? = nil
   var description: String? = nil
