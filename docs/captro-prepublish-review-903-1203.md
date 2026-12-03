@@ -19,7 +19,7 @@ Production Worker reports version 7ce0ba6d-d34d-49a2-86d9-d6292da82c41, annotati
 - Local full suite: 496 passed, 0 failed (including source guards and database tests). Initial result was 490/495 before stale expectations were reconciled.
 - Staging run 47220540501: 14 passed. Real disposable accounts verified private DM/media denial, participant-only attachment bytes and revocation, Note edit/admin denial, public 290.1 Saves route compatibility, exact Note/reply reporting, moderator removal, Club block/history/pin protections, Club message report removal, rate limits, password recovery rejecting the old password, all four activity publishes and idempotent replay, deletion reauthentication/immediate hiding/old-session denial. Test accounts cleaned up by the probe.
 - Staging does NOT prove permanent scheduled cleanup, external CDN privacy, Stream uploads, physical upgrade, or live payments. Payments remain off.
-- Native final compile-only run: 47221125353. Pending at report creation. No simulator used; XCTest execution and physical acceptance remain open.
+- Native final compile-only run: 47221125353. Completed successfully (Debug/test-target and optimized Release compilation). No simulator used; XCTest execution and physical acceptance remain open.
 - Home route explicitly passes commentsEnabled:false. Detail model guards cache reads/fetches and UI/composer on that flag. Network capture still needed; Notes replies remain separately implemented.
 
 ## Production and release blockers
@@ -54,3 +54,7 @@ Screenshots remain pending from the final launch candidate: Share photos and vid
 3. Same music post cold/warm on Wi-Fi/cellular: audible onset, selected trim, mute, fast scroll, background and tab changes.
 4. Photo/photo, photo/video, video/photo manual and auto-swipes while loading more; no jumps/blank flashes.
 5. Reopen loaded Home/Notes/activity details twice; no comment requests for Home; Notes replies and drafts retained.
+
+## Subsequent authorized private delivery
+
+On the user's subsequent request to update TestFlight, uploaded 1.0.1 (908.1) from 7ecde42d, native tree 3876e7009edf0ade4617d78e3d893d3597fc9c2d, through run 47222664684. Status run 47226055292 at December 3, 6:18 PM EST confirms VALID / IN_BETA_TESTING in Captro private and Captro private2. Native validation 47221125353 passed. This delivery does not resolve the production/public-release blockers above; no public submission or production API deployment occurred.
