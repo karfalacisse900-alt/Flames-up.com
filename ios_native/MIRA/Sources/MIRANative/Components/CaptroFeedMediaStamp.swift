@@ -52,7 +52,7 @@ struct CaptroFeedMediaStamp: View {
   }
 
   private var compactWidth: CGFloat {
-    let textWidths = [
+    let textWidths: [CGFloat] = [
       clean(content.title).map { CaptroHomeStampTextBudget.textWidth($0, size: titleSize, weight: .bold) } ?? 0,
       caption.map { CaptroHomeStampTextBudget.textWidth($0, size: bodySize) } ?? 0,
       CaptroHomeStampTextBudget.textWidth(metadata, size: metadataSize, weight: .medium),
