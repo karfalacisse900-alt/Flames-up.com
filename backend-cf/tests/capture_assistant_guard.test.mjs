@@ -47,7 +47,7 @@ test('Story viewer and default editor preserve the entire original frame', () =>
   const storyMedia = viewer.split('private var storyMediaLayer: some View')[1].split('private func skipUnavailable')[0];
   assert.match(storyMedia, /contentMode: \.fit/);
   assert.doesNotMatch(storyMedia, /contentMode: \.fill/);
-  assert.match(editor, /if mode == \.story \{[\s\S]*?initialAspectRatio = \.original/);
+  assert.match(editor, /MIRANativeEditRecipe\([\s\S]*?aspectRatio: \.original/);
   assert.match(editor, /return \[\.original, \.story9x16/);
 });
 

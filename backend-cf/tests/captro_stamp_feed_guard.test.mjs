@@ -109,7 +109,7 @@ test('Event, Meetup and Deal use one restrained listing hierarchy without changi
   assert.match(adapter, /redemptionRules/);
   assert.match(adapter, /Full qualifying conditions in details/);
 });
-test('Moment details use the saved media writing without duplicating it in the caption', () => {
+test('Home keeps cover writing while details omit it and duplicate captions', () => {
   const detail = readIOS('Screens/CaptroPostDetailSections.swift');
   const commerce = readIOS('Screens/CaptroCommerceDetailViews.swift');
   const adapter = readIOS('Models/CaptroEditorialCardAdapter.swift');
@@ -122,8 +122,9 @@ test('Moment details use the saved media writing without duplicating it in the c
   const postDetails = readIOS('Models/CaptroPostDetails.swift');
   assert.match(mediaPager, /writing: post\.mediaWriting\(at: index\)/);
   assert.match(detailsPager, /CaptroPostMediaView\(/);
-  assert.match(detailsPager, /writing: post\.mediaWriting\(at: index\)/);
-  assert.match(postDetails, /guard isCoverPost, !text\.isEmpty else \{ return false \}/);
+  assert.match(detailsPager, /writing: nil/);
+  assert.doesNotMatch(detailsPager, /writing: post\.mediaWriting/);
+  assert.match(postDetails, /guard !text\.isEmpty else \{ return false \}/);
   assert.match(postDetails, /return repeatsCoverWriting\(value\) \? "" : value/);
   assert.match(momentDetail, /!post\.repeatsCoverWriting\(title\)/);
   assert.match(detail, /if !post\.detailCaption\.isEmpty \{\s*Text\(post\.detailCaption\)/);
@@ -189,7 +190,7 @@ test('Home and Details share a stable crop transform; fullscreen preserves origi
   // Fill moved into the shared source/crop renderer; do not require a second
   // independent crop policy in the pager. Details uses the same stored framing;
   // only deliberate full-screen viewing fits the complete original.
-  assert.match(mediaPager, /CaptroPostMediaView\(url: url, geometry: post\.mediaGeometry\(at: index\)/);
+  assert.match(mediaPager, /CaptroPostMediaView\(url: url, geometry: post\.homeMediaGeometry\(at: index\)/);
   const sharedMedia = readIOS('Components/CaptroPostMediaView.swift');
   assert.match(sharedMedia, /geometry\.sourceRect\(in: viewport\)/);
   assert.match(sharedMedia, /contentMode: \.fill/);
@@ -360,12 +361,12 @@ test('single-preview creation preserves native mixed-media picking and original 
   assert.match(composer, /dimensions\.framing\?\.mediaId = MIRAPost\.mediaIdentity\(upload\.url\)/);
   assert.match(composer, /mediaDimensions\.append\(dimensions\)/);
   assert.match(mediaUpload, /if target == \.feedPost \{[\s\S]*?dimensions = await media\.postMediaDimension\(\)/);
-  assert.match(mediaEditorView, /case \.post:[\s\S]*?return \[\.landscape16x9, \.landscape4x3, \.portraitPointSixFive, \.portrait4x5, \.portrait3x4, \.square1x1\]/);
+  assert.match(mediaEditorView, /case \.post:[\s\S]*?return \[\]/);
 });
 
 test('composer exposes quiet tools, native actions, and no Post category', () => {
   const canvas = composer.slice(composer.indexOf('private var mediaFirstPage:'), composer.indexOf('private var audiencePicker:'));
-  assert.match(canvas, /safeAreaInset\(edge: \.bottom[\s\S]+mediaTool\("Gallery"[\s\S]+mediaTool\("Camera"[\s\S]+mediaTool\("Edit"[\s\S]+mediaTool\("Location"/);
+  assert.match(canvas, /safeAreaInset\(edge: \.bottom[\s\S]+mediaTool\("Gallery"[\s\S]+mediaTool\("Camera"[\s\S]+mediaTool\("Edit"[\s\S]+mediaTool\("Add Music"/);
   assert.doesNotMatch(canvas, /Record voice attachment|CaptroVoiceRecorderSheet|composerToolLabel|shadow\(|LinearGradient/);
   assert.match(composer, /Text\(activityType == nil \? "Post" : "Publish"\)/);
   assert.match(composer, /ToolbarItem\(placement: \.confirmationAction\)/);
@@ -424,4 +425,15 @@ test('Stamp audio belongs to the visible post, not only to video activation', ()
   assert.match(audio, /\.task\(id: PlaybackRequest\(track: requested, retry: retry\)\)/);
   assert.match(audio, /\.onDisappear \{ music\.stop\(\) \}/);
   assert.doesNotMatch(audio, /CaptroVoicePlaybackCenter/);
+});
+
+test('Home restored locations are excluded at submission without erasing the draft',()=>{
+ const submit=composer.slice(composer.indexOf('private func submit() async'),composer.indexOf('private func submit() async')+16000);
+ assert.match(submit,/let selectedPlace = activityType == nil \? nil : draft.selectedPlace/);
+ assert.match(submit,/let shouldPublishBroadLocation = activityType != nil && self.shouldPublishBroadLocation/);
+ assert.doesNotMatch(submit,/draft.selectedPlace = nil|self.selectedPlace\?/);
+ assert.match(submit,/displayLocationSource: activityType == nil \? nil/);
+ assert.match(submit,/displayLocationVisibility: activityType == nil \? nil/);
+ const toolbar=composer.slice(composer.indexOf('private var mediaFirstPage:'),composer.indexOf('private var audiencePicker:'));
+ assert.doesNotMatch(toolbar,/mediaTool\("Location"/);
 });

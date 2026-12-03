@@ -2073,8 +2073,8 @@ public struct CreatePostNativeView: View {
       let taggedPayload = taggedUsers.map {
         MIRATaggedUserPayload(id: $0.id, username: $0.username, fullName: $0.fullName, profileImage: $0.profileImage)
       }
-      let eventInput = isEventStamp ? eventDraft.input : nil
-      let commerceInput = commerceDraft.input(
+      let eventInput = activityType != nil && isEventStamp ? eventDraft.input : nil
+      let commerceInput = activityType == nil ? nil : commerceDraft.input(
         kind: selectedStampKind,
         title: title,
         description: postContent,
@@ -2107,7 +2107,7 @@ public struct CreatePostNativeView: View {
         displayLocationSource: activityType == nil ? nil : (shouldPublishBroadLocation ? broadLocation.source : "none"),
         displayLocationVisibility: activityType == nil ? nil : (shouldPublishBroadLocation ? "public" : "hidden"),
         postType: selectedStampKind.backendPostType,
-        event: isEventStamp ? eventDraft.input : nil,
+        event: eventInput,
         commerce: commerceInput,
         postResponse: nil, // Never resubmit legacy draft response choices.
         placeId: selectedPlace?.providerPlaceId,
