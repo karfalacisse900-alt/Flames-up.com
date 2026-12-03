@@ -17,6 +17,6 @@ December 2 batch: code changes and unit coverage added; native device compilatio
 - TestFlight 1.0.1 (903.1), app source `5da0dee4`, uploaded in run 47002407132.
 - Apple status run 47004812034: VALID, IN_BETA_TESTING, Captro private and Captro private2.
 - Signed archive/export and upload passed. AVFoundation soundtrack checks and live API/schema prerequisites passed.
-- Debug app and regression target compiled without a simulator in run 47002403278; additional unsigned Release compilation still running when this record was written.
+- Debug app and regression target compiled without a simulator in run 47002403278; additional optimized Release compilation passed. Run 47002403278 completed successfully.
 - `f5a3925d` corrects only the legacy test fixture media attachment; app sources match the uploaded build.
 - No physical iPhone timing or visual acceptance was performed. Newly added XCTest cases were not executed; compilation is not runtime proof.
