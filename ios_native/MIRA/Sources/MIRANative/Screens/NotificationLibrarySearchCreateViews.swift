@@ -1986,6 +1986,9 @@ public struct CreatePostNativeView: View {
       return
     }
     isPosting = true
+    // Legacy drafts retain their data locally, but Home no longer offers location consent.
+    let selectedPlace = activityType == nil ? nil : draft.selectedPlace
+    let shouldPublishBroadLocation = activityType != nil && self.shouldPublishBroadLocation
     let submissionScope = MIRALocalJSONCache.currentScopeIdentifier
     errorMessage = nil
     postStage = "Preparing post"
@@ -2101,8 +2104,8 @@ public struct CreatePostNativeView: View {
         displayRegion: shouldPublishBroadLocation ? broadLocation.region : nil,
         displayCountry: shouldPublishBroadLocation ? broadLocation.country : nil,
         displayLocationLabel: shouldPublishBroadLocation ? broadLocation.label : nil,
-        displayLocationSource: shouldPublishBroadLocation ? broadLocation.source : "none",
-        displayLocationVisibility: shouldPublishBroadLocation ? "public" : "hidden",
+        displayLocationSource: activityType == nil ? nil : (shouldPublishBroadLocation ? broadLocation.source : "none"),
+        displayLocationVisibility: activityType == nil ? nil : (shouldPublishBroadLocation ? "public" : "hidden"),
         postType: selectedStampKind.backendPostType,
         event: isEventStamp ? eventDraft.input : nil,
         commerce: commerceInput,

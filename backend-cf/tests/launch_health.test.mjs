@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assessHealth,inspectHealth,healthSQL} from '../../scripts/app-store/launch-health.mjs';
+import {assessHealth,inspectHealth,healthSQL,monitorFreshness} from '../../scripts/app-store/launch-health.mjs';
 const zero={signins:0,signin_errors:0,uploads:0,upload_errors:0,crash_reports:0,overdue_reports:0};
 test('monitor flags failure rates, crashes and report age without pretending silent telemetry is healthy',()=>{
  assert.deepEqual(assessHealth(zero).coverage,{signInObserved:false,uploadObserved:false});
@@ -19,4 +19,12 @@ test('health query is read-only and never selects identities or private content'
  });
  assert.deepEqual(result.alerts,['BROWSING_UNAVAILABLE']);assert.equal(calls,2);
  await assert.rejects(inspectHealth({SUPABASE_PROJECT_REF:'a'.repeat(20),SUPABASE_ACCESS_TOKEN:'fixture-secret'},async()=>{throw Error('fixture-secret');}),/could not reach/);
+});
+
+test('monitor exposes sample counts and detects stale or missing checks',()=>{
+ assert.deepEqual(assessHealth(zero).samples,{signins:0,signinErrors:0,uploads:0,uploadErrors:0});
+ const now=Date.parse('2026-12-03T20:00:00Z');
+ assert.equal(monitorFreshness('2026-12-03T19:45:00Z',now).stale,false);
+ assert.equal(monitorFreshness('2026-12-02T19:45:00Z',now).stale,true);
+ assert.equal(monitorFreshness('',now).stale,true);
 });

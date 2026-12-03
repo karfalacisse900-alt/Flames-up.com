@@ -55,6 +55,8 @@ struct CaptroProfilePicturePicker: View {
   @State private var photo: UIImage?
   @State private var zoom: CGFloat = 1
   @State private var offset = CGSize.zero
+  @State private var loadingPhoto = false
+  @State private var photoRevision = UUID()
   @State private var error: String?
   @GestureState private var drag = CGSize.zero
   @GestureState private var magnification: CGFloat = 1
@@ -116,7 +118,7 @@ struct CaptroProfilePicturePicker: View {
           PhotosPicker(selection: $photoItem, matching: .images) { Label("Choose from Photos", systemImage: "photo") }.frame(minHeight: 44)
           LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
             ForEach(CaptroAvatarArtwork.names, id: \.self) { name in
-              Button { choice = CaptroAvatarChoice(name: name); photo = nil; photoItem = nil } label: {
+              Button { photoRevision = UUID(); loadingPhoto = false; choice = CaptroAvatarChoice(name: name); photo = nil; photoItem = nil } label: {
                 Image(name, bundle: .module).resizable().scaledToFit().clipShape(Circle())
                   .overlay(Circle().stroke(choice?.name == name ? MIRATheme.Color.forest : .clear, lineWidth: 2))
               }.buttonStyle(.plain).accessibilityLabel("Captro avatar \(name.dropFirst(3).replacingOccurrences(of: "-", with: " "))")
@@ -130,24 +132,40 @@ struct CaptroProfilePicturePicker: View {
           ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
           ToolbarItem(placement: .topBarTrailing) {
             Button("Use picture") {
-              if let choice, let image = CaptroAvatarArtwork.image(choice) { onChoose(image, choice); dismiss() }
+              if let choice, let image = CaptroAvatarArtwork.image(choice) { onChoose(CaptroProfilePhotoExport.render(image, side: side, rect: CGRect(x: 0, y: 0, width: side, height: side)), choice); dismiss() }
               else if let photo {
                 let rect = frame(for: photo, scale: zoom, offset: offset)
-                let format = UIGraphicsImageRendererFormat(); format.scale = 2; format.opaque = false
-                let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in photo.draw(in: rect) }
+                let image = CaptroProfilePhotoExport.render(photo, side: side, rect: rect)
                 onChoose(image, nil); dismiss()
               }
-            }.disabled(choice == nil && photo == nil)
+            }.disabled(loadingPhoto || (choice == nil && photo == nil))
           }
         }
         .onChange(of: photoItem) { _, item in
-          guard let item else { return }
+          photoRevision = UUID()
+          let revision = photoRevision
+          guard let item else { loadingPhoto = false; return }
+          loadingPhoto = true
           Task {
-            guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { error = "Couldn’t open that photo."; return }
-            guard photoItem == item else { return }
+            let data = try? await item.loadTransferable(type: Data.self)
+            guard revision == photoRevision, photoItem == item else { return }
+            loadingPhoto = false
+            guard let data, let image = UIImage(data: data) else { error = "Couldn’t open that photo."; return }
             photo = image; choice = nil; zoom = 1; offset = .zero; error = nil
           }
         }
+    }
+  }
+}
+
+// Export the same visible circle, not the square pixels concealed by the preview.
+enum CaptroProfilePhotoExport {
+  static func render(_ photo: UIImage, side: CGFloat, rect: CGRect) -> UIImage {
+    let format = UIGraphicsImageRendererFormat(); format.scale = 2; format.opaque = false
+    return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+      context.cgContext.addEllipse(in: CGRect(x: 0, y: 0, width: side, height: side))
+      context.cgContext.clip()
+      photo.draw(in: rect)
     }
   }
 }

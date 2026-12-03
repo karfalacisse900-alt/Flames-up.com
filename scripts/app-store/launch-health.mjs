@@ -28,7 +28,7 @@ export function assessHealth(row) {
  if(row.upload_errors>=3 && row.upload_errors/row.uploads>=0.2) alerts.push('UPLOAD_FAILURE_RATE');
  if(row.crash_reports>0) alerts.push('CRASH_DIAGNOSTIC_RECEIVED');
  if(row.overdue_reports>0) alerts.push('REPORTS_OVER_24_HOURS');
- return {alerts, coverage:{signInObserved:row.signins>0,uploadObserved:row.uploads>0},
+ return {alerts, samples:{signins:row.signins,signinErrors:row.signin_errors,uploads:row.uploads,uploadErrors:row.upload_errors}, coverage:{signInObserved:row.signins>0,uploadObserved:row.uploads>0},
    crashCoverage:'MetricKit reports are delayed and best-effort; silence is not crash-free evidence'};
 }
 export async function inspectHealth(env=process.env, request=fetch) {
@@ -44,12 +44,15 @@ export async function inspectHealth(env=process.env, request=fetch) {
  let rows;try {rows=await response.json();}catch{throw Error('Health monitor returned invalid evidence');}
  if(!Array.isArray(rows)||rows.length!==1)throw Error('Health monitor returned invalid evidence');
  const result=assessHealth(rows[0]);
+ result.checkedAt=new Date().toISOString();
+ result.sampleWindowMinutes=15;
  try {
   const api=await request('https://flames-up-api.karfalacisse900.workers.dev/api/tea/conversations',
    {redirect:'error',signal:AbortSignal.timeout(15000)});
   // Do not log or retain the public feed body.
+  result.notesHTTPStatus=api.status;
   await api.body?.cancel(); if(!api.ok)result.alerts.push('BROWSING_UNAVAILABLE');
- } catch { result.alerts.push('BROWSING_UNAVAILABLE'); }
+ } catch { result.notesHTTPStatus=null; result.alerts.push('BROWSING_UNAVAILABLE'); }
  return result;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
@@ -63,4 +66,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   for(const alert of result.alerts)console.error(`::error title=Captro launch health::${alert}. Check the private admin console and the launch runbook.`);
   if(result.alerts.length)process.exitCode=1;
  } catch { console.error('::error title=Captro monitoring unavailable::Launch monitoring failed; investigate credentials or service availability.');process.exitCode=1; }
+}
+
+// A separate observer can apply this to workflow timestamps without client logging.
+export function monitorFreshness(lastCheck, now=Date.now()) {
+ const timestamp=Date.parse(lastCheck);
+ const age=now-timestamp;
+ return {stale:!Number.isFinite(age)||age<0||age>45*60*1000, ageMinutes:Number.isFinite(age)?Math.floor(age/60000):null};
 }
