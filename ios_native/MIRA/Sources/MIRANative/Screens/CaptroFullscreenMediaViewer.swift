@@ -30,7 +30,7 @@ struct CaptroFullscreenMediaViewer: View {
               url: url,
               isVideo: post.homeSlideIsVideo(at: index),
               isActive: selectedIndex == index,
-              muted: post.suppressesOriginalAudio,
+              muted: post.suppressesOriginalAudio || muted,
               size: geometry.size
             )
             .tag(index)

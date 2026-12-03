@@ -2,6 +2,21 @@ import XCTest
 @testable import MIRANative
 
 final class CaptroPostDetailsTests: XCTestCase {
+  func testLegacyCoverWritingDoesNotBecomeDetailCaption() throws {
+    var post = try decode(["id": "legacy", "caption": "Cover words"])
+    var writing = CaptroMediaWriting()
+    writing.text = "Cover words"
+    post.editorOverlays = [CaptroMediaWritingEnvelope(type: "media_writing", mediaIndex: 0, writing: writing)]
+    XCTAssertTrue(post.repeatsCoverWriting("Cover words"))
+    XCTAssertEqual(post.detailCaption, "")
+    XCTAssertFalse(post.repeatsCoverWriting("A different caption"))
+  }
+
+  func testCompactStampUsesContentWidthAndCapsLongText() {
+    XCTAssertEqual(CaptroHomeStampTextBudget.compactWidth(contentWidth: 80, limit: 260), 100)
+    XCTAssertEqual(CaptroHomeStampTextBudget.compactWidth(contentWidth: 400, limit: 260), 260)
+  }
+
   func testEventEditorRoundTripsScheduleAndPriceWithoutTicketFields() throws {
     let post = try decode(["id": "event", "post_type": "meetup", "detail": ["event": [
       "starts_at": "2026-09-12T23:00:00.000Z", "ends_at": "2026-09-13T02:00:00Z",

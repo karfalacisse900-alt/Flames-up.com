@@ -44,14 +44,29 @@ struct CaptroFeedMediaStamp: View {
 
   var body: some View {
     card
+    .frame(width: compactWidth, alignment: .leading)
+    .fixedSize(horizontal: false, vertical: true)
     .foregroundStyle(MIRATheme.Color.textPrimary)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("home.post.stamp.text")
   }
 
+  private var compactWidth: CGFloat {
+    let textWidths = [
+      clean(content.title).map { CaptroHomeStampTextBudget.textWidth($0, size: titleSize, weight: .bold) } ?? 0,
+      caption.map { CaptroHomeStampTextBudget.textWidth($0, size: bodySize) } ?? 0,
+      CaptroHomeStampTextBudget.textWidth(metadata, size: metadataSize, weight: .medium),
+      clean(content.availabilityText).map { CaptroHomeStampTextBudget.textWidth($0, size: metadataSize, weight: .semibold) } ?? 0
+    ]
+    let author = clean(content.username).map { 31 + CaptroHomeStampTextBudget.textWidth($0, size: creatorSize, weight: .semibold) } ?? 0
+    let sound = soundTitle.map { 22 + CaptroHomeStampTextBudget.textWidth($0, size: metadataSize, weight: .medium) } ?? 0
+    let footer = typeSize.isAccessibilitySize ? max(author, sound) : author + sound + (author > 0 && sound > 0 ? 6 : 0)
+    return CaptroHomeStampTextBudget.compactWidth(contentWidth: max(textWidths.max() ?? 0, footer), limit: stampWidth)
+  }
+
   private var captionLines: Int? {
     min(maxCaptionLines, CaptroHomeStampTextBudget.captionLines(title: clean(content.title), metadata: [metadata, clean(content.availabilityText) ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"),
-      caption: caption, creator: clean(content.username) != nil, width: stampWidth - 22,
+      caption: caption, creator: clean(content.username) != nil, width: compactWidth - 20,
       height: readingBudget, titleSize: titleSize, bodySize: bodySize,
       metadataSize: metadataSize, creatorSize: creatorSize) ?? maxCaptionLines)
   }
@@ -127,6 +142,15 @@ struct CaptroFeedMediaStamp: View {
 /// Measurement uses the actual width and scaled fonts. No caption is cut by
 /// character count, and a short caption receives no reserved empty lines.
 enum CaptroHomeStampTextBudget {
+  static func compactWidth(contentWidth: CGFloat, limit: CGFloat) -> CGFloat {
+    min(max(0, limit), ceil(max(0, contentWidth)) + 20)
+  }
+  static func textWidth(_ text: String, size: CGFloat, weight: UIFont.Weight = .regular) -> CGFloat {
+    text.components(separatedBy: .newlines).map {
+      ($0 as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: weight)]).width
+    }.max() ?? 0
+  }
+
   static func textHeight(_ text: String, width: CGFloat, font: UIFont, spacing: CGFloat = 0) -> CGFloat {
     let paragraph = NSMutableParagraphStyle(); paragraph.lineSpacing = spacing
     return ceil((text as NSString).boundingRect(with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude),

@@ -80,7 +80,7 @@ extension MIRAPost {
   }
 
   func repeatsCoverWriting(_ text: String) -> Bool {
-    guard isCoverPost, !text.isEmpty else { return false }
+    guard !text.isEmpty else { return false }
     return mediaURLs.indices.contains { mediaWriting(at: $0)?.text.trimmingCharacters(in: .whitespacesAndNewlines) == text }
   }
 

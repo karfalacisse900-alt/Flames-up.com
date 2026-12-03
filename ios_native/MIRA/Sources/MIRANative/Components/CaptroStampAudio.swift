@@ -157,6 +157,7 @@ private struct CaptroSoundtrackModifier: ViewModifier {
 fileprivate final class CaptroPreparedAudio {
   let player: AVPlayer
   let loop = CaptroMusicLoop()
+  private var buffering: Task<Void, Never>?
 
   init(url: URL) {
     player = AVPlayer(url: url)
@@ -176,13 +177,41 @@ fileprivate final class CaptroPreparedAudio {
     let audio = CaptroPreparedAudio(url: url)
     do {
       try await audio.loop.prepare(audio.player, start: track.start, duration: track.duration ?? 30, loops: track.loops,
-        bufferSilently: buffer, measured: logStage)
+        bufferSilently: false, measured: logStage)
       try Task.checkCancellation()
+      if buffer { audio.prepareBuffer() }
       return audio
     } catch {
       audio.stop()
       throw error
     }
+  }
+
+  // Seeking completes ownership preparation. Preroll is optional background work:
+  // an incoming post must not wait for it before it can use this same player.
+  private func prepareBuffer() {
+    buffering = Task { [weak self] in
+      guard let self else { return }
+      let started = ProcessInfo.processInfo.systemUptime
+      let deadline = started + 5
+      while player.status == .unknown && ProcessInfo.processInfo.systemUptime < deadline {
+        do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+      }
+      guard !Task.isCancelled, player.status == .readyToPlay else { return }
+      Self.logStage("readiness", since: started)
+      let start = ProcessInfo.processInfo.systemUptime
+      _ = await withTaskCancellationHandler {
+        await player.preroll(atRate: 1)
+      } onCancel: {
+        Task { @MainActor [weak self] in self?.player.cancelPendingPrerolls() }
+      }
+      if !Task.isCancelled { Self.logStage("preroll", since: start) }
+    }
+  }
+
+  func takeForPlayback() {
+    buffering?.cancel(); buffering = nil
+    player.cancelPendingPrerolls()
   }
 
   static func logStage(_ name: String, since start: TimeInterval) {
@@ -191,6 +220,7 @@ fileprivate final class CaptroPreparedAudio {
   }
 
   func stop() {
+    takeForPlayback()
     loop.stop()
     player.pause()
     player.cancelPendingPrerolls()
@@ -341,6 +371,7 @@ enum CaptroNextSound {
       guard let prepared else { throw MIRAAPIError.emptyResponse }
       guard current == generation, !Task.isCancelled else { prepared.stop(); return }
       audio = prepared
+      prepared.takeForPlayback()
       MIRAPlaybackCoordinator.silenceVideoForSoundtrack()
       let sessionStart = ProcessInfo.processInfo.systemUptime
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -348,7 +379,7 @@ enum CaptroNextSound {
       CaptroPreparedAudio.logStage("session", since: sessionStart)
       let next = prepared.player
       player = next
-      let source = reused ? (warm?.ready == true ? "prepared" : "in_flight") : "cold"
+      let source = reused ? (next.currentItem?.isPlaybackLikelyToKeepUp == true ? "prepared" : "positioned") : "cold"
       firstPlayback = true
       statusObservation = next.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
         guard item.status == .failed else { return }
@@ -404,7 +435,8 @@ struct CaptroSoundLabel: View {
     Button(action: open) {
       Label(title, systemImage: "opticaldisc")
         .font(.caption.weight(.medium)).lineLimit(1)
-        .frame(minHeight: 38).contentShape(Rectangle())
+        .frame(minHeight: 24)
+        .contentShape(.interaction, Rectangle().inset(by: -10))
     }.buttonStyle(.plain).accessibilityLabel("Sound, \(title)")
   }
 }

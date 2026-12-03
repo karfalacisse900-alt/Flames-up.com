@@ -1441,8 +1441,6 @@ public struct CreatePostNativeView: View {
               pendingFramingItems = mediaItems
               openPresentation(.framing)
             }
-            mediaTool("Location", "mappin", enabled: true) { activePostDetailSheet = .location }
-              .accessibilityValue(selectedPlace?.displayName ?? broadLocation.label ?? "")
             mediaTool("Add Music", "music.note", enabled: true) { activePostDetailSheet = .music }
               .accessibilityValue(selectedAudioTrack?.displayTitle ?? "")
           }
