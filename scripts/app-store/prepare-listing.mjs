@@ -39,8 +39,15 @@ for (const url of ['https://captro-site.pages.dev/','https://captro-site.pages.d
   if (!response.ok) throw Error('Listing URL unavailable: '+url);
 }
 if (!version) {
-  if (versions.some(v=>!['READY_FOR_SALE','READY_FOR_DISTRIBUTION','REPLACED_WITH_NEW_VERSION'].includes(v.attributes.appStoreState))) throw Error('Another draft exists; review it before creating a version');
-  version=(await request('appStoreVersions','POST',{type:'appStoreVersions',attributes:{platform:'IOS',versionString:'1.0.1',releaseType:'MANUAL'},relationships:{app:{data:{type:'apps',id:app.id}}}})).data;
+  const existingDraft=versions.find(v=>v.id==='2c9fde3d-7976-45ce-b950-656a3eb5a5f6' && v.attributes.versionString==='1' && v.attributes.appStoreState==='PREPARE_FOR_SUBMISSION');
+  if (existingDraft) {
+    const build=(await request(`appStoreVersions/${existingDraft.id}/build`)).data;
+    if(build) throw Error('Existing draft now has a build; recheck before renaming');
+    version=(await request(`appStoreVersions/${existingDraft.id}`,'PATCH',{type:'appStoreVersions',id:existingDraft.id,attributes:{versionString:'1.0.1',releaseType:'MANUAL'}})).data;
+  } else {
+    if (versions.some(v=>!['READY_FOR_SALE','READY_FOR_DISTRIBUTION','REPLACED_WITH_NEW_VERSION'].includes(v.attributes.appStoreState))) throw Error('Another draft exists; review it before creating a version');
+    version=(await request('appStoreVersions','POST',{type:'appStoreVersions',attributes:{platform:'IOS',versionString:'1.0.1',releaseType:'MANUAL'},relationships:{app:{data:{type:'apps',id:app.id}}}})).data;
+  }
 }
 if (version.attributes.appStoreState !== 'PREPARE_FOR_SUBMISSION') throw Error('Version is not an editable unsubmitted draft');
 const infos = (await request(`apps/${app.id}/appInfos`)).data;
