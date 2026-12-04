@@ -3,6 +3,10 @@ name: Native iOS TestFlight
 on:
   workflow_dispatch:
     inputs:
+      prepare_store_listing:
+        description: Save approved Captro draft copy and 16+ minimum; no submission, release, or payments
+        type: boolean
+        default: false
       prepare_review_account:
         description: Prepare the private non-admin App Review login; never submit publicly
         type: boolean
@@ -152,6 +156,13 @@ jobs:
         run: |
           node scripts/app-store/testflight-status.mjs
           node scripts/app-store/launch-readiness-audit.mjs
+      - name: Save approved App Store draft metadata without submission
+        if: ${{ inputs.prepare_store_listing == true }}
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: node scripts/app-store/prepare-listing.mjs --apply
       - name: Prepare private ordinary App Review account
         if: ${{ inputs.prepare_review_account == true }}
         env:
