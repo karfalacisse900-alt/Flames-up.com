@@ -58,3 +58,20 @@ Screenshots remain pending from the final launch candidate: Share photos and vid
 ## Subsequent authorized private delivery
 
 On the user's subsequent request to update TestFlight, uploaded 1.0.1 (908.1) from 7ecde42d, native tree 3876e7009edf0ade4617d78e3d893d3597fc9c2d, through run 47222664684. Status run 47226055292 at December 3, 6:18 PM EST confirms VALID / IN_BETA_TESTING in Captro private and Captro private2. Native validation 47221125353 passed. This delivery does not resolve the production/public-release blockers above; no public submission or production API deployment occurred.
+
+## App Store draft preparation — December 3 evening
+
+User created an unsubmitted iOS draft numbered 1 (ID 2c9fde3d-7976-45ce-b950-656a3eb5a5f6). Through the signed-in App Store Connect browser session:
+
+- Renamed that draft to 1.0.1; retained Prepare for Submission and selected manual release. No review submission, public release, or build selection performed.
+- Saved subtitle Photos, videos & ideas and the exact approved description above. Removed obsolete promotional copy. Saved concise release notes about Home, Notes, drafts, media editing, and profile pictures.
+- Replaced broken marketing/support URLs with https://captro-site.pages.dev/ and https://captro-site.pages.dev/support/. Existing privacy URL already points to https://captro-site.pages.dev/legal/privacy/.
+- Updated missing feature declarations: Social Media yes; Social Media Disabled for Users Under 13 no (Apple explicitly requires Declared Age Range API use, not just signup attestation); Shared Location yes (activities expose intentional real-world venue/location data); Dating and Relationships no. Preserved other existing content answers, which still need final release reconciliation. Applied 16+ override and terms URL. UI reports 16+ in 173 regions and global 17+ on pre-26 systems, with regional exceptions.
+- Apple rejected the name Captro as already used. Restored Captroo so the subtitle could save independently; requested an alternative from the owner. No trademark claim filed.
+- Checked App Compliance: existing non-trader declaration preserved, not independently certified. Version page shows China mainland security-assessment and AIGC declaration notices; no filings invented or territory availability changed.
+- App Accessibility has not been configured; no untested support claims made. Existing free price schedule preserved. No IAP/subscription, server-notification, shared-secret, Game Center, marketing campaign, or platform changes.
+- Navigated away and reopened version page to verify exact description, URLs, 1.0.1 number, and disabled Save button. App Information showed 16+ after saving.
+
+API automation could read status but Apple rejected metadata PATCH with HTTP 403 FORBIDDEN_ERROR: the existing key does not allow that request (run 47251417709). No permissions or credentials changed. Browser editing succeeded. The preparatory script is committed for review but must not be rerun with the unavailable Captro name; it cannot submit or release.
+
+Still pending: available app name, final candidate screenshot/build/reviewer review, complete privacy and content-rights verification, applicable compliance decisions, physical accessibility/device checks, and the production safety blockers recorded above. TestFlight 908.1 remains available; this metadata work does not resolve those blockers.
