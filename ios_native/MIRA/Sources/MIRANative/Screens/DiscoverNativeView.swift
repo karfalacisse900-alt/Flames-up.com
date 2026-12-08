@@ -1196,6 +1196,7 @@ struct StoryViewerNativeView: View {
   @State private var storyAudioPlayer: AVPlayer?
   @State private var isStoryAudioPlaying = false
   @State private var isStoryAudioLoading = false
+  @State private var isStorySoundMuted = false
   @State private var resumeStoryAudioAfterInterruption = false
   @State private var isSubmittingStoryLike = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1235,7 +1236,7 @@ struct StoryViewerNativeView: View {
       identity: storyHeader,
       actions: Group { if !isGuest, viewerID != nil, currentStory != nil { storyQuickActions } }
     )
-    .miraStatusBarHidden(true)
+    .miraStatusBarHidden(false)
     .onAppear {
       recheckStoryExpiry()
       armStoryPlaybackForCurrentStory(reason: "story_view_open")
@@ -1288,8 +1289,8 @@ struct StoryViewerNativeView: View {
           dismissMenu()
           showCaptureDetails = true
         }
-        if currentStory?.hasAudio == true {
-          MIRAActionModalButton(title: isStoryAudioPlaying || resumeStoryAudioAfterInterruption ? "Mute sound" : "Play sound", systemImage: "speaker.wave.2", staggerIndex: 0) {
+        if storyHasSound {
+          MIRAActionModalButton(title: isStorySoundMuted ? "Play sound" : "Mute sound", systemImage: "speaker.wave.2", staggerIndex: 0) {
             dismissMenu()
             toggleStoryAudio()
           }
@@ -1390,7 +1391,7 @@ struct StoryViewerNativeView: View {
     if let story = currentStory, let url = story.mediaURL {
       ZStack {
         RemoteMediaView(url: url, isVideo: video(story), placeholderURL: storyPosterURL(for: url),
-          contentMode: .fit, shouldPlay: shouldPlayCurrentStory, videoMuted: story.hasAudio,
+          contentMode: .fit, shouldPlay: shouldPlayCurrentStory, videoMuted: story.hasAudio || isStorySoundMuted,
           maxPixelSize: 1920, placeholderColor: .white, placeholderTint: .gray, plainBackground: true,
           onDecodedPreview: { _ in if currentStory?.id == story.id { readyID = story.id } },
           onMediaFailure: { skipUnavailable(story.id) },
@@ -1545,7 +1546,7 @@ struct StoryViewerNativeView: View {
   }
 
   private var storyHeader: some View {
-    VStack(spacing: 6) {
+    VStack(spacing: 4) {
       GeometryReader { bar in
         let ownerGap = min(6, bar.size.width / CGFloat(max(1, order.owners.count)) / 4)
         HStack(spacing: ownerGap) {
@@ -1574,21 +1575,35 @@ struct StoryViewerNativeView: View {
       .accessibilityIdentifier("story.accountProgress")
       .accessibilityLabel("\(activeGroup.displayName), Story \(selectedIndex + 1) of \(stories.count)")
       HStack(spacing: 8) {
-        RemoteAvatar(url: activeGroup.userProfileImage, size: 40)
+        RemoteAvatar(url: activeGroup.userProfileImage, size: 30)
         VStack(alignment: .leading, spacing: 2) {
-          Text(isOwnStory ? "Your Story" : activeGroup.displayName).font(.headline)
-          Text(storyAge(currentStory?.createdAt)).font(.caption).foregroundStyle(.secondary)
+          Text(isOwnStory ? "Your Story" : activeGroup.displayName)
+            .font(.subheadline.weight(.semibold)).lineLimit(2)
+          Text(storyAge(currentStory?.createdAt)).font(.caption2).foregroundStyle(.secondary)
         }
         Spacer(minLength: 0)
+        if storyHasSound {
+          Button(action: toggleStoryAudio) {
+            Image(systemName: isStorySoundMuted ? "speaker.slash" : "speaker.wave.2")
+              .font(.subheadline).frame(width: 44, height: 44).contentShape(Rectangle())
+          }
+          .accessibilityLabel(isStorySoundMuted ? "Unmute story" : "Mute story")
+          .accessibilityIdentifier("story.sound")
+        }
         Button { showStoryMenu = true } label: {
-          Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+          Image(systemName: "ellipsis").font(.subheadline).frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel("Story options")
         Button(action: closeStoryViewer) {
-          Image(systemName: "xmark").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
+          Image(systemName: "xmark").font(.subheadline).frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel("Close story")
       }
       .buttonStyle(.plain)
     }
+  }
+
+  private var storyHasSound: Bool {
+    guard let story = currentStory else { return false }
+    return story.hasAudio || video(story)
   }
 
   private var storyQuickActions: some View {
@@ -1652,11 +1667,11 @@ struct StoryViewerNativeView: View {
     guard !Task.isCancelled, currentStory?.id == story.id, !isClosing else { return }
     let player = AVPlayer(url: url)
     storyAudioPlayer = player
-    if shouldPlayCurrentStory {
+    if shouldPlayCurrentStory && !isStorySoundMuted {
       player.play()
       isStoryAudioPlaying = true
     } else {
-      resumeStoryAudioAfterInterruption = true
+      resumeStoryAudioAfterInterruption = !isStorySoundMuted
     }
   }
 
@@ -1679,14 +1694,15 @@ struct StoryViewerNativeView: View {
   }
 
   private func toggleStoryAudio() {
-    if isStoryAudioPlaying || resumeStoryAudioAfterInterruption {
+    isStorySoundMuted.toggle()
+    if isStorySoundMuted {
       resumeStoryAudioAfterInterruption = false
       storyAudioPlayer?.pause()
       isStoryAudioPlaying = false
     } else if storyAudioPlayer != nil {
       resumeStoryAudioAfterInterruption = true
       resumeStoryAudioIfNeeded()
-    } else {
+    } else if !isStoryAudioLoading, currentStory?.hasAudio == true {
       Task { await prepareStoryAudioIfNeeded() }
     }
   }
@@ -1706,7 +1722,7 @@ struct StoryViewerNativeView: View {
   }
 
   private func resumeStoryAudioIfNeeded() {
-    guard shouldPlayCurrentStory, resumeStoryAudioAfterInterruption, let storyAudioPlayer else { return }
+    guard shouldPlayCurrentStory, !isStorySoundMuted, resumeStoryAudioAfterInterruption, let storyAudioPlayer else { return }
     storyAudioPlayer.play()
     isStoryAudioPlaying = true
     resumeStoryAudioAfterInterruption = false

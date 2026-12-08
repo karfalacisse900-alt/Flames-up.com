@@ -63,5 +63,8 @@ test('Story asynchronous results and playback are owned by the selected stable i
   assert.match(story, /updateStory\(id: story\.id/);
   assert.match(story, /currentStory\?\.id == story\.id/);
   assert.match(story, /!storyPresentationPaused && scenePhase == \.active/);
-  assert.match(story, /guard shouldPlayCurrentStory, resumeStoryAudioAfterInterruption/);
+  assert.match(story, /guard shouldPlayCurrentStory, !isStorySoundMuted, resumeStoryAudioAfterInterruption/);
+  // A mute selected while a stream resolves must also gate its initial playback.
+  assert.match(story, /if shouldPlayCurrentStory && !isStorySoundMuted/);
+  assert.match(story, /videoMuted: story.hasAudio \|\| isStorySoundMuted/);
 });
