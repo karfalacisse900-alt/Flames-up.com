@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Media stays mounted while sheets open. Navigation recognizers belong only to
-/// the background hit surface, never to the stamp, creator or reply controls.
+/// the media hit surface, never to the stamp, creator or action controls.
 struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View {
   let captureID: String
   let positionLabel: String
@@ -21,11 +21,26 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
   @GestureState private var touching = false
   @State private var began: Date?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   var body: some View {
+    GeometryReader { viewport in
+      storyPanel
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .environment(\.colorScheme, .light)
+        .frame(maxWidth: 600)
+        .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 12 : min(40, viewport.size.height * 0.045))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .background(Color.black.ignoresSafeArea())
+    .preferredColorScheme(.dark)
+    .onChange(of: captureID) { _, _ in drag = 0 }
+  }
+
+  private var storyPanel: some View {
     VStack(alignment: .leading, spacing: 0) {
-      identity.padding(.horizontal, 16).padding(.vertical, 6)
-      Divider()
+      identity.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
       GeometryReader { geometry in
         let width = geometry.size.width
         VStack(alignment: .leading, spacing: 0) {
@@ -62,14 +77,12 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
             } else if let caption, hasCaption, !ownStory { captionBlock(caption, height: geometry.size.height) }
             if !ownStory { Spacer(minLength: 0) }
             actions
-          }.padding(.horizontal, 16).padding(.vertical, 4)
+          }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 12)
         }
       }
     }
     .foregroundStyle(.black)
-    .background(Color.white.ignoresSafeArea())
-    .preferredColorScheme(.light)
-    .onChange(of: captureID) { _, _ in drag = 0 }
+    .accessibilityIdentifier("story.roundedPanel")
   }
 
   private func captionBlock(_ caption: String, height: CGFloat) -> some View {
