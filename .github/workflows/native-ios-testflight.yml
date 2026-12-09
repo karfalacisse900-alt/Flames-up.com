@@ -390,6 +390,7 @@ jobs:
         if: ${{ !inputs.configure_only }}
         run: |
           xcrun swiftc -parse-as-library ios_native/MIRA/Sources/MIRANative/Components/CaptroCarouselSchedule.swift \
+            ios_native/MIRA/Sources/MIRANative/Components/CaptroHomeMediaWindow.swift \
             scripts/app-store/check-home-carousel.swift -o "$RUNNER_TEMP/home-carousel"
           "$RUNNER_TEMP/home-carousel"
 

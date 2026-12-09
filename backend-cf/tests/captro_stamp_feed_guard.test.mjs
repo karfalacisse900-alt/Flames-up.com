@@ -329,7 +329,10 @@ test('Home carousel stamp appears only on its first slide', () => {
 test('Home carousel locks each touch to horizontal or vertical intent', () => {
   assert.match(mediaPager, /CaptroCarouselDirectionGateInstaller\(\)/);
   assert.match(mediaPager, /CaptroVerticalIntentGestureRecognizer\(threshold: 10\)/);
-  assert.match(mediaPager, /verticalDistance >= horizontalDistance \? \.began : \.failed/);
+  assert.match(mediaPager, /axis == \.vertical \? \.began : \.failed/);
+  const directionRecognizer = mediaPager.slice(mediaPager.indexOf('class CaptroVerticalIntentGestureRecognizer'), mediaPager.indexOf('struct CaptroCarouselCounter'));
+  assert.match(directionRecognizer, /initialPoint = touch\.location\(in: nil\)/);
+  assert.match(directionRecognizer, /let point = touch\.location\(in: nil\)/);
   assert.match(mediaPager, /panGestureRecognizer\.require\(toFail: directionGate\)/);
   assert.match(mediaPager, /scrollView\.isDirectionalLockEnabled = true/);
   assert.match(mediaPager, /shouldRecognizeSimultaneouslyWith/);

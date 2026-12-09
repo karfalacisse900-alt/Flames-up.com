@@ -6,6 +6,31 @@ import UIKit
 /// establish frame rate or reproduce a physical iPhone's reported shaking.
 @MainActor
 final class CaptroFeedViewportSamplingTests: XCTestCase {
+  func testUnlaidCarouselNeverInstallsItsDirectionGateOnTheVerticalFeed() {
+    let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 640))
+    // Lazy content and insets can briefly make even a vertical feed oversized
+    // horizontally. A width heuristic on distant ancestors is insufficient.
+    feed.contentSize = CGSize(width: 394, height: 1800)
+    let pager = UIScrollView(frame: CGRect(x: 0, y: 200, width: 390, height: 488))
+    feed.addSubview(pager)
+    let marker = CaptroCarouselDirectionGateInstaller.Marker()
+    pager.addSubview(marker)
+
+    marker.installIfNeeded()
+    XCTAssertFalse(feed.isDirectionalLockEnabled)
+    XCTAssertFalse(pager.isDirectionalLockEnabled)
+    let feedRecognizers = feed.gestureRecognizers?.count
+    pager.contentSize = CGSize(width: 1170, height: 488)
+    marker.installIfNeeded()
+    XCTAssertTrue(pager.isDirectionalLockEnabled)
+    let pagerRecognizers = pager.gestureRecognizers?.count
+    marker.installIfNeeded()
+    XCTAssertEqual(pager.gestureRecognizers?.count, pagerRecognizers)
+    XCTAssertEqual(feed.gestureRecognizers?.count, feedRecognizers)
+    XCTAssertFalse(feed.isDirectionalLockEnabled)
+    XCTAssertEqual(feed.decelerationRate, .normal)
+  }
+
   private final class GestureScroll: UIScrollView {
     var simulatedTracking = false
     var simulatedDragging = false

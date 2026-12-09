@@ -117,7 +117,8 @@ final class MainFeedModel: ObservableObject {
 
   func resetForAccountChange() {
     accountGeneration += 1
-    previousSoundFocus = nil
+    mediaWindow = CaptroHomeMediaWindow()
+    CaptroNextSound.clear()
     cancelMediaPrefetch()
     publicationGeneration += 1
     publicationNotice = nil
@@ -347,7 +348,8 @@ final class MainFeedModel: ObservableObject {
   }
 
   func prefetchMedia(around post: MIRAPost, selectedMediaID: String? = nil) {
-    guard let index = posts.firstIndex(where: { $0.id == post.id }) else { return }
+    guard let index = homePostIDs.firstIndex(of: post.id) else { return }
+    mediaWindow.focus(index)
     let plan = makeMediaPreloadPlan(focusIndex: index, selectedMediaID: selectedMediaID)
     guard lastMediaPreloadPlan != plan else { return }
     lastMediaPreloadPlan = plan
@@ -468,26 +470,21 @@ final class MainFeedModel: ObservableObject {
   }
 
   var homeSoundPrefetchEnabled = false
-  private var previousSoundFocus: Int?
+  private var mediaWindow = CaptroHomeMediaWindow()
 
   // The viewport indexes visible Home posts. The backing API page can also
   // contain legacy records that do not produce a row.
-  func soundCandidates(at index: Int, includeCurrent: Bool, movingUp: Bool) -> [MIRAPost] {
-    let step = movingUp ? -1 : 1
-    let first = includeCurrent ? index : index + step
-    return Array((0..<3).compactMap { offset -> MIRAPost? in
-      let i = first + offset * step
-      guard homePosts.indices.contains(i), homePosts[i].hasAudio else { return nil }
-      return homePosts[i]
-    }.prefix(2))
+  func soundCandidates(at index: Int, includeCurrent: Bool) -> [MIRAPost] {
+    mediaWindow.focus(index)
+    let nearby = mediaWindow.indices(around: index, count: homePosts.count)
+    let candidates = nearby.filter { (includeCurrent || $0 != index) && homePosts[$0].hasAudio }
+    return candidates.prefix(2).map { homePosts[$0] }
   }
 
   func prepareSounds(from index: Int, includeCurrent: Bool) {
     guard homeSoundPrefetchEnabled, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch,
           homePosts.indices.contains(index) else { return }
-    let movingUp = !includeCurrent && index < (previousSoundFocus ?? index)
-    previousSoundFocus = index
-    CaptroNextSound.prepare(soundCandidates(at: index, includeCurrent: includeCurrent, movingUp: movingUp),
+    CaptroNextSound.prepare(soundCandidates(at: index, includeCurrent: includeCurrent),
       keeping: homePosts[index], api: api)
   }
 
@@ -498,20 +495,16 @@ final class MainFeedModel: ObservableObject {
   }
 
   private func makeMediaPreloadPlan(focusIndex: Int, selectedMediaID: String?) -> MainFeedMediaPreloadPlan {
-    guard posts.indices.contains(focusIndex) else { return MainFeedMediaPreloadPlan() }
-
-    let orderedIndices = mediaPreloadIndices(from: focusIndex)
+    let orderedIndices = mediaWindow.indices(around: focusIndex, count: homePosts.count).prefix(4)
     var previewURLs: [String] = []
     var feedImageURLs: [String] = []
     var videoPrewarmURLs: [String] = []
     var videoKeepAliveURLs: [String] = []
 
     for (rank, index) in orderedIndices.enumerated() {
-      let post = posts[index]
+      let post = homePosts[index]
       let mediaURLs = post.mediaURLs.isEmpty ? post.feedMediaURLs : post.mediaURLs
       if post.homeSlideIsVideo(at: 0), let poster = post.posterMediaURLs.first { previewURLs.append(poster) }
-      let imageURLs = mediaURLs.indices.compactMap { post.imageDelivery(at: $0, dataSaver: false)?.display }
-      let videoURLs = mediaURLs.indices.filter { post.homeSlideIsVideo(at: $0) }.map { mediaURLs[$0] }
 
       if rank == 0, !mediaURLs.isEmpty {
         // The feed owns the one global video neighborhood. A mounted offscreen
@@ -524,16 +517,14 @@ final class MainFeedModel: ObservableObject {
         videoKeepAliveURLs.append(contentsOf: nearby)
       }
 
-      if rank <= 3 {
-        // Row-local prefetch handles adjacent images without owning players.
-        feedImageURLs.append(contentsOf: imageURLs.prefix(1))
-        if rank > 0 { videoPrewarmURLs.append(contentsOf: videoURLs.prefix(1)) }
-      } else if rank <= 6 {
-        feedImageURLs.append(contentsOf: imageURLs.prefix(1))
+      // Row-local prefetch handles adjacent images without owning players.
+      if let display = mediaURLs.indices.lazy.compactMap({ post.imageDelivery(at: $0, dataSaver: false)?.display }).first {
+        feedImageURLs.append(display)
       }
-
-      if rank > 0 && rank <= 3 {
-        videoKeepAliveURLs.append(contentsOf: videoURLs.prefix(2))
+      if rank > 0 {
+        let videoURLs = mediaURLs.indices.lazy.filter { post.homeSlideIsVideo(at: $0) }.prefix(2).map { mediaURLs[$0] }
+        videoPrewarmURLs.append(contentsOf: videoURLs.prefix(1))
+        videoKeepAliveURLs.append(contentsOf: videoURLs)
       }
     }
 
@@ -543,11 +534,6 @@ final class MainFeedModel: ObservableObject {
       videoPrewarmURLs: orderedMediaURLs(videoPrewarmURLs),
       videoKeepAliveURLs: orderedMediaURLs(videoKeepAliveURLs)
     )
-  }
-
-  private func mediaPreloadIndices(from focusIndex: Int) -> [Int] {
-    [focusIndex, focusIndex + 1, focusIndex + 2, focusIndex - 1]
-      .filter { posts.indices.contains($0) }
   }
 
   private func orderedMediaURLs(_ values: [String]) -> [String] {
@@ -1338,6 +1324,9 @@ public struct MainFeedView: View {
 
   private var activeFeed: some View {
       observingFeed
+      .onReceive(NotificationCenter.default.publisher(for: MIRAMediaNetworkPolicy.didChange)) { _ in
+        if !MIRAMediaNetworkPolicy.shared.current.permitsPrefetch { CaptroNextSound.clear() }
+      }
       .onChange(of: scenePhase) { _, phase in
         guard phase == .active else { return }
         updateHomeStories(homeStories)
@@ -1641,7 +1630,6 @@ public struct MainFeedView: View {
             else { await model.retryPagination() }
           } })
       }
-      .scrollTargetLayout()
     }
     // Respect the native TabView's safe region. Extending this scroll viewport
     // under the floating bar let authored captions and controls sit behind it;

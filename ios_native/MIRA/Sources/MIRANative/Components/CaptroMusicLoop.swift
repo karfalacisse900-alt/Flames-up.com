@@ -6,6 +6,7 @@ final class CaptroMusicLoop {
   private(set) var startSeconds: Double = 0
   private weak var item: AVPlayerItem?
   private var endObserver: NSObjectProtocol?
+  private var generation = 0
 
   func prepare(_ player: AVPlayer, start: Int, duration: Int, loops: Bool = true, bufferSilently: Bool = false,
                measured: ((String, TimeInterval) -> Void)? = nil) async throws {
@@ -21,24 +22,12 @@ final class CaptroMusicLoop {
     let offset = Double(max(0, start))
     guard offset < seconds else { throw PlaybackError.unplayable }
     startSeconds = offset
-    let first = CMTime(seconds: offset, preferredTimescale: 600)
     let end = min(seconds, offset + Double(loops ? min(30, max(1, duration)) : max(1, duration)))
     item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600)
     player.actionAtItemEnd = .pause
-    if loops {
-      endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
-        object: item, queue: .main) { [weak self, weak player, weak item] _ in
-        Task { @MainActor in
-          guard let self, let player, let item, self.item === item else { return }
-          let ready = await player.seek(to: first, toleranceBefore: .zero, toleranceAfter: .zero)
-          if ready, self.item === item { player.play() }
-        }
-      }
-    }
     let seekStart = ProcessInfo.processInfo.systemUptime
-    let ready = await player.seek(to: first, toleranceBefore: .zero, toleranceAfter: .zero)
+    try await rewind(player, loops: loops)
     measured?("seek", seekStart)
-    guard ready, !Task.isCancelled, self.item === item else { throw CancellationError() }
     if bufferSilently {
       // A completed seek can precede the player status notification. Keep this
       // positioned player instead of discarding it and resolving the track again.
@@ -62,7 +51,30 @@ final class CaptroMusicLoop {
     }
   }
 
+  // The item already has its validated trim and end boundary. Rewind the
+  // existing player for a return visit without resolving or reloading the asset.
+  func rewind(_ player: AVPlayer, loops: Bool) async throws {
+    stop()
+    guard let item = player.currentItem, item.status != .failed else { throw PlaybackError.unplayable }
+    self.item = item
+    let revision = generation
+    let first = CMTime(seconds: startSeconds, preferredTimescale: 600)
+    let ready = await player.seek(to: first, toleranceBefore: .zero, toleranceAfter: .zero)
+    guard ready, !Task.isCancelled, generation == revision else { throw CancellationError() }
+    if loops {
+      endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
+        object: item, queue: .main) { [weak self, weak player] _ in
+        Task { @MainActor in
+          guard let self, let player, self.generation == revision else { return }
+          let ready = await player.seek(to: first, toleranceBefore: .zero, toleranceAfter: .zero)
+          if ready, self.generation == revision { player.play() }
+        }
+      }
+    }
+  }
+
   func stop() {
+    generation += 1
     item = nil
     if let endObserver { NotificationCenter.default.removeObserver(endObserver); self.endObserver = nil }
   }

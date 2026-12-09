@@ -32,9 +32,11 @@ final class CaptroFeedStabilityTests: XCTestCase {
       return try JSONDecoder().decode(MIRAPost.self, from: JSONSerialization.data(withJSONObject: fields))
     }
     model.posts = try [sound("one"), sound("hidden", photo: false), sound("two"), sound("three"), sound("four")]
-    XCTAssertEqual(model.soundCandidates(at: 0, includeCurrent: true, movingUp: false).map(\.id), ["one", "two"])
-    XCTAssertEqual(model.soundCandidates(at: 1, includeCurrent: false, movingUp: false).map(\.id), ["three", "four"])
-    XCTAssertEqual(model.soundCandidates(at: 2, includeCurrent: false, movingUp: true).map(\.id), ["two", "one"])
+    XCTAssertEqual(model.soundCandidates(at: 0, includeCurrent: true).map(\.id), ["one", "two"])
+    XCTAssertEqual(model.soundCandidates(at: 1, includeCurrent: false).map(\.id), ["three", "one"])
+    XCTAssertEqual(model.soundCandidates(at: 2, includeCurrent: false).map(\.id), ["four", "two"])
+    XCTAssertEqual(model.soundCandidates(at: 1, includeCurrent: false).map(\.id), ["one", "three"])
+    XCTAssertEqual(model.soundCandidates(at: 1, includeCurrent: false).map(\.id), ["one", "three"])
   }
 
   func testDerivedHomePresentationTracksMutationsWithoutDeletingStoredRecords() throws {

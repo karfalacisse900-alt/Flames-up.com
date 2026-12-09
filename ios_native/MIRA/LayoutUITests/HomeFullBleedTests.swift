@@ -151,6 +151,27 @@ final class HomeFullBleedTests: XCTestCase {
     }
   }
 
+  func testSameVerticalDragOverMediaAndStampMovesTheFeedEqually() {
+    let app = launch(["--captro-visual-mixed-carousel", "--captro-restore-audit", "--captro-visual-reduce-motion"])
+    let page = app.otherElements["home.post.page.mixed-carousel"]
+    XCTAssertTrue(page.waitForExistence(timeout: 20))
+    let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
+    let stamp = page.descendants(matching: .any).matching(identifier: "home.post.stamp").firstMatch
+    var distances: [CGFloat] = []
+    for (surface, origin) in [(media, CGVector(dx: 0.82, dy: 0.44)), (stamp, CGVector(dx: 0.4, dy: 0.5))] {
+      XCTAssertTrue(surface.exists)
+      let start = surface.coordinate(withNormalizedOffset: origin)
+      let before = media.frame.minY
+      start.press(forDuration: 0.04, thenDragTo: start.withOffset(CGVector(dx: 9, dy: -90)),
+        withVelocity: .slow, thenHoldForDuration: 0.22)
+      let moved = before - media.frame.minY
+      XCTAssertEqual(moved, 90, accuracy: 18, "The vertical drag should track the finger from this part of the row")
+      XCTAssertTrue(page.staticTexts["Photo 1 of 4"].exists)
+      distances.append(moved)
+    }
+    XCTAssertEqual(distances[0], distances[1], accuracy: 12)
+  }
+
   func testLazyFeedGestureDirectionsAndBackgroundReturn() {
     let app = launch(["--captro-visual-mixed-carousel", "--captro-restore-audit", "--captro-stability-updates"])
     let stream = app.scrollViews["home.post.stream"]

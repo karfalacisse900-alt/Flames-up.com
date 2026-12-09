@@ -131,7 +131,10 @@ private struct CaptroSoundtrackModifier: ViewModifier {
       .task(id: PlaybackRequest(track: requested, retry: retry)) {
         music.stop()
         music.selectVideo(source)
-        if let requested, !Task.isCancelled { await music.start(requested, api: api, visibleSince: isPostDetail ? nil : CaptroNextSound.visibleSince(requested.postID)) }
+        if let requested, !Task.isCancelled {
+          await music.start(requested, api: api, fromHome: !isPostDetail && requested.postID != nil,
+            visibleSince: isPostDetail ? nil : CaptroNextSound.visibleSince(requested.postID))
+        }
       }
       .onDisappear { music.stop() }
       .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackShouldPause)) { note in
@@ -154,7 +157,8 @@ private struct CaptroSoundtrackModifier: ViewModifier {
 
 /// A single silent player can be handed directly to the incoming feed row.
 @MainActor
-fileprivate final class CaptroPreparedAudio {
+final class CaptroPreparedAudio {
+  let created = ProcessInfo.processInfo.systemUptime
   let player: AVPlayer
   let loop = CaptroMusicLoop()
   private var buffering: Task<Void, Never>?
@@ -214,29 +218,39 @@ fileprivate final class CaptroPreparedAudio {
     player.cancelPendingPrerolls()
   }
 
+  func prepareForReturn(_ track: CaptroPostSoundtrack) async throws {
+    try Task.checkCancellation()
+    try await loop.rewind(player, loops: track.loops)
+    try Task.checkCancellation()
+    prepareBuffer()
+  }
+
   static func logStage(_ name: String, since start: TimeInterval) {
     let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
     MIRAApplePerformanceLogger.event("music_start_stage", detail: "\(name) \(ms)ms")
   }
 
   func stop() {
+    player.isMuted = true
+    player.pause()
     takeForPlayback()
     loop.stop()
-    player.pause()
-    player.cancelPendingPrerolls()
   }
 }
 
 @MainActor
 enum CaptroNextSound {
-  fileprivate struct Slot {
-    let started = ProcessInfo.processInfo.systemUptime
+  struct Slot {
+    let started: TimeInterval
+    var wasPlayed = false
     let task: Task<CaptroPreparedAudio, Error>
-    var ready = false
     let generation = UUID()
   }
   private static var slots: [CaptroPostSoundtrack: Slot] = [:]
+  // Keep at most two heard players beside the focused row and its warm neighbors.
+  private static var recentlyHeard: [CaptroPostSoundtrack] = []
   private static var scope: String?
+  private static var session = UUID()
   private static var focusedID: String?
   private static var focusTime: TimeInterval?
 
@@ -253,38 +267,76 @@ enum CaptroNextSound {
 
   private static func discard(_ key: CaptroPostSoundtrack) {
     guard let slot = slots.removeValue(forKey: key) else { return }
+    recentlyHeard.removeAll { $0 == key }
     slot.task.cancel()
     Task { (try? await slot.task.value)?.stop() }
   }
   static func clear() {
     for key in Array(slots.keys) { discard(key) }
     scope = nil
+    session = UUID()
     noteFocus(nil)
   }
 
-  static func prepare(_ posts: [MIRAPost], keeping focused: MIRAPost?, api: MIRAAPIClient) {
+  static func playbackSession(api: MIRAAPIClient) -> UUID? {
+    guard MIRAMediaNetworkPolicy.shared.current.permitsPrefetch else { return nil }
     if scope != api.presentationScope { clear(); scope = api.presentationScope }
-    let wanted = posts.compactMap { CaptroPostSoundtrack($0) }
-    let retained = Set(wanted + [focused.flatMap { CaptroPostSoundtrack($0) }].compactMap { $0 })
-    for key in Array(slots.keys) where !retained.contains(key) { discard(key) }
-    for track in wanted where slots[track] == nil && !CaptroStampMusicPlayback.owns(track) {
-      let slot = Slot(task: Task { try await CaptroPreparedAudio.make(track, api: api, buffer: true) })
-      slots[track] = slot
-      Task {
-        let result = await slot.task.result
-        guard slots[track]?.generation == slot.generation else { return }
-        switch result {
-        case .success: slots[track]?.ready = true
-        case .failure: slots.removeValue(forKey: track)
-        }
+    return session
+  }
+
+  private static func store(_ slot: Slot, for track: CaptroPostSoundtrack) {
+    slots[track] = slot
+    Task {
+      if case .failure = await slot.task.result, slots[track]?.generation == slot.generation {
+        discard(track)
       }
     }
   }
 
-  fileprivate static func take(_ track: CaptroPostSoundtrack, api: MIRAAPIClient) -> Slot? {
+  static func prepare(_ posts: [MIRAPost], keeping focused: MIRAPost?, api: MIRAAPIClient) {
+    guard playbackSession(api: api) != nil else { return }
+    let wanted = posts.compactMap { CaptroPostSoundtrack($0) }
+    let retained = Set(wanted + [focused.flatMap { CaptroPostSoundtrack($0) }].compactMap { $0 })
+    for (key, slot) in slots where ProcessInfo.processInfo.systemUptime - slot.started >= 120
+      || (!retained.contains(key) && !recentlyHeard.contains(key)) { discard(key) }
+    for track in wanted where slots[track] == nil && !CaptroStampMusicPlayback.owns(track) {
+      store(Slot(started: ProcessInfo.processInfo.systemUptime,
+        task: Task { try await CaptroPreparedAudio.make(track, api: api, buffer: true) }), for: track)
+    }
+  }
+
+  static func park(_ audio: CaptroPreparedAudio, track: CaptroPostSoundtrack, session token: UUID) {
+    audio.stop()
+    guard token == session, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch,
+          audio.player.currentItem?.status == .readyToPlay,
+          ProcessInfo.processInfo.systemUptime - audio.created < 120 else { return }
+    discard(track)
+    recentlyHeard.append(track)
+    if recentlyHeard.count > 2 { discard(recentlyHeard[0]) }
+    store(Slot(started: audio.created, wasPlayed: true, task: Task {
+      do {
+        try await audio.prepareForReturn(track)
+        return audio
+      } catch {
+        audio.stop()
+        throw error
+      }
+    }), for: track)
+  }
+
+  // Keep a pending seek in the cache until the still-active caller claims
+  // the player. A canceled row must not stop a newer row's player.
+  static func candidate(_ track: CaptroPostSoundtrack, api: MIRAAPIClient) -> Slot? {
     guard scope == api.presentationScope, let slot = slots[track] else { return nil }
     guard ProcessInfo.processInfo.systemUptime - slot.started < 120 else { discard(track); return nil }
-    return slots.removeValue(forKey: track)
+    return slot
+  }
+
+  static func claim(_ slot: Slot, for track: CaptroPostSoundtrack) -> Bool {
+    guard slots[track]?.generation == slot.generation else { return false }
+    slots.removeValue(forKey: track)
+    recentlyHeard.removeAll { $0 == track }
+    return true
   }
 }
 
@@ -296,7 +348,7 @@ enum CaptroNextSound {
   private var observation: NSKeyValueObservation?
   private var statusObservation: NSKeyValueObservation?
   private var audio: CaptroPreparedAudio?
-  private var pending: Task<CaptroPreparedAudio, Error>?
+  private var returnSession: UUID?
   private let sync = CaptroVideoSoundSync()
   private var selectedVideo: String?
   private weak var videoPlayer: AVPlayer?
@@ -348,20 +400,26 @@ enum CaptroNextSound {
     await start(track, api: api)
   }
 
-  func start(_ track: CaptroPostSoundtrack, api: MIRAAPIClient, visibleSince: TimeInterval? = nil) async {
+  func start(_ track: CaptroPostSoundtrack, api: MIRAAPIClient, fromHome: Bool = false, visibleSince: TimeInterval? = nil) async {
     Self.stopActive()
     Self.activeOwner = self
     ownedTrack = track
+    returnSession = fromHome ? CaptroNextSound.playbackSession(api: api) : nil
     loading = true; error = nil
     let current = generation
     do {
       let focus = ProcessInfo.processInfo.systemUptime
-      let warm = CaptroNextSound.take(track, api: api)
-      pending = warm?.task
       var prepared: CaptroPreparedAudio?
-      if let warm { prepared = try? await warm.task.value }
-      guard current == generation, !Task.isCancelled else { prepared?.stop(); return }
-      pending = nil
+      var revisiting = false
+      while let warm = CaptroNextSound.candidate(track, api: api) {
+        let result = try? await warm.task.value
+        guard current == generation, !Task.isCancelled else { return }
+        if CaptroNextSound.claim(warm, for: track) {
+          prepared = result
+          revisiting = warm.wasPlayed
+          break
+        }
+      }
       if prepared?.player.currentItem?.status == .failed {
         prepared?.stop()
         prepared = nil
@@ -379,7 +437,10 @@ enum CaptroNextSound {
       CaptroPreparedAudio.logStage("session", since: sessionStart)
       let next = prepared.player
       player = next
-      let source = reused ? (next.currentItem?.isPlaybackLikelyToKeepUp == true ? "prepared" : "positioned") : "cold"
+      let source: String
+      if !reused { source = "cold" }
+      else if revisiting { source = "return" }
+      else { source = next.currentItem?.isPlaybackLikelyToKeepUp == true ? "prepared" : "positioned" }
       firstPlayback = true
       statusObservation = next.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
         guard item.status == .failed else { return }
@@ -411,20 +472,21 @@ enum CaptroNextSound {
       loading = false
     } catch {
       guard current == generation else { return }
-      stop(); self.error = "Music couldn’t play. Try again."
+      stop(keepForReturn: false); self.error = "Music couldn’t play. Try again."
     }
   }
-  func stop() {
+  func stop(keepForReturn: Bool = true) {
     if Self.activeOwner === self { Self.activeOwner = nil }
-    ownedTrack = nil
     error = nil
     generation += 1
     sync.stop()
-    pending?.cancel(); pending = nil
-    audio?.stop(); audio = nil
     observation?.invalidate(); observation = nil
     statusObservation?.invalidate(); statusObservation = nil
-    player?.pause(); player = nil; playing = false; loading = false
+    if keepForReturn, let audio, let track = ownedTrack, let returnSession {
+      CaptroNextSound.park(audio, track: track, session: returnSession)
+    } else { audio?.stop() }
+    audio = nil; ownedTrack = nil; returnSession = nil
+    player = nil; playing = false; loading = false
   }
 }
 

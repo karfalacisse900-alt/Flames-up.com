@@ -289,11 +289,11 @@ struct CaptroMediaPager: View {
               mediaView(url: slide.url, index: slide.index)
                 .transaction { $0.animation = nil }
                 .frame(width: page.size.width, height: page.size.height)
-                .background(CaptroCarouselDirectionGateInstaller())
                 .id(slide.index)
             }
           }
           .scrollTargetLayout()
+          .background(CaptroCarouselDirectionGateInstaller())
         }
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.paging)
@@ -600,47 +600,49 @@ private struct CaptroStampPeekGesture: UIViewRepresentable {
   }
 }
 
-private struct CaptroCarouselDirectionGateInstaller: UIViewRepresentable {
-  func makeUIView(context: Context) -> UIView {
-    let marker = UIView(frame: .zero)
+struct CaptroCarouselDirectionGateInstaller: UIViewRepresentable {
+  func makeUIView(context: Context) -> Marker {
+    let marker = Marker(frame: .zero)
     marker.isUserInteractionEnabled = false
-    DispatchQueue.main.async {
-      installDirectionGate(from: marker)
-    }
     return marker
   }
 
-  func updateUIView(_ uiView: UIView, context: Context) {
-    DispatchQueue.main.async {
-      installDirectionGate(from: uiView)
-    }
-  }
+  func updateUIView(_ uiView: Marker, context: Context) {}
 
-  private func installDirectionGate(from marker: UIView) {
-    guard let scrollView = pagingScrollView(above: marker) else { return }
-    scrollView.isDirectionalLockEnabled = true
-
-    if scrollView.gestureRecognizers?.contains(where: { $0 is CaptroVerticalIntentGestureRecognizer }) == true {
-      return
+  final class Marker: UIView {
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if window != nil { setNeedsLayout() }
     }
 
-    let directionGate = CaptroVerticalIntentGestureRecognizer(threshold: 10)
-    scrollView.addGestureRecognizer(directionGate)
-    scrollView.panGestureRecognizer.require(toFail: directionGate)
-  }
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      installIfNeeded()
+    }
 
-  private func pagingScrollView(above marker: UIView) -> UIScrollView? {
-    var ancestor = marker.superview
-    while let view = ancestor {
-      if let scrollView = view as? UIScrollView {
-        let hasHorizontalContent = scrollView.contentSize.width > scrollView.bounds.width + 1
-        if scrollView.isPagingEnabled || scrollView.alwaysBounceHorizontal || hasHorizontalContent {
-          return scrollView
+    /// A pager can have zero content width during its first layout. Wait for
+    /// that pager; climbing past it can install a vertical blocker on Home.
+    func installIfNeeded() {
+      var ancestor = superview
+      while let view = ancestor {
+        if let scrollView = view as? UIScrollView {
+          guard scrollView.bounds.width > 0,
+                bounds.width > scrollView.bounds.width + 1 ||
+                  scrollView.isPagingEnabled || scrollView.alwaysBounceHorizontal ||
+                  scrollView.contentSize.width > scrollView.bounds.width + 1,
+                !scrollView.alwaysBounceVertical,
+                scrollView.contentSize.height <= scrollView.bounds.height + 1 else { return }
+          if scrollView.gestureRecognizers?.contains(where: { $0 is CaptroVerticalIntentGestureRecognizer }) == true { return }
+
+          scrollView.isDirectionalLockEnabled = true
+          let directionGate = CaptroVerticalIntentGestureRecognizer(threshold: 10)
+          scrollView.addGestureRecognizer(directionGate)
+          scrollView.panGestureRecognizer.require(toFail: directionGate)
+          return
         }
+        ancestor = view.superview
       }
-      ancestor = view.superview
     }
-    return nil
   }
 }
 
@@ -659,27 +661,26 @@ private final class CaptroVerticalIntentGestureRecognizer: UIGestureRecognizer, 
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     super.touchesBegan(touches, with: event)
-    guard touches.count == 1, let touch = touches.first, let view else {
+    guard touches.count == 1, let touch = touches.first else {
       state = .failed
       return
     }
-    initialPoint = touch.location(in: view)
+    // Track the finger in window coordinates. The scroll views underneath it
+    // may still be moving from a flick or an automatic carousel turn.
+    initialPoint = touch.location(in: nil)
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
     super.touchesMoved(touches, with: event)
     guard state == .possible,
           let touch = touches.first,
-          let view,
           let initialPoint else { return }
 
-    let point = touch.location(in: view)
-    let horizontalDistance = abs(point.x - initialPoint.x)
-    let verticalDistance = abs(point.y - initialPoint.y)
-    guard max(horizontalDistance, verticalDistance) >= threshold else { return }
+    let point = touch.location(in: nil)
+    guard let axis = CaptroCarouselDragAxis(start: initialPoint, current: point, threshold: threshold) else { return }
 
     // Vertical intent blocks the pager; failing releases its existing horizontal pan.
-    state = verticalDistance >= horizontalDistance ? .began : .failed
+    state = axis == .vertical ? .began : .failed
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
