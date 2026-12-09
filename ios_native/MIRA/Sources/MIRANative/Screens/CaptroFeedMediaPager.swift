@@ -70,12 +70,7 @@ struct CaptroMediaPager: View {
     // Compute each immutable identity once, not all identities once per slide.
     mediaURLs.enumerated().map { Slide(id: MIRAPost.mediaIdentity($0.element), index: $0.offset, url: $0.element) }
   }
-  private var naturalMediaHeightToWidthRatio: CGFloat {
-      post.feedFrameHeightToWidthRatio
-  }
-  private var mediaHeightToWidthRatio: CGFloat {
-    naturalMediaHeightToWidthRatio
-  }
+  private var mediaHeightToWidthRatio: CGFloat { post.feedFrameHeightToWidthRatio }
   private var showsStampOnCurrentSlide: Bool {
     showsCoverMediaOnly || selectedMediaIndex == 0 || post.hasAudio
   }
@@ -364,14 +359,6 @@ struct CaptroMediaPager: View {
     // the image or artwork, if the creator deliberately chose a low position.
     let bottom = post.mediaWriting(at: 0).map { post.homeMediaGeometry(at: 0).applying(to: $0).textRect(in: size, fill: true).maxY } ?? 0
     return max(floor, bottom > 0 ? bottom + (mediaURLs.contains(where: { $0.isVideoURL }) ? 64 : 12) : 0)
-  }
-
-  private var declaredCoverHeightToWidthRatio: CGFloat? {
-    post.mediaDimensions?.values.first?.heightToWidthRatio
-  }
-
-  private func boundedHomeMediaRatio(_ ratio: CGFloat) -> CGFloat {
-    MIRAMediaSizing.supportedPostHeightToWidthRatio(ratio)
   }
 
   private func feedStamp(readingBudget: CGFloat, stampWidth: CGFloat) -> some View {

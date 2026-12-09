@@ -943,28 +943,31 @@ public struct RemoteMediaView: View {
         )
           .background(Color.clear)
       } else {
+        let previewURL = networkBudget.reducesData ? nil : resolvedPlaceholderURL
+        let hasPreview = preparedPreview != nil || previewURL != nil
         ZStack {
           placeholder
-          if let preparedPreview { Image(uiImage: preparedPreview).resizable().aspectRatio(contentMode: contentMode) }
-          if let previewURL = resolvedPlaceholderURL, !networkBudget.reducesData {
-            MIRACachedImage(url: previewURL, maxPixelSize: min(maxPixelSize, 520), onImageLoaded: reportRatio) { image in
-              image
-                .resizable()
-                .aspectRatio(contentMode: contentMode)
-                .blur(radius: contentMode == .fill && !plainBackground ? 8 : 0)
-                .scaleEffect(contentMode == .fill && !plainBackground ? 1.035 : 1)
-                .opacity(0.92)
-            } placeholder: {
-              Color.clear
-            }
-          }
           MIRACachedImage(url: networkBudget.reducesData && prefersPreviewForDataSaver ? (resolvedPlaceholderURL ?? url) : url,
             fallbackURLs: [url] + resolvedFallbackURLs + [resolvedPlaceholderURL].compactMap { $0 },
             maxPixelSize: networkBudget.reducesData ? min(maxPixelSize, networkBudget.imagePixelLimit) : maxPixelSize,
-            allowsRetry: true, showsLoadingStatus: !plainBackground, statusRect: imageStatusRect, onLoadFailure: onMediaFailure, onImageLoaded: reportRatio) { image in
+            animatesNetworkLoad: !hasPreview, allowsRetry: true, showsLoadingStatus: !plainBackground && !hasPreview,
+            statusRect: imageStatusRect, onLoadFailure: onMediaFailure, onImageLoaded: reportRatio) { image in
             image.resizable().aspectRatio(contentMode: contentMode)
           } placeholder: {
-            Color.clear
+            if let preparedPreview {
+              Image(uiImage: preparedPreview).resizable().aspectRatio(contentMode: contentMode)
+            } else if let previewURL {
+              MIRACachedImage(url: previewURL, maxPixelSize: min(maxPixelSize, 520), onImageLoaded: reportRatio) { image in
+                image.resizable().aspectRatio(contentMode: contentMode)
+                  .blur(radius: contentMode == .fill && !plainBackground ? 8 : 0)
+                  .scaleEffect(contentMode == .fill && !plainBackground ? 1.035 : 1)
+                  .opacity(0.92)
+              } placeholder: {
+                Color.clear
+              }
+            } else {
+              Color.clear
+            }
           }
         }
       }

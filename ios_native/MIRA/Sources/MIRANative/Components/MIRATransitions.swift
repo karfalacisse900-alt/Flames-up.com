@@ -212,22 +212,18 @@ public struct MIRAActionModalButton: View {
   let title: String
   let systemImage: String
   let isDestructive: Bool
-  let staggerIndex: Int
   let action: () -> Void
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var isVisible = false
 
   public init(
     title: String,
     systemImage: String,
     isDestructive: Bool = false,
-    staggerIndex: Int = 0,
+    staggerIndex _: Int = 0,
     action: @escaping () -> Void
   ) {
     self.title = title
     self.systemImage = systemImage
     self.isDestructive = isDestructive
-    self.staggerIndex = staggerIndex
     self.action = action
   }
 
@@ -244,18 +240,6 @@ public struct MIRAActionModalButton: View {
     }
     .buttonStyle(.miraPress)
     .accessibilityLabel(title)
-    .onAppear {
-      guard !reduceMotion else {
-        isVisible = true
-        return
-      }
-      let delay = min(0.12, Double(staggerIndex) * 0.035)
-      DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-        withAnimation(.easeOut(duration: 0.18)) {
-          isVisible = true
-        }
-      }
-    }
   }
 }
 

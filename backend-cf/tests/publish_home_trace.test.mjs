@@ -70,7 +70,7 @@ function matchesExpression(row, expression) {
   throw Error(`Unhandled fixture expression ${expression}`);
 }
 
-function harness({ initial = [], following = [], blocked = [], insertFailure = false } = {}) {
+function harness({ initial = [], following = [], blocked = [], insertFailure = false, overrides = {} } = {}) {
   const posts = initial.map(row => ({ ...row }));
   const purchasables = [], prices = [], memberships = [];
   const assets = new Map();
@@ -186,7 +186,7 @@ function harness({ initial = [], following = [], blocked = [], insertFailure = f
     },
   };
   const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const routes = vm.runInNewContext(`${js}\n({publish, feed, details, world, read: supabaseReadVisiblePosts})`, bindings);
+  const routes = vm.runInNewContext(`${js}\n({publish, feed, details, world, read: supabaseReadVisiblePosts})`, { ...bindings, ...overrides });
   function context({ viewerId = author.id, body = {}, scope = 'for_you', skip = 0, id = '', limit = 20, pagination: mode, cursor } = {}) {
     return { viewerId, env: { JWT_SECRET: 'isolated-feed-fixture-not-a-live-key' }, set() {}, get() {},
       req: { json: async () => body, query: key => ({ scope, skip: String(skip), limit: String(limit), pagination: mode, cursor })[key], param: () => id },
@@ -366,6 +366,41 @@ function feedRows(count, visibility) {
     created_at: '2020-01-01T00:00:00.000Z', legacy_created_at: '2020-01-01T00:00:00.000Z',
   }));
 }
+
+test('first Home page reads posts while ranking preferences are pending, and Following skips that profile read', async () => {
+  for (const pagination of [undefined, 'v2']) {
+    const { promise, resolve } = Promise.withResolvers();
+    let profileReads = 0;
+    const h = harness({ initial: feedRows(2, () => 'public'), following: [author.id], overrides: {
+      getSupabaseAppUserRowByAnyId: () => { profileReads++; return promise; },
+    } });
+    const loading = h.feed(h.context({ viewerId: viewer.id, pagination }));
+    await new Promise(setImmediate);
+    const startedPosts = h.queries.some(query => query.table === 'app_posts');
+    resolve(viewer);
+    const home = await loading;
+    assert.equal(startedPosts, true);
+    assert.equal((pagination ? home.value.posts : home.value).length, 2);
+    const following = await h.feed(h.context({ viewerId: viewer.id, scope: 'following', pagination }));
+    assert.equal((pagination ? following.value.posts : following.value).length, 2);
+    assert.equal(profileReads, 1);
+  }
+});
+
+test('an empty feed result needs no visibility reads, and a fully blocked result needs no engagement reads', async () => {
+  let blockReads = 0, engagementReads = 0;
+  const overrides = {
+    supabaseBlockedUserIds: async () => { blockReads++; return new Set([author.id]); },
+    overlaySupabaseViewerEngagement: async (_, posts) => { engagementReads++; return posts; },
+  };
+  const h = harness({ overrides });
+  assert.equal((await h.feed(h.context({ viewerId: viewer.id }))).value.length, 0);
+  assert.equal(blockReads, 0);
+  h.posts.push(...feedRows(1, () => 'public'));
+  assert.equal((await h.feed(h.context({ viewerId: viewer.id }))).value.length, 0);
+  assert.equal(blockReads, 1);
+  assert.equal(engagementReads, 0);
+});
 
 test('real publication writes the ordering timestamp and precedes older migrated records; null legacy rows retain their compatibility order', async () => {
   const initial = feedRows(28, () => 'public');

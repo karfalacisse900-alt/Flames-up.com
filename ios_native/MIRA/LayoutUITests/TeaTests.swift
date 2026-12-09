@@ -118,9 +118,10 @@ final class TeaTests: XCTestCase {
   func testRestrictedAccountCannotOpenActivityForm() {
     let app = launch(["--tea-create-denied"])
     app.buttons["tea.createActivity"].tap()
-    XCTAssertTrue(app.alerts["Create activity"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.textFields["Club name"].exists)
-    XCTAssertTrue(app.alerts.buttons["Retry"].exists)
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.buttons["tea.createActivity"].isHittable)
   }
 
   func testProfileCityDoesNotHideClubsAndNotesUsesBottomTab() {

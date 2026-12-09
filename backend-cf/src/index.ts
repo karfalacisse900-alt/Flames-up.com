@@ -7315,15 +7315,16 @@ async function supabaseReadVisiblePosts(c: any, viewerId: string, options: Supab
     const metadata = parseJsonObject(row?.metadata);
     return !cleanText((metadata as any).discover_blocked_at, 80);
   });
+  if (!candidateRows.length) return [];
   const authorIds = candidateRows.flatMap((row) => [publicId(row?.app_user_id, 120), isUuidText(row?.user_id) || '']).filter(Boolean);
   if (options.hydration === 'access') c.set('commerceStage', 'post_visibility');
-  const [viewerAliases, blockedIds, authorMap, commentCounts] = await Promise.all([
+  const [viewerAliases, blockedIds, followingIds, authorMap, commentCounts] = await Promise.all([
     supabaseRelatedInteractionUserIds(c, viewerId),
     supabaseBlockedUserIds(c, viewerId),
+    supabaseFollowingUserIds(c, viewerId, authorIds),
     supabaseUsersByAnyIds(c, authorIds),
     options.hydration === 'access' ? Promise.resolve(new Map<string, number>()) : supabasePostCommentCounts(c, candidateRows),
   ]);
-  const followingIds = await supabaseFollowingUserIds(c, viewerId, Array.from(new Set(authorIds.map((id) => publicId(id, 120)).filter(Boolean))));
   const viewerSet = new Set(viewerAliases);
   const rowsVisibleToViewer = candidateRows
     .filter((row) => {
@@ -7342,6 +7343,7 @@ async function supabaseReadVisiblePosts(c: any, viewerId: string, options: Supab
   const visibleRows = rowsVisibleToViewer
     .slice(postIds.length || postId || ownerId || search || (options.category && options.category !== 'all') ? offset : 0)
     .slice(0, limit);
+  if (!visibleRows.length) return [];
 
   const mapped = visibleRows.map((row) => {
     const author = authorMap.get(publicId(row?.app_user_id, 120)) || authorMap.get(isUuidText(row?.user_id) || '');
@@ -17539,8 +17541,6 @@ api.get('/posts/feed', authMiddleware, async (c) => {
     return c.json({ detail: 'Unknown feed selection.' }, 400);
   }
   try {
-    const viewer = scope === 'around' || firstPage
-      ? await getSupabaseAppUserRowByAnyId(c, userId) : null;
     let feedAuthorIds: string[] | undefined;
     let feedDisplayCity: string | undefined;
     if (scope === 'following') {
@@ -17556,26 +17556,22 @@ api.get('/posts/feed', authMiddleware, async (c) => {
       if (!feedAuthorIds.length) return c.json(cursorPagination ? { posts: [], nextCursor: null, hasMore: false } : []);
     }
     if (scope === 'around') {
+      const viewer = await getSupabaseAppUserRowByAnyId(c, userId);
       feedDisplayCity = cleanText(viewer?.city, 80).replace(/[%*_(),]/g, '').trim();
       if (!feedDisplayCity) return c.json(cursorPagination ? { posts: [], nextCursor: null, hasMore: false } : []);
     }
-    if (cursorPagination) {
-      const page = await supabaseReadFeedPageV2(c, userId, { limit, scope, cursor, feedAuthorIds, feedDisplayCity });
-      const ordered = scope === 'for_you' && firstPage
-        ? rankVisibleFeedWindow(page.posts, parseJsonObject(viewer?.profile).interests) : page.posts;
-      const response = c.json({ ...page, posts: ordered.map(post => feedPostPayload(post, [], c.env)) });
-      response.headers.set('cache-control', 'no-store');
-      return response;
-    }
-    const feedRows = await supabaseReadVisiblePosts(c, userId, {
-      limit, offset: skip, order: 'newest', feedAuthorIds, feedDisplayCity, homeOnly: true,
-    });
-    // Visibility, blocking and moderation are resolved before this bounded
-    // ordering pass. Later pages stay chronological, so pagination cannot
-    // duplicate or skip posts promoted out of a different page.
-    const viewerInterests = parseJsonObject(viewer?.profile).interests;
-    const ordered = scope === 'for_you' && skip === 0 ? rankVisibleFeedWindow(feedRows, viewerInterests) : feedRows;
-    const response = c.json(ordered.map((p) => feedPostPayload(p, [], c.env)));
+    // Ranking needs interests only on the first For You page. Its profile read
+    // is independent of the feed's access checks and can run alongside them.
+    const rankFirstPage = scope === 'for_you' && firstPage;
+    const [page, viewer] = await Promise.all([
+      cursorPagination
+        ? supabaseReadFeedPageV2(c, userId, { limit, scope, cursor, feedAuthorIds, feedDisplayCity })
+        : supabaseReadVisiblePosts(c, userId, { limit, offset: skip, order: 'newest', feedAuthorIds, feedDisplayCity, homeOnly: true }).then(posts => ({ posts })),
+      rankFirstPage ? getSupabaseAppUserRowByAnyId(c, userId) : null,
+    ]);
+    const ordered = rankFirstPage ? rankVisibleFeedWindow(page.posts, parseJsonObject(viewer?.profile).interests) : page.posts;
+    const posts = ordered.map(post => feedPostPayload(post, [], c.env));
+    const response = c.json(cursorPagination ? { ...page, posts } : posts);
     response.headers.set('cache-control', 'no-store');
     return response;
   } catch (error: any) {

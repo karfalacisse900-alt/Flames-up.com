@@ -1884,9 +1884,6 @@ struct EditProfileNativeView: View {
             mimeType: "image/png"
           )
         )
-        if let uploadedImage, !uploadedImage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          await MIRAImagePrefetcher.prefetch(urls: [uploadedImage], maxPixelSize: 420, limit: 1)
-        }
       }
       let updated: MIRAUser = try await api.put(
         "/users/me",
@@ -1899,9 +1896,6 @@ struct EditProfileNativeView: View {
           openTo: openTo.trimmingCharacters(in: .whitespacesAndNewlines)
         )
       )
-      if let freshProfileImage = updated.profileImage, !freshProfileImage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        await MIRAImagePrefetcher.prefetch(urls: [freshProfileImage], maxPixelSize: 420, limit: 1)
-      }
       if pickedImageData != nil, let url = updated.profileImage {
         MIRALocalJSONCache.writeDraft(CaptroSavedAvatarChoice(imageURL: url, choice: avatarChoice),
           key: "profile.avatar.choice.v1", scope: pictureScope)
@@ -1933,32 +1927,6 @@ struct EditProfileNativeView: View {
     }
     let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
     return message.isEmpty ? "Could not save your profile." : message
-  }
-
-  private func preparedProfileImageData(from image: UIImage) async -> Data? {
-    await Task.detached(priority: .userInitiated) {
-      let maxSide: CGFloat = 1024
-      let side = min(image.size.width, image.size.height)
-      guard side > 0 else { return nil }
-      let origin = CGPoint(
-        x: max(0, (image.size.width - side) / 2),
-        y: max(0, (image.size.height - side) / 2)
-      )
-      let cropRect = CGRect(origin: origin, size: CGSize(width: side, height: side))
-      let targetSide = min(maxSide, side)
-      let format = UIGraphicsImageRendererFormat()
-      format.scale = 1
-      format.opaque = true
-      let renderer = UIGraphicsImageRenderer(size: CGSize(width: targetSide, height: targetSide), format: format)
-      let rendered = renderer.image { _ in
-        UIColor.white.setFill()
-        UIBezierPath(rect: CGRect(origin: .zero, size: CGSize(width: targetSide, height: targetSide))).fill()
-        image.draw(
-          in: CGRect(x: -cropRect.minX * targetSide / side, y: -cropRect.minY * targetSide / side, width: image.size.width * targetSide / side, height: image.size.height * targetSide / side)
-        )
-      }
-      return rendered.jpegData(compressionQuality: 0.88)
-    }.value
   }
 
   private func close() {
@@ -1996,7 +1964,7 @@ struct EditProfileNativeView: View {
 @MainActor
 final class ChatNativeModel: ObservableObject {
   @Published var conversations: [MIRAConversation] = []
-  @Published var isLoading = false
+  @Published private(set) var hasInboxSnapshot = false
   @Published var loadError: String?
   let api: MIRAAPIClient
   private let localStore = MIRAChatLocalStore.shared
@@ -2018,26 +1986,17 @@ final class ChatNativeModel: ObservableObject {
     guard clean != self.currentUserId else { return }
     self.currentUserId = clean
     loadError = nil
+    hasInboxSnapshot = false
     hasLoadedFreshConversations = false
     refreshRequested = false
     consecutiveFailures = 0
     isLoadingFreshConversations = false
-    isLoading = false
     lastRefreshAttemptAt = nil
     roomModels.removeAll()
     recentRoomIDs.removeAll()
     if !conversations.isEmpty {
       conversations = []
     }
-  }
-
-  func prepareForStartup() async {
-    MIRAPerformanceTimeline.mark("chat_startup_prepare")
-    await hydrateCachedConversationsIfNeeded()
-    if conversations.isEmpty {
-      isLoading = true
-    }
-    Task { await load() }
   }
 
   func load(forceRefresh: Bool = false) async {
@@ -2053,7 +2012,6 @@ final class ChatNativeModel: ObservableObject {
     let accountId = currentUserId
     defer {
       if accountId == currentUserId {
-        isLoading = false
         isLoadingFreshConversations = false
         if refreshRequested {
           refreshRequested = false
@@ -2063,17 +2021,20 @@ final class ChatNativeModel: ObservableObject {
     }
     await hydrateCachedConversationsIfNeeded()
     guard accountId == currentUserId else { return }
-    if conversations.isEmpty { isLoading = true }
-
     do {
       let fresh: [MIRAConversation] = try await api.get("/conversations")
       guard accountId == currentUserId else { return }
       consecutiveFailures = 0
       loadError = nil
+      let changed = conversations != fresh
+      let shouldSave = !hasLoadedFreshConversations || changed
+      if changed {
+        conversations = fresh
+        prefetchConversationAvatars(fresh)
+      }
       hasLoadedFreshConversations = true
-      if conversations != fresh { conversations = fresh }
-      prefetchConversationAvatars(fresh)
-      await localStore.saveConversations(fresh, userId: accountId)
+      if !hasInboxSnapshot { hasInboxSnapshot = true }
+      if shouldSave { await localStore.saveConversations(fresh, userId: accountId) }
     } catch {
       guard accountId == currentUserId else { return }
       guard !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
@@ -2133,13 +2094,13 @@ final class ChatNativeModel: ObservableObject {
 
   private func hydrateCachedConversationsIfNeeded() async {
     let accountId = currentUserId
-    guard conversations.isEmpty,
+    guard !hasInboxSnapshot, conversations.isEmpty,
           let cached = await localStore.loadConversations(userId: accountId),
           accountId == currentUserId
     else { return }
     conversations = cached.conversations
+    hasInboxSnapshot = true
     prefetchConversationAvatars(cached.conversations)
-    isLoading = false
     MIRAPerformanceTimeline.markOnce("chat_first_content", detail: "cache")
   }
 
@@ -2156,9 +2117,7 @@ final class ChatNativeModel: ObservableObject {
 
 public struct ChatNativeView: View {
   @StateObject private var model: ChatNativeModel
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
-  @State private var openingConversationId: String?
   @State private var activeConversationRoute: ChatOpenRoute?
   private let currentUserId: String
 
@@ -2175,9 +2134,9 @@ public struct ChatNativeView: View {
   public var body: some View {
     ScrollView {
         VStack(alignment: .leading, spacing: MIRATheme.Space.lg) {
-          if model.conversations.isEmpty && model.isLoading {
+          if !model.hasInboxSnapshot && model.loadError == nil {
             chatListSkeleton
-          } else if let error = model.loadError, model.conversations.isEmpty {
+          } else if let error = model.loadError, !model.hasInboxSnapshot {
             MIRAEmptyState(title: "Couldn't load chats", message: error, systemImage: "wifi.exclamationmark")
             MIRAPrimaryButton("Try again") { Task { await model.load(forceRefresh: true) } }
               .frame(maxWidth: .infinity)
@@ -2192,7 +2151,7 @@ public struct ChatNativeView: View {
             }
             .padding(.horizontal, MIRATheme.Space.md)
           }
-          if !model.conversations.isEmpty, let error = model.loadError {
+          if model.hasInboxSnapshot, let error = model.loadError {
             HStack {
               Text(error).font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
               Spacer()
@@ -2241,42 +2200,17 @@ public struct ChatNativeView: View {
   @ViewBuilder
   private func conversationCard(_ conversation: MIRAConversation) -> some View {
     Button {
+      guard activeConversationRoute == nil, let room = model.roomModel(for: conversation) else { return }
       CaptroHaptics.light()
-      Task { await openConversation(conversation) }
+      activeConversationRoute = ChatOpenRoute(
+        id: conversation.id, title: conversation.displayName,
+        avatarURL: conversation.otherProfileImage, model: room
+      )
     } label: {
-      ZStack(alignment: .trailing) {
-        ChatConversationRow(conversation: conversation)
-        if openingConversationId == conversation.id {
-          ProgressView()
-            .tint(MIRATheme.Color.textPrimary)
-            .padding(.trailing, MIRATheme.Space.md)
-        }
-      }
+      ChatConversationRow(conversation: conversation)
     }
     .buttonStyle(.plain)
-    .disabled(openingConversationId != nil)
     .padding(.vertical, 8)
-  }
-
-  @MainActor
-  private func openConversation(_ conversation: MIRAConversation) async {
-    guard openingConversationId == nil else { return }
-    openingConversationId = conversation.id
-
-    guard let roomModel = model.roomModel(for: conversation) else {
-      openingConversationId = nil
-      return
-    }
-
-    withAnimation(CaptroMotion.feedChromeAnimation(reduceMotion: reduceMotion)) {
-      activeConversationRoute = ChatOpenRoute(
-        id: conversation.id,
-        title: conversation.displayName,
-        avatarURL: conversation.otherProfileImage,
-        model: roomModel
-      )
-      openingConversationId = nil
-    }
   }
 
   private var chatListSkeleton: some View {
@@ -2377,203 +2311,6 @@ private struct ChatConversationRow: View {
     if let last = conversation.lastMessage, !last.isEmpty { return last }
     if conversation.isGroup, let count = conversation.memberCount { return "\(count) members" }
     return "Start chat"
-  }
-}
-
-@MainActor
-private final class CreateGroupChatModel: ObservableObject {
-  @Published var groupName = ""
-  @Published var query = ""
-  @Published var results: [MIRAUser] = []
-  @Published var selected: [MIRAUser] = []
-  @Published var isSearching = false
-  @Published var isCreating = false
-  @Published var errorMessage: String?
-
-  let api: MIRAAPIClient
-  let currentUserId: String
-
-  init(api: MIRAAPIClient, currentUserId: String) {
-    self.api = api
-    self.currentUserId = currentUserId
-  }
-
-  func search() async {
-    let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard clean.count >= 2 else {
-      results = []
-      return
-    }
-    isSearching = true
-    defer { isSearching = false }
-    let encoded = clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? clean
-    do {
-      let users: [MIRAUser] = try await api.get("/users/search/\(encoded)")
-      let selectedIds = Set(selected.map(\.id))
-      results = users.filter { $0.id != currentUserId && !selectedIds.contains($0.id) }
-      errorMessage = nil
-    } catch {
-      errorMessage = "Could not search users."
-    }
-  }
-
-  func toggle(_ user: MIRAUser) {
-    if selected.contains(where: { $0.id == user.id }) {
-      selected.removeAll { $0.id == user.id }
-    } else {
-      selected.append(user)
-    }
-  }
-
-  func create() async -> Bool {
-    guard !selected.isEmpty else {
-      errorMessage = "Choose at least one person."
-      return false
-    }
-    guard !isCreating else { return false }
-    isCreating = true
-    defer { isCreating = false }
-    do {
-      let name = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
-      let _: MIRAGroupChatCreatedResponse = try await api.post(
-        "/group-chats",
-        body: CreateGroupChatBody(name: name.isEmpty ? "New group" : name, memberIds: selected.map(\.id))
-      )
-      return true
-    } catch {
-      errorMessage = "Could not create this group."
-      return false
-    }
-  }
-}
-
-private struct CreateGroupChatSheet: View {
-  @StateObject private var model: CreateGroupChatModel
-  @Environment(\.dismiss) private var dismiss
-  let onCancel: (() -> Void)?
-  let onCreated: () -> Void
-
-  init(api: MIRAAPIClient, currentUserId: String, onCancel: (() -> Void)? = nil, onCreated: @escaping () -> Void) {
-    self.onCancel = onCancel
-    self.onCreated = onCreated
-    _model = StateObject(wrappedValue: CreateGroupChatModel(api: api, currentUserId: currentUserId))
-  }
-
-  var body: some View {
-    NavigationStack {
-      VStack(alignment: .leading, spacing: MIRATheme.Space.md) {
-        TextField("Group name", text: $model.groupName)
-          .font(.system(size: 16, weight: .semibold))
-          .padding(.horizontal, MIRATheme.Space.md)
-          .frame(height: 48)
-          .background(MIRATheme.Color.surfaceSoft)
-          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-          .padding(.horizontal, MIRATheme.Space.md)
-
-        if !model.selected.isEmpty {
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: MIRATheme.Space.sm) {
-              ForEach(model.selected) { user in
-                Button { model.toggle(user) } label: {
-                  HStack(spacing: 6) {
-                    RemoteAvatar(url: user.profileImage, size: 24)
-                    Text(user.displayName).lineLimit(1)
-                    Image(systemName: "xmark")
-                  }
-                  .font(.system(size: 13, weight: .semibold))
-                  .foregroundStyle(MIRATheme.Color.textPrimary)
-                  .padding(.horizontal, 10)
-                  .frame(height: 34)
-                  .background(MIRATheme.Color.surfaceSoft)
-                  .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-              }
-            }
-            .padding(.horizontal, MIRATheme.Space.md)
-          }
-        }
-
-        HStack {
-          Image(systemName: "magnifyingglass")
-            .foregroundStyle(MIRATheme.Color.textMuted)
-          TextField("Search people", text: $model.query)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .onSubmit { Task { await model.search() } }
-        }
-        .padding(.horizontal, MIRATheme.Space.md)
-        .frame(height: 48)
-        .background(MIRATheme.Color.surfaceSoft)
-        .clipShape(Capsule())
-        .padding(.horizontal, MIRATheme.Space.md)
-
-        if let error = model.errorMessage {
-          Text(error)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.red)
-            .padding(.horizontal, MIRATheme.Space.md)
-        }
-
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            ForEach(model.results) { user in
-              Button { model.toggle(user) } label: {
-                HStack(spacing: MIRATheme.Space.md) {
-                  RemoteAvatar(url: user.profileImage, size: 44)
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(user.displayName)
-                      .font(.system(size: 15, weight: .semibold))
-                      .foregroundStyle(MIRATheme.Color.textPrimary)
-                    if let fullName = user.fullName, !fullName.isEmpty {
-                      Text(fullName)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(MIRATheme.Color.textMuted)
-                    }
-                  }
-                  Spacer()
-                  Image(systemName: "plus.circle.fill")
-                    .foregroundStyle(MIRATheme.Color.forest)
-                }
-                .padding(.horizontal, MIRATheme.Space.md)
-                .padding(.vertical, MIRATheme.Space.sm)
-              }
-              .buttonStyle(.plain)
-            }
-          }
-        }
-      }
-      .navigationTitle("New group")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button("Cancel") { close() }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button(model.isCreating ? "Creating" : "Create") {
-            Task {
-              if await model.create() {
-                onCreated()
-              }
-            }
-          }
-          .font(.system(size: 15, weight: .semibold))
-          .disabled(model.isCreating || model.selected.isEmpty)
-        }
-      }
-      .task(id: model.query) {
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        await model.search()
-      }
-    }
-  }
-
-  private func close() {
-    if let onCancel {
-      onCancel()
-    } else {
-      dismiss()
-    }
   }
 }
 
