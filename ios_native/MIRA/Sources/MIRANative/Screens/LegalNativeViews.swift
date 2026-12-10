@@ -338,9 +338,10 @@ private let termsSections: [LegalSection] = [
   LegalSection(
     title: "Payments and Payouts",
     paragraphs: [
+      "The Captro iPhone app does not offer seller payout setup or cash withdrawals. The following terms apply to seller accounts and transactions handled by the payment service.",
       "Captro may let people pay for eligible content and let sellers receive eligible earnings. A card you save to make purchases is separate from a debit card you add to receive payouts; Captro does not automatically reuse a buyer card as a payout destination.",
       "Captro uses Stripe to make payouts to sellers. The Stripe Recipient Agreement applies to your receipt of payouts: https://stripe.com/connect-account/legal/recipient. By accepting these Terms or continuing to receive payouts, you agree to that agreement as it may be modified by Stripe.",
-      "To receive payouts, you authorize Captro and its payment partners, including Stripe, to create and manage a seller payout profile and to collect, use, and verify the information required to send funds, prevent fraud, and comply with law. You agree to provide accurate and complete information about you and your business, and authorize Captro to share it and payout-related transaction information with Stripe. Captro keeps payout setup inside Captro where available, but Stripe may still require identity verification before payouts can be enabled."
+      "To receive payouts, you authorize Captro and its payment partners, including Stripe, to create and manage a seller payout profile and to collect, use, and verify the information required to send funds, prevent fraud, and comply with law. You agree to provide accurate and complete information about you and your business, and authorize Captro to share it and payout-related transaction information with Stripe. Stripe may require identity verification before payouts can be enabled."
     ],
     bullets: [
       "Provide accurate, current information and an eligible debit card that you are authorized to use. Credit cards cannot receive payouts.",
@@ -433,6 +434,7 @@ private let privacySections: [LegalSection] = [
   LegalSection(
     title: "Payments and Payout Information",
     paragraphs: [
+      "The Captro iPhone app does not collect payout details or initiate cash withdrawals. The disclosures below apply to seller accounts and transactions processed by the payment service.",
       "If you choose to receive payouts, Stripe securely collects payout debit-card, identity, and verification information. Captro receives only the information needed to operate the payout feature, such as payout eligibility, verification status, card brand, and last four digits; Captro does not receive or store a full card number or security code. When you provide personal data in connection with Captro payouts, Stripe receives that personal data and processes it in accordance with Stripe’s Privacy Policy: https://stripe.com/privacy."
     ],
     bullets: [

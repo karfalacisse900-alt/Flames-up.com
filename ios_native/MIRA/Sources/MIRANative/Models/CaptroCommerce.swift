@@ -529,8 +529,6 @@ public struct CaptroCreatedCommerce: Decodable, Identifiable {
   public let commerce: CaptroCommerceDetails
   public let sold: Int
   public let grossAmount: Int
-  public let creatorEarningsAmount: Int?
-  public let availableEarningsAmount: Int?
   public let currency: String
   public let pendingApprovals: Int
   public let checkedIn: Int?
@@ -573,193 +571,6 @@ public struct CaptroCommerceConsumeResponse: Decodable {
   public let status: String
 }
 
-public struct CaptroPayoutAccount: Decodable, Hashable {
-  public let stripeConfigured: Bool
-  public let status: String
-  public let ready: Bool
-  public let detailsSubmitted: Bool
-  public let chargesEnabled: Bool
-  public let payoutsEnabled: Bool
-  public let payoutCard: CaptroPayoutCard?
-  public let identityRequired: Bool?
-  public let identityStatus: String?
-  public let identityFailureCode: String?
-  public let identityRequirementsComplete: Bool?
-  public let payoutSchedule: String?
-  public let requirementsCount: Int
-}
-
-public extension CaptroPayoutAccount {
-  var needsIdentityVerification: Bool {
-    payoutCard != nil && identityRequirementsComplete != true && requirementsCount > 0
-  }
-
-  var payoutCardActionTitle: String {
-    if ready { return "Manage Payout Card" }
-    if payoutCard == nil { return "Add Debit Card" }
-    if needsIdentityVerification { return "Verify Identity" }
-    return "Continue Payout Card Setup"
-  }
-
-  var sellerIdentityPending: Bool {
-    identityRequired == true && identityStatus != "verified"
-  }
-
-  var payoutCardStatusTitle: String {
-    if ready { return "Payout card ready" }
-    if payoutCard == nil { return "No payout debit card" }
-    if needsIdentityVerification { return "Identity verification required" }
-    return "Payout card is being reviewed"
-  }
-
-  var payoutCardGuidance: String {
-    if ready {
-      return "Captro sends eligible earnings to this debit card."
-    }
-    if payoutCard == nil {
-      return "Add an eligible debit card securely to receive payouts."
-    }
-    if needsIdentityVerification {
-      return "Stripe requires a one-time identity check before Captro can send real-money payouts."
-    }
-    return "Your card was added. Captro is checking whether it can receive payouts."
-  }
-}
-
-public struct CaptroPayoutCard: Decodable, Hashable {
-  public let id: String
-  public let brand: String
-  public let last4: String
-  public let expirationMonth: Int
-  public let expirationYear: Int
-  public let instantPayoutEligible: Bool
-}
-
-public struct CaptroPayoutAccountResponse: Decodable {
-  public let account: CaptroPayoutAccount
-}
-
-public struct CaptroPayoutAccountSession: Decodable {
-  public let account: CaptroPayoutAccount
-  public let publishableKey: String
-  public let mode: String
-  public let accountSessionClientSecret: String
-  public let expiresAt: String?
-}
-
-public struct CaptroSellerIdentityStatus: Decodable {
-  public let required: Bool
-  public let status: String
-  public let failureCode: String?
-}
-
-public struct CaptroSellerIdentitySession: Decodable {
-  public let status: String
-  public let verificationSessionId: String?
-  public let clientSecret: String?
-  public let ephemeralKeySecret: String?
-}
-
-public struct CaptroEarningsBalance: Decodable, Hashable {
-  public let status: String
-  public let currency: String
-  public let available: Int?
-  public let pending: Int?
-  public let instantAvailable: Int?
-  public var clearing: Int? = nil
-  public var paidOut: Int? = nil
-  public var payoutBalanceStatus: String? = nil
-}
-
-public struct CaptroPayoutQuote: Decodable, Identifiable {
-  public let id: String
-  public let amount: Int
-  public let fee: Int
-  public let netAmount: Int
-  public let currency: String
-  public let card: CaptroPayoutCard
-  public let expiresAt: String
-}
-
-public struct CaptroPayoutResult: Decodable { public let payout: CaptroPayout }
-
-public struct CaptroCreatorEarning: Decodable, Hashable, Identifiable {
-  public let id: String
-  public let purchaseId: String
-  public let postId: String
-  public let contentType: String
-  public let title: String
-  public let priceLabel: String?
-  public let buyerHandle: String?
-  public let currency: String
-  public let itemAmount: Int
-  public let creatorAmount: Int
-  public let platformFee: Int
-  public let processingAmount: Int
-  public let actualProcessingFees: Int?
-  public let taxAmount: Int
-  public let buyerTotal: Int
-  public let refundedAmount: Int
-  public let disputedAmount: Int?
-  public let status: String
-  public let createdAt: String?
-  public let availableAt: String?
-  public let purchasedAt: String?
-
-  public let financeStatus: String?
-  public var financeStatusLabel: String {
-    if ["refunded", "reversed"].contains(status) { return "Refunded" }
-    switch financeStatus ?? status {
-    case "paid", "paid_out": return "Paid out"
-    case "available", "transferred": return "Available"
-    case "refunded", "reversed": return "Refunded" // Transaction exception, not a money pool.
-    default: return "Pending"
-    }
-  }
-  public var netCreatorAmount: Int { max(0, creatorAmount - refundedAmount - (status == "reversed" ? disputedAmount ?? 0 : 0)) }
-}
-
-public struct CaptroEarningsResponse: Decodable {
-  public let account: CaptroPayoutAccount
-  public let balance: CaptroEarningsBalance
-  public let recent: [CaptroCreatorEarning]
-}
-
-public struct CaptroPayout: Decodable, Hashable, Identifiable {
-  public let id: String
-  public let amount: Int
-  public let currency: String
-  public let status: String
-  public let arrivalAt: String?
-  public let paidAt: String?
-  public let failureMessage: String?
-  public let createdAt: String?
-  public let card: CaptroPayoutCard?
-  public let fee: Int?
-  public let netAmount: Int?
-  public let failedAt: String?
-}
-
-public struct CaptroPayoutsResponse: Decodable {
-  public let account: CaptroPayoutAccount
-  public let payouts: [CaptroPayout]
-}
-
-public struct CaptroEarningRefund: Decodable, Hashable, Identifiable {
-  public let id: String
-  public let amount: Int
-  public let creatorReversalAmount: Int
-  public let status: String
-  public let createdAt: String?
-}
-
-public struct CaptroEarningDetailResponse: Decodable {
-  public let earning: CaptroCreatorEarning
-  public let purchase: CaptroCommercePurchase
-  public let purchaseReference: String
-  public let refunds: [CaptroEarningRefund]
-}
-
 extension MIRAAPIClient {
   public func beginCommercePurchase(
     postId: String,
@@ -797,10 +608,6 @@ extension MIRAAPIClient {
     try await get("/commerce/me")
   }
 
-  public func loadPayoutAccount() async throws -> CaptroPayoutAccountResponse {
-    try await get("/commerce/payout-account")
-  }
-
   public func loadPaymentMethods() async throws -> CaptroPaymentMethodsResponse {
     try await get("/commerce/payment-methods")
   }
@@ -812,40 +619,6 @@ extension MIRAAPIClient {
   public func createPaymentMethodSetup(requestId: String) async throws -> CaptroPaymentMethodSetup {
     struct Input: Encodable { let requestId: String }
     return try await post("/commerce/payment-methods/setup-intent", body: Input(requestId: requestId))
-  }
-
-  public func createPayoutAccountSession() async throws -> CaptroPayoutAccountSession {
-    try await post("/commerce/payout-account/session", body: EmptyBody())
-  }
-
-  public func loadSellerIdentity() async throws -> CaptroSellerIdentityStatus {
-    try await get("/commerce/seller-identity")
-  }
-
-  public func createSellerIdentitySession() async throws -> CaptroSellerIdentitySession {
-    try await post("/commerce/seller-identity/session", body: EmptyBody())
-  }
-
-  public func loadCreatorEarnings() async throws -> CaptroEarningsResponse {
-    try await get("/commerce/earnings")
-  }
-
-  public func loadCreatorEarning(id: String) async throws -> CaptroEarningDetailResponse {
-    try await get("/commerce/earnings/\(id)")
-  }
-
-  public func loadCreatorPayouts() async throws -> CaptroPayoutsResponse {
-    try await get("/commerce/payouts")
-  }
-
-  public func quotePayout(amount: Int, requestId: String) async throws -> CaptroPayoutQuote {
-    struct Input: Encodable { let amount: Int; let requestId: String }
-    return try await post("/creator/payouts/quote", body: Input(amount: amount, requestId: requestId))
-  }
-
-  public func withdraw(quoteId: String) async throws -> CaptroPayoutResult {
-    struct Input: Encodable { let quoteId: String }
-    return try await post("/creator/payouts", body: Input(quoteId: quoteId))
   }
 
   public func decideCommercePurchase(purchaseId: String, approved: Bool) async throws -> CaptroCommerceActionResponse {

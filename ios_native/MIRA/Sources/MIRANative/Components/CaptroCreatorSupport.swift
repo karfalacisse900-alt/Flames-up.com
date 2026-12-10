@@ -67,8 +67,6 @@ guard url.scheme == "https", url.host == "captro-site.pages.dev", url.port == ni
 }
 extension Notification.Name { static let captroSupportReturned = Notification.Name("captro.support.returned") }
 
-/// The entry point stays discoverable in supported storefronts. The server
-/// verifies live rollout, creator approval, and payout readiness before checkout.
 struct CaptroSupportAction: View {
   let creatorID: String
   let name: String
@@ -161,7 +159,7 @@ struct CaptroSupportAction: View {
         presented = false
         unavailableMessage = result.reason == "rollout_disabled"
         ? (paymentMode == "live" ? "Live Support is disabled by Captro. No payment was started." : "Support checkout is disabled in this environment. No payment was started.")
-        : "This creator can’t receive Support through Captro yet. They can check their exact setup requirements in Earnings. No payment was started."
+        : "Tips aren’t available yet. Coming soon."
       }
     } catch {
       guard !Task.isCancelled, expected == identity else { return }

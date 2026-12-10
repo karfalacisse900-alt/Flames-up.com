@@ -395,11 +395,8 @@ struct CaptroReceiptRewardResult: Decodable {
 struct CaptroReceiptRewardBalance: Decodable, Equatable {
   let availableBalanceCents: Int
   let lifetimeEarnedCents: Int
-  let lifetimeWithdrawnCents: Int
   let pendingRewardCents: Int
-  let pendingWithdrawalCents: Int
   let currency: String
-  let withdrawalEnabled: Bool
 }
 
 struct CaptroReceiptSubmission: Decodable, Identifiable, Hashable {

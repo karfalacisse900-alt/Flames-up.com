@@ -92,6 +92,7 @@ jobs:
             jq -e --arg branch "$GITHUB_REF_NAME" '.path == ".github/workflows/native-ios-testflight.yml" and .head_branch == $branch and .conclusion == "success"' >/dev/null
           gh run download "$UPLOAD_RUN" --name Captro-native-ios-ipa --dir "$RUNNER_TEMP/review-ipa"
           python3 scripts/app-store/verify-ios-sdk.py "$RUNNER_TEMP/review-ipa/Captro.ipa"
+          python3 scripts/app-store/verify-no-withdrawal.py "$RUNNER_TEMP/review-ipa/Captro.ipa"
           python3 - <<'PY'
           import os, plistlib, re, zipfile
           with zipfile.ZipFile(os.path.join(os.environ["RUNNER_TEMP"], "review-ipa", "Captro.ipa")) as ipa:
@@ -256,6 +257,7 @@ jobs:
           test "$PASSED_STEPS" = 3
           gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Captro-native-ios-ipa --dir "$RUNNER_TEMP/retry-ipa"
           python3 scripts/app-store/verify-ios-sdk.py "$RUNNER_TEMP/retry-ipa/Captro.ipa"
+          python3 scripts/app-store/verify-no-withdrawal.py "$RUNNER_TEMP/retry-ipa/Captro.ipa"
       - name: Require matching native verification for the preserved IPA
         env:
           GH_TOKEN: ${{ github.token }}
@@ -583,6 +585,7 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
           python3 scripts/app-store/verify-ios-sdk.py "$RUNNER_TEMP/export/Captro.ipa"
+          python3 scripts/app-store/verify-no-withdrawal.py "$RUNNER_TEMP/export/Captro.ipa"
 
       - name: Upload IPA artifact
         if: ${{ !inputs.configure_only }}

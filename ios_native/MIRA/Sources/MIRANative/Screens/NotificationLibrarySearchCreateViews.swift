@@ -1149,8 +1149,6 @@ public struct CreatePostNativeView: View {
   @State private var isRestoringPostDraft = false
   @State private var draftMediaSnapshots: [MIRAPostDraftMediaSnapshot] = []
   @State private var draftOriginalMediaSnapshots: [MIRAPostDraftMediaSnapshot] = []
-  @StateObject private var payoutOnboarding = CaptroPayoutOnboardingCoordinator()
-  @StateObject private var sellerIdentity = CaptroSellerIdentityCoordinator()
 
   public init(api: MIRAAPIClient, initialMedia: MIRAPickedMedia? = nil, initialAdditionalMedia: [MIRAPickedMedia] = [], initialCaption: String? = nil, activityType: String? = nil, onCreated: ((MIRAPost) -> Void)? = nil, onClose: (() -> Void)? = nil) {
     self.api = api
@@ -2010,9 +2008,6 @@ public struct CreatePostNativeView: View {
           throw MIRAAPIError.server(status: 400, code: "MEDIA_WRITING_INVALID", detail: invalid)
         }
       }
-      if commerceDraft.enabled && commerceDraft.isPaid && commerceDraft.isUsedOutsideApp {
-        guard await preparePayoutAccountForPublishing() else { return }
-      }
       let uploader = postUploader ?? MIRAMediaUploadService(api: api, target: activityType == nil ? .feedPost : .general)
       postUploader = uploader
       let cleanedTags = hashtags
@@ -2482,80 +2477,6 @@ public struct CreatePostNativeView: View {
       hasSelectedStamp ||
       commerceDraft.enabled ||
       postResponse != nil
-  }
-
-  @MainActor
-  private func preparePayoutAccountForPublishing() async -> Bool {
-    do {
-      let account = try await api.loadPayoutAccount().account
-      if account.ready { return true }
-      await persistComposerDraft(uploadStatus: "draft", errorMessage: nil, includeMedia: true)
-      if account.sellerIdentityPending {
-        if account.identityStatus == "processing" {
-          errorMessage = "Stripe is reviewing your identity. Your paid-post draft is saved."
-        } else {
-          startSellerIdentity()
-          errorMessage = nil
-        }
-      } else if account.payoutSchedule != nil && account.payoutSchedule != "manual" {
-        errorMessage = "Payout scheduling needs review before this paid post can go live. Your draft is saved."
-      } else {
-        startPayoutOnboarding()
-        errorMessage = nil
-      }
-      return false
-    } catch {
-      let message = (error as? MIRAAPIError)?.errorDescription ?? "Could not open secure payout card setup."
-      errorMessage = message
-      await persistComposerDraft(uploadStatus: "draft", errorMessage: message, includeMedia: true)
-      return false
-    }
-  }
-
-  @MainActor
-  private func startPayoutOnboarding() {
-    payoutOnboarding.start(api: api) { result in
-      switch result {
-      case .success(.complete):
-        Task {
-          do {
-            let account = try await api.loadPayoutAccount().account
-            if account.ready {
-              errorMessage = nil
-            } else if account.sellerIdentityPending || account.needsIdentityVerification {
-              errorMessage = "Complete the required identity verification before publishing this paid post."
-            } else {
-              errorMessage = "Finish adding your payout debit card before publishing this paid post."
-            }
-          } catch {
-            errorMessage = (error as? MIRAAPIError)?.errorDescription ?? "Could not refresh payout card setup."
-          }
-        }
-      case .failure(let error):
-        errorMessage = error.localizedDescription
-      }
-    }
-  }
-
-  @MainActor
-  private func startSellerIdentity() {
-    sellerIdentity.start(api: api) { result in
-      switch result {
-      case .success(.submitted), .success(.processing):
-        errorMessage = "Stripe is reviewing your identity. Your paid-post draft is saved."
-      case .success(.alreadyVerified):
-        errorMessage = "Identity verified. Finish payout setup, then publish your saved draft."
-      case .success(.canceled):
-        errorMessage = "Your paid-post draft is saved. Complete seller verification when you're ready."
-      case .failure(let error):
-        errorMessage = error.localizedDescription
-      }
-      Task {
-        if let confirmed = try? await api.loadSellerIdentity(), confirmed.status == "verified" {
-          errorMessage = "Identity verified. Finish payout setup, then publish your saved draft."
-        }
-      }
-    }
   }
 
   private var draftPlaceSnapshot: MIRADraftPlaceSnapshot? {

@@ -6,7 +6,6 @@ import { sellerGateFailure } from '../src/seller-policy.ts';
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const worker = source('../src/index.ts');
 const migration = source('../../supabase/migrations/20260925120000_seller_identity_verification.sql');
-const earnings = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroCommerceDashboardViews.swift');
 
 const ready = {
   connectReady: true, manualScheduleRequired: true, payoutSchedule: 'manual',
@@ -38,8 +37,6 @@ test('Identity records are backend-only and only Stripe can approve', () => {
   assert.match(worker, /syncSellerIdentityFromStripe\(c, identity\)/);
   assert.match(worker, /session\?\.metadata\?\.captro_auth_user_id !== row\.user_id/);
   assert.match(worker, /identity\.verification_session\.verified/);
-  assert.match(earnings, /Verification submitted\. Stripe is checking your information/);
-  assert.doesNotMatch(earnings, /case \.success\(\.submitted\):[\s\S]{0,100}identityProgressMessage = "Identity verified/);
 });
 
 test('new seller schedules are manual; existing live schedules are not silently rewritten', () => {

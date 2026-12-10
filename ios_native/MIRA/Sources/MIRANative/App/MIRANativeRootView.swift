@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import StripePayments
 import Foundation
 import GoogleSignIn
 
@@ -352,7 +351,6 @@ public struct MIRANativeRootView: View {
       }
       if let invite = CaptroTeaInviteRoute.parse(url) { teaInvite = invite; return }
       if let route = CaptroProfileLink.parse(url) { profileLink = route; return }
-      if StripeAPI.handleURLCallback(with: url) { return }
       let googleHandled = GIDSignIn.sharedInstance.handle(url)
       MIRAAuthDiagnostics.callbackReceived(url, googleHandled: googleHandled)
       authSession.handleIncomingURL(url)
