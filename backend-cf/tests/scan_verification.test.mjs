@@ -412,7 +412,8 @@ test('retired receipt Capture has no new reward entry point while private histor
   assert.match(models, /\/scan\/receipts\/review/);
   assert.match(models, /"source": document\.source\.apiValue/);
   assert.match(models, /\/scan\/receipts\/\\\(receiptId\)\/feedback/);
-  assert.doesNotMatch(models, /\/scan\/rewards\/balance/);
+  assert.match(models, /\/scan\/rewards\/balance/);
+  assert.doesNotMatch(models, /withdrawalEnabled|pendingWithdrawalCents|\/scan\/rewards\/withdrawals/);
   assert.match(models, /\/scan\/receipts\/history/);
   assert.match(models, /\/scan\/receipts\/\\\(id\)\/original/);
   assert.match(profile, /struct ProfileActivityNativeView/);
