@@ -64,7 +64,7 @@ private struct CaptroBusinessManageShop: View {
       }
       NavigationLink("Menu and products") { CaptroBusinessMenuEditor(api: api, business: shop) }
       NavigationLink("Orders and pickup") { CaptroBusinessVendorQueue(api: api, business: shop) }
-      NavigationLink("Earnings") { CaptroBusinessEarnings(api: api, business: shop) }
+      NavigationLink("Order totals") { CaptroBusinessEarnings(api: api, business: shop) }
     }.navigationTitle(shop.name)
   }
 }
@@ -450,9 +450,9 @@ private struct CaptroBusinessEarnings: View {
           Text(error)
           Button("Retry") { Task { await load() } }
         }
-        Text("Stripe sandbox earnings are for testing. Payouts are unavailable.").font(.footnote)
+        Text("These totals reflect sandbox orders.").font(.footnote)
       }
-    }.navigationTitle("Business Earnings").task { await load() }.refreshable { await load() }
+    }.navigationTitle("Order totals").task { await load() }.refreshable { await load() }
   }
 
   @MainActor private func load() async {

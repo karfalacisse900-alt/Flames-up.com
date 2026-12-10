@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import StripePayments
 import Foundation
 import GoogleSignIn
 
@@ -57,7 +56,7 @@ final class MIRAStartupCoordinator: ObservableObject {
 
   fileprivate let api: MIRAAPIClient
   private var didStart = false
-  private let splashDismissDuration: TimeInterval = 0.18
+  private var reduceStartupMotion = false
   private var brandingDeadline: Task<Void, Never>?
 
   init(api: MIRAAPIClient) {
@@ -67,9 +66,10 @@ final class MIRAStartupCoordinator: ObservableObject {
     self.profileModel = ProfileNativeModel(api: api)
   }
 
-  func start(authSession: MIRAAuthSession) async {
+  func start(authSession: MIRAAuthSession, reduceMotion: Bool = false) async {
     guard !didStart else { return }
     didStart = true
+    reduceStartupMotion = reduceMotion
     MIRAPerformanceTimeline.mark("startup_prepare_start")
     // A maximum, never a minimum wait. Session work starts concurrently and
     // can outlive this decorative overlay without revealing the wrong route.
@@ -137,17 +137,11 @@ final class MIRAStartupCoordinator: ObservableObject {
   private func dismissSplash() {
     guard isSplashVisible else { return }
     brandingDeadline?.cancel()
-    let delay = splashDismissDuration
-    withAnimation(.easeInOut(duration: splashDismissDuration)) {
+    withAnimation(reduceStartupMotion ? nil : .easeOut(duration: 0.18), completionCriteria: .removed) {
       isSplashVisible = false
-    }
-    Task { [weak self] in
-      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-      await MainActor.run {
-        guard let self else { return }
-        self.isSplashMounted = false
-        MIRAPerformanceTimeline.markOnce("startup_branding_dismissed")
-      }
+    } completion: {
+      self.isSplashMounted = false
+      MIRAPerformanceTimeline.markOnce("startup_branding_dismissed")
     }
   }
 
@@ -155,6 +149,8 @@ final class MIRAStartupCoordinator: ObservableObject {
 
 public struct MIRANativeRootView: View {
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.captroStartupReducedMotion) private var startupMotionOverride
   @State private var selectedTab: MIRATab = .main
   @State private var loadedTabs: Set<MIRATab> = [.main]
   @State private var isPrivacyShieldVisible = false
@@ -200,10 +196,8 @@ public struct MIRANativeRootView: View {
   public var body: some View {
     ZStack {
       destinationView
-        .opacity(startup.isSplashVisible ? 0.001 : 1)
         .allowsHitTesting(!startup.isSplashMounted)
         .accessibilityHidden(startup.isSplashMounted)
-        .animation(.easeInOut(duration: 0.28), value: startup.isSplashVisible)
 
       if startup.isSplashMounted {
         CaptroStartupView()
@@ -263,7 +257,7 @@ public struct MIRANativeRootView: View {
     }
     .task {
       async let draftCleanup: Void = MIRAAppCacheStore.shared.clearPostDraftFromPreviousProcessIfNeeded()
-      await startup.start(authSession: authSession)
+      await startup.start(authSession: authSession, reduceMotion: startupMotionOverride ?? reduceMotion)
       await draftCleanup
       registerCachedPushTokenIfPossible()
     }
@@ -321,7 +315,7 @@ public struct MIRANativeRootView: View {
       }
     }
     .onChange(of: scenePhase) { _, phase in
-      withAnimation(.easeOut(duration: phase == .active ? 0.18 : 0.06)) {
+      withAnimation(phase == .active && !reduceMotion ? .easeOut(duration: 0.18) : nil) {
         isPrivacyShieldVisible = phase != .active
       }
       if phase == .active {
@@ -357,7 +351,6 @@ public struct MIRANativeRootView: View {
       }
       if let invite = CaptroTeaInviteRoute.parse(url) { teaInvite = invite; return }
       if let route = CaptroProfileLink.parse(url) { profileLink = route; return }
-      if StripeAPI.handleURLCallback(with: url) { return }
       let googleHandled = GIDSignIn.sharedInstance.handle(url)
       MIRAAuthDiagnostics.callbackReceived(url, googleHandled: googleHandled)
       authSession.handleIncomingURL(url)

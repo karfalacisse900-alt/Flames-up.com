@@ -1,8 +1,40 @@
 import XCTest
 import UIKit
+import AVFoundation
 @testable import MIRANative
 
 final class CaptroStampTests: XCTestCase {
+  @MainActor func testHomeReturnClaimsSameSilentPlayerOnlyOnceAndRejectsClearedSession() async throws {
+    CaptroNextSound.clear()
+    defer { CaptroNextSound.clear() }
+    let api = MIRAAPIClient()
+    guard let session = CaptroNextSound.playbackSession(api: api) else {
+      throw XCTSkip("Silent media preparation disabled by device policy")
+    }
+    let post = try JSONDecoder().decode(MIRAPost.self, from: Data(
+      #"{"id":"back","audioProvider":"audius","audioTrackId":"return-track","images":["https://example.com/p.jpg"]}"#.utf8))
+    let track = try XCTUnwrap(CaptroPostSoundtrack(post))
+    let url = try XCTUnwrap(Bundle(for: CaptroStampTests.self).url(forResource: "composer-clip", withExtension: "mp4"))
+    let audio = CaptroPreparedAudio(url: url)
+    defer { audio.stop() }
+    try await audio.loop.prepare(audio.player, start: 0, duration: 1, bufferSilently: true)
+    let item = try XCTUnwrap(audio.player.currentItem)
+    audio.player.isMuted = false
+    CaptroNextSound.park(audio, track: track, session: session)
+    XCTAssertTrue(audio.player.isMuted)
+    XCTAssertEqual(audio.player.rate, 0)
+    let first = try XCTUnwrap(CaptroNextSound.candidate(track, api: api))
+    let returning = try await first.task.value
+    let second = try XCTUnwrap(CaptroNextSound.candidate(track, api: api))
+    XCTAssertTrue(returning === audio && returning.player.currentItem === item)
+    XCTAssertTrue(CaptroNextSound.claim(second, for: track))
+    XCTAssertFalse(CaptroNextSound.claim(first, for: track))
+    CaptroNextSound.clear()
+    XCTAssertNotEqual(CaptroNextSound.playbackSession(api: api), session)
+    CaptroNextSound.park(returning, track: track, session: session)
+    XCTAssertNil(CaptroNextSound.candidate(track, api: api))
+  }
+
   func testNarrowMediaStampLeavesPhotoVisibleAndScalesForAccessibility() {
     for width in [CGFloat(320), 390, 402, 430] {
       let stamp = CaptroFeedStampGeometry.stampWidth(mediaWidth: width, accessibility: false)

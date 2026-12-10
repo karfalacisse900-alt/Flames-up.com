@@ -29,6 +29,7 @@ for (const upload of uploads.data ?? []) {
 }
 const builds = await get('builds?' + new URLSearchParams({'filter[app]':app.id,sort:'-uploadedDate',limit:'4',include:'buildBetaDetail,betaGroups,preReleaseVersion'}));
 const included = builds.included ?? [];
+let reportedUsage = 0;
 for (const build of builds.data ?? []) {
   const detailID = build.relationships?.buildBetaDetail?.data?.id;
   const detail = included.find(item=>item.type==='buildBetaDetails'&&item.id===detailID);
@@ -40,6 +41,24 @@ for (const build of builds.data ?? []) {
     const a=included.find(item=>item.type==='betaGroups'&&item.id===g.id)?.attributes ?? {};
     return {name:a.name,internal:a.isInternalGroup,automaticDistribution:a.hasAccessToAllBuilds,publicLinkEnabled:a.publicLinkEnabled};
   })}));
+  if (reportedUsage >= 2 || build.attributes.expired || build.attributes.processingState !== 'VALID' ||
+      detail?.attributes?.internalBuildState !== 'IN_BETA_TESTING') continue;
+  reportedUsage++;
+  // Apple's build-level metrics are delayed, aggregate evidence. No tester identities or device records needed.
+  const usage = { build: build.attributes.version, status: 'unavailable' };
+  try {
+    const metrics = await get(`builds/${build.id}/metrics/betaBuildUsages`);
+    const periods = (metrics.data ?? []).flatMap(metric => metric.dataPoints ?? [])
+      .filter(point => Number.isSafeInteger(point.values?.installCount) && point.values.installCount >= 0)
+      .map(({ start, end, values }) => ({ start, end, installCount: values.installCount }));
+    if (periods.length) {
+      usage.status = 'reported';
+      usage.periods = periods;
+    }
+  } catch (error) {
+    usage.httpStatus = error.status ?? null;
+  }
+  console.log(JSON.stringify({ buildUsage: usage }));
 }
 // Read-only signing audit. Decode profiles in memory; never log profile contents,
 // certificates, private keys or the bearer. This does not enable a capability.

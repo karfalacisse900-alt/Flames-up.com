@@ -21,13 +21,9 @@ const buyerCardsMigration = source('../../supabase/migrations/20260908205030_cap
 const stripeModeMigration = source('../../supabase/migrations/20260908224758_isolate_stripe_connected_accounts_by_mode.sql');
 const customPayoutMigration = source('../../supabase/migrations/20260912225447_allow_unused_legacy_express_payout_migration.sql');
 const commerceModels = source('../../ios_native/MIRA/Sources/MIRANative/Models/CaptroCommerce.swift');
-const earnings = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroCommerceDashboardViews.swift');
-const settingsUI = source('../../ios_native/MIRA/Sources/MIRANative/Screens/SettingsNativeView.swift');
 const profile = source('../../ios_native/MIRA/Sources/MIRANative/Screens/ProfileChatVerificationStudio.swift');
 const checkout = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroCommerceDetailViews.swift');
 const composer = source('../../ios_native/MIRA/Sources/MIRANative/Screens/NotificationLibrarySearchCreateViews.swift');
-const payoutOnboarding = source('../../ios_native/MIRA/Sources/MIRANative/Services/CaptroPayoutOnboardingCoordinator.swift');
-const packageManifest = source('../../ios_native/MIRA/Package.swift');
 const cache = source('../../ios_native/MIRA/Sources/MIRANative/Services/MIRAAppCacheStore.swift');
 const overlayCard = source('../../ios_native/MIRA/Sources/MIRANative/Components/CaptroEditorialOverlayCard.swift');
 const homePost = source('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroFeedPostView.swift');
@@ -260,20 +256,16 @@ test('Connect account, payout and purchase events are handled without the app re
   assert.match(worker, /recordStripeWebhookEvent\(c, event, 'failed'/);
 });
 
-test('Earnings UI is backed by private live endpoints and never invents balances', () => {
-  assert.match(commerceModels, /get\("\/commerce\/earnings"\)/);
-  assert.match(commerceModels, /get\("\/commerce\/payouts"\)/);
-  assert.match(commerceModels, /post\("\/commerce\/payout-account\/session"/);
-  assert.doesNotMatch(commerceModels, /payout-account\/onboarding-link/);
-  assert.match(worker, /api\.post\('\/commerce\/payout-account\/session'/);
-  assert.match(worker, /stripeApiGet\(c, '\/balance\?expand\[\]=instant_available\.net_available', account\.provider_account_id\)/);
+test('private historical earnings and payout records remain scoped to their owner', () => {
+  for (const path of ['/commerce/earnings', '/commerce/payouts']) {
+    const registration = `api.get('${path}', authMiddleware,`;
+    assert.ok(worker.includes(registration), path);
+    const handler = worker.split(registration)[1].split('\n});')[0];
+    assert.match(handler, /supabaseAuthUserIdForAppUserId\(c, appUserId\)/);
+    assert.match(handler, /creator_id: postgrestEqFilter\(authUserId\)/);
+    assert.match(handler, /'Cache-Control', 'private, no-store'/);
+  }
   assert.match(worker, /stripeApiGet\(c, '\/payouts\?limit=100', account\.provider_account_id\)/);
-  assert.match(earnings, /Text\("Balance unavailable"\)/);
-  assert.match(earnings, /Add a payout debit card to receive money from paid posts\./);
-  assert.match(earnings, /separate payout debit card/);
-  assert.match(commerceModels, /var payoutCardActionTitle: String/);
-  assert.doesNotMatch(`${earnings}\n${settingsUI}\n${composer}`, /Connect Stripe Account/i);
-  assert.doesNotMatch(earnings, /Available\s*\$72|Pending\s*\$16|\+ \$8\.00/);
 });
 
 test('Historical card records stay server-side and Settings does not open card management', () => {
@@ -299,7 +291,6 @@ test('Historical card records stay server-side and Settings does not open card m
 
 test('historical buyer payment models and debit-only payout restrictions remain supported', () => {
   assert.match(commerceModels, /customerSessionClientSecret: String\?/);
-  assert.match(packageManifest, /\.product\(name: "StripeConnect"/);
   assert.match(worker, /eligibleDebitCard/);
   const paymentIntent = worker.slice(worker.indexOf('async function createCommercePaymentIntent'), worker.indexOf('async function completeCommercePurchaseFromIntent'));
   assert.match(paymentIntent, /buyerStripeCustomerForUser/);
@@ -308,21 +299,18 @@ test('historical buyer payment models and debit-only payout restrictions remain 
   assert.match(paymentIntent, /intent\.on_behalf_of/); // Reject unexpected destination charges.
 });
 
-test('native payout requests accept Codable snake_case identifiers', () => {
+test('legacy payout requests accept Codable snake_case identifiers', () => {
   assert.match(worker, /body\.requestId \|\| body\.request_id/);
   assert.match(worker, /body\.quoteId \|\| body\.quote_id/);
 });
 
-test('paid-post onboarding preserves the creator draft and media selection', () => {
+test('the activity composer still preserves its draft without opening payout onboarding', () => {
   assert.match(cache, /var commerceDraft: CaptroCommerceDraft\? = nil/);
-  assert.match(composer, /preparePayoutAccountForPublishing/);
   assert.match(composer, /persistComposerDraft/);
-  assert.match(composer, /CaptroPayoutOnboardingCoordinator/);
-  assert.match(composer, /payoutOnboarding\.start\(api: api\)/);
+  assert.doesNotMatch(composer, /preparePayoutAccountForPublishing|payoutOnboarding/);
 });
 
-test('seller payout onboarding stays inside Captro with embedded Stripe collection and no Express link', () => {
-  assert.match(packageManifest, /\.product\(name: "StripeConnect"/);
+test('legacy seller account sessions stay restricted to embedded Stripe collection', () => {
   assert.match(worker, /stripeApiRequest\(c, '\/account_sessions'/);
   assert.match(worker, /'components\[account_onboarding\]\[enabled\]': true/);
   assert.match(worker, /'components\[account_onboarding\]\[features\]\[external_account_collection\]': true/);
@@ -331,22 +319,8 @@ test('seller payout onboarding stays inside Captro with embedded Stripe collecti
   assert.match(worker, /undefined, undefined, STRIPE_PAYOUT_ACCOUNT_SESSION_VERSION/);
   assert.match(worker, /features\?\.external_account_collection !== true/);
   assert.match(worker, /features\?\.disable_stripe_user_authentication !== true/);
-  assert.match(payoutOnboarding, /EmbeddedComponentManager/);
-  assert.match(payoutOnboarding, /createPayoutAccountSession\(\)/);
-  assert.match(payoutOnboarding, /createAccountOnboardingController/);
-  assert.match(payoutOnboarding, /AccountOnboardingControllerDelegate/);
   assert.doesNotMatch(worker, /\/core\/account_links|\/login_links/);
   assert.doesNotMatch(worker, /payout-account\/debit-card/);
-  assert.doesNotMatch(payoutOnboarding, /ASWebAuthenticationSession|SFSafariViewController|WKWebView/);
-});
-
-test('embedded payout onboarding never opens a Stripe-hosted browser or accepts raw card data', () => {
-  assert.doesNotMatch(payoutOnboarding, /UIApplication\.shared\.open|captroPayoutOnboardingCallback|applicationDidBecomeActive/);
-  assert.doesNotMatch(payoutOnboarding, /STPCardParams|createToken\(withCard|tok_/);
-  assert.match(payoutOnboarding, /COMMERCE_PAYOUT_EMAIL_REQUIRED/);
-  assert.match(payoutOnboarding, /CAPTRO_PAYOUT_ACCOUNT_CONFLICT/);
-  assert.match(payoutOnboarding, /payoutSetupUnavailable/);
-  assert.doesNotMatch(payoutOnboarding, /Reference:/);
 });
 
 test('payout setup errors are safe for users and never expose database responses', () => {

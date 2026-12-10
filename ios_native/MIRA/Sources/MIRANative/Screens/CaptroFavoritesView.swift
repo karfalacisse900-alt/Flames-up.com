@@ -20,7 +20,7 @@ struct CaptroFavoritePicker: View {
       List {
         Text("Only you can see your saved posts.").font(.footnote).foregroundStyle(.secondary)
         if loading { ProgressView("Loading collections…") }
-        if let error { Text(error).foregroundStyle(.red); Button("Retry", action: load) }
+        if let error { Text(error).foregroundStyle(.red); Button("Retry") { Task { await load() } } }
         ForEach(store.collections) { collection in
           Button {
             if selected.contains(collection.id) { selected.remove(collection.id) }
@@ -63,20 +63,26 @@ struct CaptroFavoritePicker: View {
           catch { self.error=error.localizedDescription }
         } }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count>80)
       } message: { Text("Use up to 80 characters. Only you can see this collection.") }
-      .task { load() }
+      .task { await load() }
       .onChange(of: store.accountID) { _, _ in dismiss() }
       .interactiveDismissDisabled(saving)
     }
   }
-  private func load() {
-    loading=true; error=nil
-    Task {
-      do {
-        _ = try await store.page()
-        let state = try await store.loadState(postID: postID)
-        original=state; selected=Set(state.collectionIds)
-      } catch { self.error=error.localizedDescription }
-      loading=false
+  private func load() async {
+    loading = true
+    error = nil
+    defer { loading = false }
+    do {
+      async let page = store.page()
+      async let membership = store.loadState(postID: postID)
+      let (_, state) = try await (page, membership)
+      try Task.checkCancellation()
+      original = state
+      selected = Set(state.collectionIds)
+    } catch is CancellationError {
+    } catch {
+      guard !Task.isCancelled else { return }
+      self.error = error.localizedDescription
     }
   }
 }
@@ -228,7 +234,7 @@ struct CaptroFavoritesView: View {
   }
 
   @ViewBuilder private func emptyRow(_ message: String) -> some View {
-    if loading {
+    if loading && entriesOwner != store.accountID {
       ProgressView().frame(maxWidth: .infinity, minHeight: 56).accessibilityLabel("Loading saved items")
     } else if error == nil {
       Text(message).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 16)

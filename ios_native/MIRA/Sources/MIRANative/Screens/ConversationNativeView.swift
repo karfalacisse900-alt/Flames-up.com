@@ -60,7 +60,7 @@ final class ConversationNativeModel: ObservableObject {
   @Published private(set) var isSubmittingDraft = false
   var composerBusy: Bool { isSending || isUploading || isSubmittingDraft || isPreparingAttachments }
   var hasDraft: Bool { sharedPostDraft != nil || !attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-  @Published var isLoading = false
+  @Published private(set) var hasThreadSnapshot = false
   @Published var isSyncing = false
   @Published var isLoadingOlder = false
   @Published var hasOlderMessages = false
@@ -109,7 +109,7 @@ final class ConversationNativeModel: ObservableObject {
     attachments.removeAll(); sharedPostDraft = nil; attachmentError = nil
     invalidated = true; messages = []; draft = ""; groupInfo = nil; presence = nil
     viewport.setActive(false); mediaPrefetchTask?.cancel(); lastPrefetchURLs = []
-    syncNotice = nil; isLoading = false; isSyncing = false
+    syncNotice = nil; hasThreadSnapshot = false; isSyncing = false
   }
   func retryRefresh() async { guard valid else { return }; await refreshRecentMessages() }
 
@@ -122,6 +122,7 @@ final class ConversationNativeModel: ObservableObject {
     MIRAApplePerformanceLogger.event("chat_sync_failed", detail: CaptroRefreshFailure.isOffline(error) ? "offline" : "transport")
   }
   private func recordSyncSuccess() {
+    if !hasThreadSnapshot { hasThreadSnapshot = true }
     syncState.succeeded(); consecutiveSyncFailures = 0; syncNotice = nil
     lastSuccessfulSync = Date(); accessRevoked = false
     if !messages.contains(where: { $0.status == "failed" }) { errorMessage = nil }
@@ -161,6 +162,7 @@ final class ConversationNativeModel: ObservableObject {
     if let snapshot = await localStore.loadThread(kind: kind, currentUserId: currentUserId, limit: 50) {
       guard accepts(generation) else { return }
       messages = CaptroHiddenMessages.visible(snapshot.messages, account: currentUserId, kind: kind)
+      hasThreadSnapshot = true
       lastSyncedAt = snapshot.lastSyncedAt ?? latestMessageCursor()
       lastServerSequence = snapshot.lastServerSequence
       hasOlderMessages = snapshot.hasOlderRemote
@@ -173,11 +175,7 @@ final class ConversationNativeModel: ObservableObject {
     let generation = accessGeneration
     guard accepts(generation), !isSyncing else { return }
     isSyncing = true
-    isLoading = messages.isEmpty
-    defer {
-      isLoading = false
-      isSyncing = false
-    }
+    defer { isSyncing = false }
     do {
       let rows: [MIRAMessage]
       let cursor = lastSyncedAt ?? latestMessageCursor()
@@ -191,7 +189,7 @@ final class ConversationNativeModel: ObservableObject {
         rows = response.messages
       }
       guard accepts(generation), !Task.isCancelled else { return }
-      if !rows.isEmpty || messages.isEmpty {
+      if !rows.isEmpty {
         let merged = CaptroHiddenMessages.visible(await localStore.merge(messages, with: rows), account: currentUserId, kind: kind)
         guard accepts(generation), !Task.isCancelled else { return }
         if messages != merged { messages = merged }
@@ -202,7 +200,9 @@ final class ConversationNativeModel: ObservableObject {
         recordSyncSuccess()
         await persistThread()
       } else {
+        let firstSnapshot = !hasThreadSnapshot
         recordSyncSuccess()
+        if firstSnapshot { await persistThread() }
       }
     } catch {
       guard accepts(generation), !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
@@ -289,7 +289,7 @@ final class ConversationNativeModel: ObservableObject {
     }
     guard status == 401 || status == 403 || status == 404 else { return false }
     accessGeneration += 1
-    accessRevoked = true; syncNotice = nil; mediaPrefetchTask?.cancel(); presence = nil
+    accessRevoked = true; hasThreadSnapshot = false; syncNotice = nil; mediaPrefetchTask?.cancel(); presence = nil
     messages = []
     groupInfo = nil
     lastSyncedAt = nil
@@ -746,7 +746,7 @@ public struct ConversationNativeView: View {
             if !model.valid {
               MIRAEmptyState(title: "Conversation access changed", message: "Reopen this chat to check its current access.", systemImage: "lock")
               Button("Back to chats") { dismiss() }.frame(minHeight: 44)
-            } else if model.isLoading && model.messages.isEmpty {
+            } else if model.messages.isEmpty && !model.hasThreadSnapshot && model.errorMessage == nil {
               chatSkeleton
             } else if model.messages.isEmpty, let error = model.errorMessage {
               MIRAEmptyState(title: "Couldn't load messages", message: error, systemImage: "wifi.exclamationmark")

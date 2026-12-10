@@ -117,10 +117,7 @@ enum CaptroTeaPalette: String {
   @State private var pendingNote = false
   @State private var pendingActivity: CaptroStampKind?
   @State private var createdActivity: MIRAPost?
-  @State private var activityChoices: [CaptroStampKind] = []
   @State private var choosingActivity = false
-  @State private var checkingCreation = false
-  @State private var creationError: String?
   @State private var cursor: String?
   @State private var loading = false
   @State private var didLoad = false
@@ -179,10 +176,6 @@ enum CaptroTeaPalette: String {
         CreatePostNativeView(api: api, activityType: kind.rawValue,
           onCreated: { createdActivity = $0 }, onClose: { creatingActivity = nil })
       }
-      .alert("Create activity", isPresented: Binding(get: { creationError != nil }, set: { if !$0 { creationError = nil } })) {
-        Button("Retry") { Task { await chooseActivity() } }
-        Button("Cancel", role: .cancel) {}
-      } message: { Text(creationError ?? "") }
       .task(id: api.presentationScope) { await restoreReadingPosition() }
       .onChange(of: listScenePhase) { _, phase in
         if phase != .active { saveReadingPosition() }
@@ -198,47 +191,25 @@ enum CaptroTeaPalette: String {
       .onChange(of: viewerID) { _, _ in
         restoredScope = nil; requestID = nil; loading = false; filter = "All"; section = "Conversations"
         path = NavigationPath(); entries = []; cursor = nil; didLoad = false; receivedAt = nil; created = nil; composing = false
-        creatingActivity = nil; pendingNote = false; pendingActivity = nil; createdActivity = nil; activityChoices = []; choosingActivity = false; creationError = nil
+        creatingActivity = nil; pendingNote = false; pendingActivity = nil; createdActivity = nil; choosingActivity = false
         api.teaConversations.invalidate()
       }
   }
 
   private var activityTypePicker: some View {
-    NavigationStack {
-      List {
-        if section == "Conversations" {
-          Button("Write a Note") { pendingNote = true; choosingActivity = false }
-        }
-        ForEach(activityChoices) { kind in
-        Button(section == "Conversations" ? postChoiceTitle(kind) : kind.displayName) {
-          pendingActivity = kind
-          choosingActivity = false
-        }.frame(minHeight: 44)
-        }
-      }
-      .navigationTitle(section == "Conversations" ? "Post" : "Create activity")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .cancellationAction) {
-        Button("Cancel") { pendingActivity = nil; choosingActivity = false }
-      } }
-    }
-    .presentationDetents([.medium])
-    .tint(CaptroTeaStyle.accent)
-  }
-
-  private func postChoiceTitle(_ kind: CaptroStampKind) -> String {
-    switch kind {
-    case .club: return "Create a Club"
-    case .deal: return "Post a Deal"
-    case .event: return "Create an Event"
-    case .meetup: return "Host a Meetup"
-    default: return kind.displayName
+    CaptroActivityTypePicker(api: api, includesNotes: section == "Conversations") { kind in
+      if let kind { pendingActivity = kind } else { pendingNote = true }
+      choosingActivity = false
     }
   }
 
   private func openSelectedActivity() {
     // Wait for the type sheet's actual dismissal, not a guessed animation delay.
-    if pendingNote { pendingNote = false; if viewerID != nil { composing = true }; return }
+    if pendingNote {
+      pendingNote = false
+      if viewerID != nil { created = nil; composing = true }
+      return
+    }
     guard viewerID != nil, let kind = pendingActivity else { return }
     pendingActivity = nil
     creatingActivity = kind
@@ -271,8 +242,10 @@ enum CaptroTeaPalette: String {
       .navigationDestination(for: CaptroTeaConversation.self) { post in
         CaptroTeaConversationDetail(post: post, api: api, viewerID: viewerID, signIn: signIn)
       }
-      .sheet(isPresented: $composing) {
-        CaptroTeaComposer(api: api) { post in created = post; path.append(post) }
+      .sheet(isPresented: $composing, onDismiss: {
+        if let created { path.append(created) }
+      }) {
+        CaptroTeaComposer(api: api) { post in created = post }
       }
       .navigationDestination(for: MIRAPost.self) { post in
         DiscoverPostDetailNativeView(post: post, api: api)
@@ -400,38 +373,18 @@ enum CaptroTeaPalette: String {
   private var postButton: some View {
     Button {
       if viewerID == nil { signIn() }
-      else if section == "Conversations" { choosingActivity = true; Task { await chooseActivity() } }
-      else { Task { await chooseActivity() } }
+      else { choosingActivity = true }
     } label: {
-      Text(checkingCreation ? "Checking…" : section == "Conversations" ? "Post" : "Create").font(.subheadline.weight(.semibold))
+      Text(section == "Conversations" ? "Post" : "Create").font(.subheadline.weight(.semibold))
         .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
-      .disabled(checkingCreation)
-      .accessibilityLabel(section == "Conversations" ? "Post to Tea" : "Create activity")
+      .accessibilityLabel(section == "Conversations" ? "Post to Notes" : "Create activity")
       .accessibilityIdentifier(section == "Conversations" ? "tea.compose" : "tea.createActivity")
       .foregroundStyle(CaptroTeaStyle.accent)
   }
   private func showAllActivities() {
     filter = "Activities"; section = "Clubs & Events"
-  }
-  private func chooseActivity() async {
-    guard !checkingCreation, viewerID != nil else { return }
-    checkingCreation = true
-    activityChoices = []
-    let scope = api.presentationScope
-    defer { checkingCreation = false }
-    do {
-      let capabilities: CaptroCreationCapabilities = try await api.get("/posts/creation-capabilities")
-      guard scope == api.presentationScope else { return }
-      activityChoices = [.club, .deal, .event, .meetup].filter { capabilities.structuredTypes.contains($0.backendPostType) }
-      if section == "Conversations" { return }
-      if activityChoices.isEmpty { creationError = "Activity creation is not available for this account." }
-      else { choosingActivity = true }
-    } catch {
-      guard scope == api.presentationScope else { return }
-      creationError = (error as? MIRAAPIError)?.errorDescription ?? "Couldn’t check creation access. Try again."
-    }
   }
   private func finishActivityCreation() {
     guard let post = createdActivity else { return }
@@ -560,6 +513,68 @@ enum CaptroTeaPalette: String {
         guard owner == api.presentationScope, requestID == token else { return }
       }
       self.error = CaptroRefreshFailure.message(error, content: "activities", cached: !entries.isEmpty)
+    }
+  }
+}
+
+private struct CaptroActivityTypePicker: View {
+  let api: MIRAAPIClient
+  let includesNotes: Bool
+  let choose: (CaptroStampKind?) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var activityChoices: [CaptroStampKind]?
+  @State private var loadError: String?
+  @State private var attempt = 0
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if includesNotes {
+          Button("Write a Note") { choose(nil) }
+        }
+        if let loadError {
+          Text(loadError).foregroundStyle(.secondary)
+          Button("Retry") { attempt += 1 }
+        } else if let activityChoices {
+          ForEach(activityChoices) { kind in
+            Button(includesNotes ? postChoiceTitle(kind) : kind.displayName) { choose(kind) }
+              .frame(minHeight: 44)
+          }
+          if activityChoices.isEmpty && !includesNotes {
+            Text("Activity creation is not available for this account.").foregroundStyle(.secondary)
+          }
+        } else {
+          ProgressView("Checking available activities…")
+        }
+      }
+      .navigationTitle(includesNotes ? "Post" : "Create activity")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+    .presentationDetents([.medium, .large])
+    .tint(CaptroTeaStyle.accent)
+    .task(id: attempt) {
+      let owner = api.presentationScope
+      loadError = nil
+      do {
+        let capabilities: CaptroCreationCapabilities = try await api.getFresh("/posts/creation-capabilities")
+        guard !Task.isCancelled, owner == api.presentationScope else { return }
+        activityChoices = [.club, .deal, .event, .meetup].filter { capabilities.structuredTypes.contains($0.backendPostType) }
+      } catch {
+        guard !Task.isCancelled, owner == api.presentationScope else { return }
+        loadError = (error as? MIRAAPIError)?.errorDescription ?? "Couldn’t check creation access. Try again."
+      }
+    }
+  }
+
+  private func postChoiceTitle(_ kind: CaptroStampKind) -> String {
+    switch kind {
+    case .club: return "Create a Club"
+    case .deal: return "Post a Deal"
+    case .event: return "Create an Event"
+    case .meetup: return "Host a Meetup"
+    default: return kind.displayName
     }
   }
 }

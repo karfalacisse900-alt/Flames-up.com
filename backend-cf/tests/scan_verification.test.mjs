@@ -413,6 +413,7 @@ test('retired receipt Capture has no new reward entry point while private histor
   assert.match(models, /"source": document\.source\.apiValue/);
   assert.match(models, /\/scan\/receipts\/\\\(receiptId\)\/feedback/);
   assert.match(models, /\/scan\/rewards\/balance/);
+  assert.doesNotMatch(models, /withdrawalEnabled|pendingWithdrawalCents|\/scan\/rewards\/withdrawals/);
   assert.match(models, /\/scan\/receipts\/history/);
   assert.match(models, /\/scan\/receipts\/\\\(id\)\/original/);
   assert.match(profile, /struct ProfileActivityNativeView/);
@@ -430,6 +431,7 @@ test('reward API stores raw documents in a private server-side bucket', async ()
   assert.match(source, /captro_begin_receipt_review/);
   assert.match(source, /captro_submit_receipt_feedback_reward/);
   assert.match(source, /rewardCents: Math\.max\(0, Number\(row\.reward_amount_cents \|\| 0\)\)/);
+  assert.match(source, /scan\.get\('\/rewards\/balance'/);
   assert.match(source, /withdrawalEnabled: false/);
 });
 

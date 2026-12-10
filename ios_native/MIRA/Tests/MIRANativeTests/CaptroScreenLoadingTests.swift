@@ -43,11 +43,13 @@ final class CaptroScreenLoadingTests: XCTestCase {
   func testCancelledChatReadDoesNotBecomeReconnectErrorAndRetryRecovers() async {
     let client = api()
     let model = ConversationNativeModel(kind: .direct(peerId: "polish-peer"), api: client, currentUserId: "polish-\(UUID())")
+    XCTAssertFalse(model.hasThreadSnapshot)
     PolishLoadingProtocol.cancelNextRead()
     await model.load()
     XCTAssertNil(model.errorMessage); XCTAssertNil(model.syncNotice)
-    XCTAssertFalse(model.isLoading)
+    XCTAssertFalse(model.hasThreadSnapshot, "Cancellation cannot confirm an empty thread")
     await model.load()
+    XCTAssertTrue(model.hasThreadSnapshot)
     XCTAssertEqual(PolishLoadingProtocol.count("/messages/polish-peer"), 2)
     XCTAssertNil(model.errorMessage)
   }
@@ -213,12 +215,20 @@ final class CaptroScreenLoadingTests: XCTestCase {
   func testEmptyInboxIsAValidFreshResponse() async {
     let model = ChatNativeModel(api: api())
     model.configure(currentUserId: "polish-\(UUID())")
+    XCTAssertFalse(model.hasInboxSnapshot)
     await model.load(); await model.load()
     XCTAssertEqual(PolishLoadingProtocol.count("/conversations"), 1)
     XCTAssertTrue(model.conversations.isEmpty)
+    XCTAssertTrue(model.hasInboxSnapshot)
     XCTAssertNil(model.loadError)
     await model.load(forceRefresh: true)
     XCTAssertEqual(PolishLoadingProtocol.count("/conversations"), 2)
+    PolishLoadingProtocol.fail = true
+    await model.load(forceRefresh: true)
+    XCTAssertTrue(model.hasInboxSnapshot, "A failed refresh must preserve the known empty inbox")
+    XCTAssertNotNil(model.loadError)
+    model.configure(currentUserId: "other-user")
+    XCTAssertFalse(model.hasInboxSnapshot)
   }
   func testChatReopenDoesNotRepeatInitialSyncAndFailureCanRecover() async {
     let client = api()
@@ -226,9 +236,10 @@ final class CaptroScreenLoadingTests: XCTestCase {
     PolishLoadingProtocol.fail = true
     await model.load()
     XCTAssertNotNil(model.errorMessage)
-    XCTAssertFalse(model.isLoading)
+    XCTAssertFalse(model.hasThreadSnapshot)
     PolishLoadingProtocol.fail = false
     await model.load(); await model.load()
+    XCTAssertTrue(model.hasThreadSnapshot)
     XCTAssertNil(model.errorMessage)
     XCTAssertEqual(PolishLoadingProtocol.count("/messages/polish-peer"), 2)
   }

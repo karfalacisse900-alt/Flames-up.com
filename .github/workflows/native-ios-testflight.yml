@@ -3,6 +3,15 @@ name: Native iOS TestFlight
 on:
   workflow_dispatch:
     inputs:
+      review_upload_run:
+        description: Verify the existing App Review version against the signed IPA from this successful upload run
+        type: string
+        default: ''
+      review_action:
+        description: With a review upload run, inspect the submission, select its build, or send it to Apple
+        type: choice
+        options: [inspect, select_build, submit]
+        default: inspect
       prepare_store_listing:
         description: Save approved Captro draft copy and 16+ minimum; no submission, release, or payments
         type: boolean
@@ -23,11 +32,6 @@ on:
         description: Test two disposable accounts against schema-only staging; no production data or payments
         type: boolean
         default: false
-      runner:
-        description: Standard Mac build runner (same signing and verification)
-        type: choice
-        options: [macos-26, macos-26-intel]
-        default: macos-26
       configure_support_links:
         description: Enable scoped Support return links using the existing bundle ID and certificate; no build or payments
         type: boolean
@@ -64,6 +68,58 @@ env:
   SCHEME: Captro
 
 jobs:
+  app-review:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.review_upload_run != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    concurrency: captro-ios-app-review
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Read candidate identity from the verified release IPA
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD_RUN: ${{ inputs.review_upload_run }}
+        run: |
+          set -euo pipefail
+          [[ "$UPLOAD_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPLOAD_RUN" |
+            jq -e --arg branch "$GITHUB_REF_NAME" '.path == ".github/workflows/native-ios-testflight.yml" and .head_branch == $branch and .conclusion == "success"' >/dev/null
+          gh run download "$UPLOAD_RUN" --name Captro-native-ios-ipa --dir "$RUNNER_TEMP/review-ipa"
+          python3 scripts/app-store/verify-ios-sdk.py "$RUNNER_TEMP/review-ipa/Captro.ipa"
+          python3 scripts/app-store/verify-no-withdrawal.py "$RUNNER_TEMP/review-ipa/Captro.ipa"
+          python3 - <<'PY'
+          import os, plistlib, re, zipfile
+          with zipfile.ZipFile(os.path.join(os.environ["RUNNER_TEMP"], "review-ipa", "Captro.ipa")) as ipa:
+              info = plistlib.loads(ipa.read("Payload/Captro.app/Info.plist"))
+          build, sdk = info["CFBundleVersion"], info["DTSDKBuild"]
+          if info["CFBundleShortVersionString"] != "1.0.1" or not re.fullmatch(r"\d+\.\d+", build) or not re.fullmatch(r"\d{2}[A-Z]\d+[a-z]?", sdk):
+              raise SystemExit("Unexpected review IPA identity.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"build={build}\nsdk={sdk}", file=out)
+          PY
+      - name: Check App Store Connect and submit only when requested
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          BUILD: ${{ steps.candidate.outputs.build }}
+          SDK_BUILD: ${{ steps.candidate.outputs.sdk }}
+          REVIEW_ACTION: ${{ inputs.review_action }}
+        run: |
+          args=(--build "$BUILD" --sdk-build "$SDK_BUILD")
+          case "$REVIEW_ACTION" in
+            inspect) ;;
+            select_build) args+=(--select-only) ;;
+            submit) args+=(--apply) ;;
+            *) exit 1 ;;
+          esac
+          node scripts/app-store/review-submission.mjs "${args[@]}"
   staging-security:
     if: ${{ (inputs.staging_security_probe == true || inputs.staging_home_photo_probe == true || inputs.staging_avatar_probe == true) && inputs.read_testflight_status == true }}
     runs-on: ubuntu-latest
@@ -174,7 +230,7 @@ jobs:
   retry-upload:
     if: ${{ inputs.configure_support_links != true && inputs.read_testflight_status != true && inputs.configure_only != true && inputs.retry_upload_run != '' && inputs.retry_upload_run != null }}
     name: Retry preserved TestFlight IPA upload
-    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: xcode-27
     timeout-minutes: 15
     permissions:
       contents: read
@@ -200,6 +256,8 @@ jobs:
           PASSED_STEPS="$(gh api "$SOURCE_PATH/jobs" --jq '[.jobs[].steps[] | select((.name == "Archive native iOS app" or .name == "Validate Release authentication configuration" or .name == "Export IPA") and .conclusion == "success")] | length')"
           test "$PASSED_STEPS" = 3
           gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Captro-native-ios-ipa --dir "$RUNNER_TEMP/retry-ipa"
+          python3 scripts/app-store/verify-ios-sdk.py "$RUNNER_TEMP/retry-ipa/Captro.ipa"
+          python3 scripts/app-store/verify-no-withdrawal.py "$RUNNER_TEMP/retry-ipa/Captro.ipa"
       - name: Require matching native verification for the preserved IPA
         env:
           GH_TOKEN: ${{ github.token }}
@@ -235,9 +293,9 @@ jobs:
           xcrun altool --upload-app --type ios --file "$IPA_PATH" \
             --apiKey "$APP_STORE_CONNECT_API_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_API_ISSUER_ID"
   build-testflight:
-    if: ${{ inputs.configure_support_links != true && inputs.read_testflight_status != true && (inputs.retry_upload_run == '' || inputs.retry_upload_run == null) }}
+    if: ${{ !inputs.review_upload_run && (!inputs.review_action || inputs.review_action == 'inspect') && inputs.configure_support_links != true && inputs.read_testflight_status != true && (inputs.retry_upload_run == '' || inputs.retry_upload_run == null) }}
     name: Build native SwiftUI iOS app and upload to TestFlight
-    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: xcode-27
     timeout-minutes: 60
     permissions:
       contents: read
@@ -255,9 +313,9 @@ jobs:
           DEFER_RUNTIME_FOR_NATIVE_TREE: ${{ inputs.defer_runtime_for_native_tree }}
         run: node scripts/app-store/verify-native-validation.mjs
 
-      - name: Show Xcode version
+      - name: Verify selected Xcode and iOS SDK
         if: ${{ !inputs.configure_only }}
-        run: xcodebuild -version
+        run: python3 scripts/app-store/verify-ios-sdk.py
 
       - name: Install XcodeGen
         if: ${{ !inputs.configure_only }}
@@ -390,6 +448,7 @@ jobs:
         if: ${{ !inputs.configure_only }}
         run: |
           xcrun swiftc -parse-as-library ios_native/MIRA/Sources/MIRANative/Components/CaptroCarouselSchedule.swift \
+            ios_native/MIRA/Sources/MIRANative/Components/CaptroHomeMediaWindow.swift \
             scripts/app-store/check-home-carousel.swift -o "$RUNNER_TEMP/home-carousel"
           "$RUNNER_TEMP/home-carousel"
 
@@ -438,6 +497,7 @@ jobs:
           set -euo pipefail
           APP_PATH="$RUNNER_TEMP/Captro.xcarchive/Products/Applications/Captro.app"
           INFO_PLIST="$APP_PATH/Info.plist"
+          python3 scripts/app-store/verify-ios-sdk.py "$INFO_PLIST"
           ENTITLEMENTS_PLIST="$RUNNER_TEMP/captro-release-entitlements.plist"
           codesign -d --entitlements :- "$APP_PATH" > "$ENTITLEMENTS_PLIST"
 
@@ -524,6 +584,8 @@ jobs:
             -archivePath "$RUNNER_TEMP/Captro.xcarchive" \
             -exportPath "$RUNNER_TEMP/export" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          python3 scripts/app-store/verify-ios-sdk.py "$RUNNER_TEMP/export/Captro.ipa"
+          python3 scripts/app-store/verify-no-withdrawal.py "$RUNNER_TEMP/export/Captro.ipa"
 
       - name: Upload IPA artifact
         if: ${{ !inputs.configure_only }}
@@ -553,7 +615,7 @@ jobs:
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
         run: |
           set -euo pipefail
-          IPA_PATH=$(find "$RUNNER_TEMP/export" -type f -name "*.ipa" | head -n 1)
+          IPA_PATH="$RUNNER_TEMP/export/Captro.ipa"
           xcrun altool \
             --upload-app \
             --type ios \

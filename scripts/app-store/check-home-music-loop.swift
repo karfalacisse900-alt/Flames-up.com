@@ -41,6 +41,19 @@ import Foundation
       }
       guard rewound else { throw Failure.timeout }
       print("PASS AVPlayer played \(offset) to \(Int(end)) and returned to \(offset)")
+      // Simulate leaving the post. A pending loop callback from before the
+      // handoff must never restart a player parked for the return scroll.
+      let originalItem = player.currentItem
+      NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: originalItem)
+      player.isMuted = true
+      player.pause()
+      loop.stop()
+      try await loop.rewind(player, loops: true)
+      try await Task.sleep(for: .milliseconds(100))
+      guard player.currentItem === originalItem, player.isMuted, player.rate == 0,
+            abs(player.currentTime().seconds - Double(offset)) < 0.1,
+            abs((originalItem?.forwardPlaybackEndTime.seconds ?? 0) - end) < 0.01 else { throw Failure.start }
+      print("PASS returning player retained its item, stayed silent and reset to \(offset)s")
     }
   }
 
