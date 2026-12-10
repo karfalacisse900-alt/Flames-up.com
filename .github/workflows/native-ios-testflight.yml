@@ -23,11 +23,6 @@ on:
         description: Test two disposable accounts against schema-only staging; no production data or payments
         type: boolean
         default: false
-      runner:
-        description: Standard Mac build runner (same signing and verification)
-        type: choice
-        options: [macos-26, macos-26-intel]
-        default: macos-26
       configure_support_links:
         description: Enable scoped Support return links using the existing bundle ID and certificate; no build or payments
         type: boolean
@@ -174,7 +169,7 @@ jobs:
   retry-upload:
     if: ${{ inputs.configure_support_links != true && inputs.read_testflight_status != true && inputs.configure_only != true && inputs.retry_upload_run != '' && inputs.retry_upload_run != null }}
     name: Retry preserved TestFlight IPA upload
-    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: xcode-27
     timeout-minutes: 15
     permissions:
       contents: read
@@ -200,6 +195,7 @@ jobs:
           PASSED_STEPS="$(gh api "$SOURCE_PATH/jobs" --jq '[.jobs[].steps[] | select((.name == "Archive native iOS app" or .name == "Validate Release authentication configuration" or .name == "Export IPA") and .conclusion == "success")] | length')"
           test "$PASSED_STEPS" = 3
           gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Captro-native-ios-ipa --dir "$RUNNER_TEMP/retry-ipa"
+          python3 scripts/app-store/verify-ios-sdk.py "$RUNNER_TEMP/retry-ipa/Captro.ipa"
       - name: Require matching native verification for the preserved IPA
         env:
           GH_TOKEN: ${{ github.token }}
@@ -237,7 +233,7 @@ jobs:
   build-testflight:
     if: ${{ inputs.configure_support_links != true && inputs.read_testflight_status != true && (inputs.retry_upload_run == '' || inputs.retry_upload_run == null) }}
     name: Build native SwiftUI iOS app and upload to TestFlight
-    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: xcode-27
     timeout-minutes: 60
     permissions:
       contents: read
@@ -255,9 +251,9 @@ jobs:
           DEFER_RUNTIME_FOR_NATIVE_TREE: ${{ inputs.defer_runtime_for_native_tree }}
         run: node scripts/app-store/verify-native-validation.mjs
 
-      - name: Show Xcode version
+      - name: Verify selected Xcode and iOS SDK
         if: ${{ !inputs.configure_only }}
-        run: xcodebuild -version
+        run: python3 scripts/app-store/verify-ios-sdk.py
 
       - name: Install XcodeGen
         if: ${{ !inputs.configure_only }}
@@ -439,6 +435,7 @@ jobs:
           set -euo pipefail
           APP_PATH="$RUNNER_TEMP/Captro.xcarchive/Products/Applications/Captro.app"
           INFO_PLIST="$APP_PATH/Info.plist"
+          python3 scripts/app-store/verify-ios-sdk.py "$INFO_PLIST"
           ENTITLEMENTS_PLIST="$RUNNER_TEMP/captro-release-entitlements.plist"
           codesign -d --entitlements :- "$APP_PATH" > "$ENTITLEMENTS_PLIST"
 
@@ -525,6 +522,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/Captro.xcarchive" \
             -exportPath "$RUNNER_TEMP/export" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          python3 scripts/app-store/verify-ios-sdk.py "$RUNNER_TEMP/export/Captro.ipa"
 
       - name: Upload IPA artifact
         if: ${{ !inputs.configure_only }}
@@ -554,7 +552,7 @@ jobs:
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
         run: |
           set -euo pipefail
-          IPA_PATH=$(find "$RUNNER_TEMP/export" -type f -name "*.ipa" | head -n 1)
+          IPA_PATH="$RUNNER_TEMP/export/Captro.ipa"
           xcrun altool \
             --upload-app \
             --type ios \
