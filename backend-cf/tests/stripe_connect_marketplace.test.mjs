@@ -175,7 +175,9 @@ test('buyer fees are configurable while the creator receives the full listed ite
   assert.match(worker, /`transfer:\$\{purchase\.id\}`/);
   assert.match(worker, /'metadata\[captro_tax_amount\]': tax/);
   assert.match(worker, /session\?\.metadata\?\.captro_tax_amount/);
-  assert.doesNotMatch(checkout, /"CREATOR EARNINGS"|amountRow\("You earn"/);
+  assert.match(checkout, /amountRow\("Service fee"/);
+  assert.match(checkout, /amountRow\("TOTAL"/);
+  assert.match(checkout, /amountRow\("You earn"/);
 });
 
 test('payment confirmation creates one immutable earning and entitlement server-side', () => {
