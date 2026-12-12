@@ -4,7 +4,7 @@ import {resolve,join} from 'node:path';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
-const isolated=process.argv.includes('--isolated-meet');
+const isolated=process.argv.includes('--isolated-notes');
 const local=isolated?JSON.parse(await readFile(join(process.env.RUNNER_TEMP,'supabase-status.json'),'utf8')):null;
 if(isolated){
  assert.ok(process.argv.includes('--notes-publishing'));
@@ -80,25 +80,31 @@ try {
    const updated=await call('/tea/conversations/'+created.id,owner.token,'PUT',{title:'Updated staging draft',body:payload.body,links:payload.links,version:created.version});
    assert.equal(updated.title,'Updated staging draft');
   });
-  if(isolated) await check('two real sessions opt in and require consent for Meet chat',async()=>{
-   await call('/meet',null,'GET',undefined,[401]);
-   const optIn=(user,borough)=>call('/meet/profile',user.token,'PUT',{borough,photoIds:[]});
-   const a=await optIn(owner,'Brooklyn');
-   const b=await optIn(reader,'Queens');
-   assert.ok(b.profiles.some(profile=>profile.id===a.me.id));
-   const id=randomUUID();
-   const invitation={id,recipientId:b.me.id,activity:'Sketch walk',place:'New York Public Library',
-    address:'476 Fifth Avenue, New York, NY 10018',startsAt:new Date(Date.now()+86400000).toISOString()};
-   const path='/meet/invitations';
-   await call(path,owner.token,'POST',{...invitation,address:'NYC'},[400,422]);
-   await call(path,owner.token,'POST',invitation);
-   const pending=(await call('/meet',reader.token)).invitations.find(item=>item.id===id);
-   assert.equal(pending.status,'pending');
-   await call(path+'/'+id+'/chat',owner.token,'GET',undefined,[404]);
-   await call(path+'/'+id,reader.token,'POST',{action:'accept',revision:pending.revision});
-   await call(path+'/'+id+'/chat',owner.token);
-   await optIn(reader,null);
-   assert.equal((await call('/meet',owner.token)).profiles.length,0);
+  if(isolated) await check('old Meet clients cannot access or republish profiles, invitations or media',async()=>{
+   const retired=async(...args)=>{
+    const result=await call(...args,[404]);
+    assert.equal(result.code,'MEET_RETIRED');
+    assert.deepEqual(Object.keys(result).sort(),['code','detail']);
+   };
+   await retired('/meet',null,'GET',undefined);
+   const id=randomUUID(),path='/meet/invitations';
+   for(const user of [owner,reader]){
+    await retired('/meet',user.token,'GET',undefined);
+    await retired('/meet?version=2',user.token,'GET',undefined);
+    await retired('/meet/profile',user.token,'PUT',{borough:'Queens',photoIds:[]});
+    await retired('/meet/profile',user.token,'PUT',{enrolled:true,photo_ids:[]});
+   }
+   await retired(path,owner.token,'POST',{id,recipientId:reader.id,activity:'Sketch walk',place:'New York Public Library',
+    address:'476 Fifth Avenue, New York, NY 10018',startsAt:new Date(Date.now()+86400000).toISOString()});
+   await retired(path+'/'+id,reader.token,'POST',{action:'accept',revision:0});
+   await retired(path+'/'+id+'/chat',owner.token,'GET',undefined);
+   await retired('/media/upload-intent',owner.token,'POST',{media_type:'image',upload_context:'meet'});
+   await retired('/media/upload-intent',reader.token,'POST',{media_type:'video',uploadContext:'meet'});
+   for(const [table,key] of [['app_meet_profiles','user_id'],['app_meet_invitations','sender_id']]){
+    const filter=key+'=in.('+owner.id+','+reader.id+')';
+    const rows=await req(base+'/rest/v1/'+table+'?select='+key+'&'+filter,{headers:admin()});
+    assert.equal(rows.length,0);
+   }
   });
   return;
  }

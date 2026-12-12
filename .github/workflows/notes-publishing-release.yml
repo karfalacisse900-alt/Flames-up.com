@@ -61,21 +61,22 @@ jobs:
           if ! grep -q 'app_meet_invitations' "$schema"; then
             cp supabase/migrations/20261212164337_captro_meet_rooms.sql "$db/supabase/migrations/"
           fi
+          cp supabase/migrations/20261212195020_retire_captro_meet.sql "$db/supabase/migrations/"
           supabase start --workdir "$RUNNER_TEMP/captro-sandbox" --exclude studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,mailpit > "$RUNNER_TEMP/supabase-start.log" 2>&1 || {
             grep -E 'ERROR:|failed|unhealthy' "$RUNNER_TEMP/supabase-start.log" | head -n 10
             exit 1
           }
           supabase status --workdir "$RUNNER_TEMP/captro-sandbox" -o json > "$RUNNER_TEMP/supabase-status.json"
-      - name: Verify Notes publishing and Meet with disposable staging accounts
+      - name: Verify Notes publishing and Meet retirement with disposable staging accounts
         working-directory: backend-cf
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/staging-launch-security.mjs --notes-publishing --isolated-meet
+        run: node scripts/staging-launch-security.mjs --notes-publishing --isolated-notes
       - name: Compile candidate
         working-directory: backend-cf
         run: npx wrangler deploy --env production --dry-run --outdir "$RUNNER_TEMP/notes-build" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
-      - name: Deploy verified Story and Meet API
+      - name: Deploy verified Meet retirement
         if: inputs.deploy
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -85,6 +86,6 @@ jobs:
           test -n "$EXPECTED_VERSION"
           node backend-cf/scripts/notes-release.mjs
           cd backend-cf
-          npx wrangler deploy --env production --keep-vars --message "Story soundtracks, listing lifecycle and Meet $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
+          npx wrangler deploy --env production --keep-vars --message "Retire social Meet while preserving Notes and Meetups $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
           cd ..
           node backend-cf/scripts/notes-release.mjs --after
