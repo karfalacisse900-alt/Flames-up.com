@@ -9,8 +9,8 @@ import { mountTeaConversations } from './tea-conversations';
 import { mountTeaClubs } from './tea-clubs';
 import { runAccountCleanup } from './account-cleanup';
 import { reliabilityRolloutBlocks, reliabilityReleaseMode } from './reliability-rollout';
-import { chatOperationID, sameChatOperation, persistChatOperation } from './chat-idempotency';
 import { registerConsoleRoutes, consoleUserFilters, activeAdminRestriction, requireRecentAdminMFA } from './admin-console';
+import { chatOperationID, sameChatOperation, persistChatOperation, interestAttachment, interestMessagePayload } from './chat-idempotency';
 import { purchaseFailureMessage, paymentErrorCode } from './purchase-errors';
 import { dashboardResults } from './dashboard-results';
 import { AuthRefreshFailure, upstreamRefreshFailure } from './auth-refresh-errors';
@@ -3891,8 +3891,9 @@ async function insertNotificationOnce(c: any, input: {
   data?: Record<string, unknown>;
   dedupeKey?: string;
   dedupeSeconds?: number;
+  confirmedMessageID?: string;
 }) {
-  await ensureAbuseProtectionSchema(c.env.DB);
+  if (!input.confirmedMessageID) await ensureAbuseProtectionSchema(c.env.DB);
   const type = cleanText(input.type || 'general', 60);
   const dedupeKey = cleanText(input.dedupeKey || '', 160);
   const data = safeNotificationData({ ...(input.data || {}), ...(dedupeKey ? { dedupe_key: dedupeKey } : {}) });
@@ -3900,7 +3901,10 @@ async function insertNotificationOnce(c: any, input: {
   const copy = localizedNotificationCopy(language, type, input.title, input.body, data);
 
   if (supabasePrimaryConfigured(c)) {
-    if (dedupeKey) {
+    // An immutable primary key makes delivery retryable after an ambiguous response,
+    // without relying on a recent-notifications scan or resetting is_read on replay.
+    const durableID = input.confirmedMessageID ? 'interest-' + input.confirmedMessageID : '';
+    if (dedupeKey && !durableID) {
       const windowStart = new Date(Date.now() - Math.max(60, input.dedupeSeconds || 86400) * 1000).toISOString();
       const existing = await supabaseAdminQueryRows(c, 'app_notifications', {
         select: 'id,data',
@@ -3917,9 +3921,10 @@ async function insertNotificationOnce(c: any, input: {
       if (existing.some((row) => cleanText((parseJsonObject(row.data) as any).dedupe_key, 160) === dedupeKey)) return false;
     }
 
-    await supabaseAdminUpsert(c, 'app_notifications', [{
-      id: uuid(),
+    const notification = {
+      id: durableID || uuid(),
       user_id: input.userId,
+      ...(durableID ? { from_user_id: data.sender_id } : {}),
       type,
       title: cleanText(copy.title, 120),
       body: cleanText(copy.body, 300),
@@ -3929,7 +3934,24 @@ async function insertNotificationOnce(c: any, input: {
       is_read: false,
       created_at: now(),
       updated_at: now(),
-    }], 'id');
+    };
+    if (durableID) {
+      const delivered = async () => (await supabaseAdminQueryRows(c, 'app_notifications', {
+        select: 'id', filters: { id: postgrestEqFilter(durableID), user_id: postgrestEqFilter(input.userId),
+          reference_id: postgrestEqFilter(input.confirmedMessageID!) }, limit: 1,
+      }))[0]?.id === durableID;
+      if (await delivered()) return false;
+      try {
+        const rows = await supabaseAdminInsertRows(c, 'app_notifications', [notification], 'id');
+        if (rows[0]?.id !== durableID) throw Error('INTEREST_NOTIFICATION_UNCONFIRMED');
+      } catch (error) {
+        // A simultaneous request or a lost response may already have committed.
+        if (await delivered()) return false;
+        throw error;
+      }
+    } else {
+      await supabaseAdminUpsert(c, 'app_notifications', [notification], 'id');
+    }
   } else if (dedupeKey) {
     try {
       const existing = await c.env.DB.prepare(
@@ -18901,6 +18923,7 @@ function supabaseMessageToLegacy(row: any): any {
   return {
     ...row,
     content: cleanMultilineText(row?.content || row?.body, 2000),
+    interest: interestMessagePayload(row),
     media_url: safeMediaReference(row?.media_url || (media as any).url || (media as any).playback_url || ''),
     media_type: cleanText(row?.media_type || (media as any).type, 40),
     thumbnail_url: safeMediaReference((media as any).thumbnail_url || (media as any).thumbnailUrl || ''),
@@ -19146,6 +19169,7 @@ async function sendDirectMessage(c: any, interest = false) {
   if (bodyTooLarge) return bodyTooLarge;
   let b = await c.req.json().catch(() => ({}));
   let listingId = '';
+  let attachment: ReturnType<typeof interestAttachment> | undefined;
   let deadline = Infinity;
   if (interest) {
     const unknown = rejectUnknownFields(c, b, ['source', 'id', 'message', 'client_request_id']);
@@ -19163,7 +19187,8 @@ async function sendDirectMessage(c: any, interest = false) {
     if (!title || publicId(target.creatorID, 120) !== target.creatorID) {
       return c.json({ detail: 'This listing is unavailable for private replies.', code: 'TEA_UNAVAILABLE' }, 404);
     }
-    const content = 'Re: ' + title + '\n' + message;
+    attachment = interestAttachment(target.postID, title);
+    const content = 'Re: ' + title + '\n' + attachment.url + '\n' + message;
     if (content.length > 2000) return c.json({ detail: 'Please shorten your message.' }, 400);
     listingId = b.source + ':' + target.id;
     b = { content, receiver_id: target.creatorID, client_request_id: b.client_request_id };
@@ -19190,63 +19215,11 @@ async function sendDirectMessage(c: any, interest = false) {
   const requestKey = interest ? b.client_request_id : getClientRequestId(c, b);
   if (requestKey && !/^[a-zA-Z0-9_.:-]{1,120}$/.test(requestKey)) return c.json({detail:'Invalid send request ID.'},400);
   const id = requestKey ? await chatOperationID(userId, interest ? 'interest' : 'direct', listingId || receiverId, requestKey) : uuid();
-  const sent = async (row: any) => interest
-    ? c.json({ sent: true, message_id: id, receiver_id: receiverId })
-    : c.json(await messagePayload(c, supabaseMessageToLegacy(row)));
-  const expectedMessage = { sender_id:userId, receiver_id:receiverId, body:content, media_url:mediaUrl||null, media_type:mediaType };
-  if (requestKey) {
-    const previous = await supabaseAdminQueryRows(c,'app_messages',{filters:{id:postgrestEqFilter(id)},limit:1});
-    if (previous[0]) {
-      try { sameChatOperation(previous[0],expectedMessage); }
-      catch { return c.json({detail:'This send request already belongs to a different message.',code:'CHAT_REQUEST_ID_CONFLICT'},409); }
-      return sent(previous[0]);
-    }
-  }
-  if (content && !mediaUrl) {
-    const recentDuplicate = await supabaseAdminQueryRows(c, 'app_messages', {
-      select: 'id,body',
-      filters: {
-        sender_id: postgrestEqFilter(userId),
-        receiver_id: postgrestEqFilter(receiverId),
-        created_at: `gt.${new Date(Date.now() - 30_000).toISOString()}`,
-      },
-      order: 'created_at.desc',
-      limit: 60,
-    });
-    if (recentDuplicate.some((row: any) => row.body === content)) {
-      await logSecurityEvent(c, 'duplicate_message_blocked', userId, { receiver_id: receiverId });
-      return c.json({ detail: 'You already sent that message. Try again in a moment.' }, 429);
-    }
-  }
-  const ts = now();
   const media: Record<string, unknown> = {};
   if (mediaUrl) media.url = mediaUrl;
   if (mediaType) media.type = mediaType;
-  const intended = {
-    id,
-    sender_id: userId,
-    receiver_id: receiverId,
-    body: content,
-    media_url: mediaUrl || null,
-    media_type: mediaType,
-    media,
-    is_read: false,
-    status: 'sent',
-    legacy_created_at: ts,
-    created_at: ts,
-    updated_at: ts,
-  };
-  const persisted = await persistChatOperation(intended,
-    async () => (await supabaseAdminQueryRows(c,'app_messages',{filters:{id:postgrestEqFilter(id)},limit:1}))[0],
-    async () => {
-      // A slow block or duplicate check may have crossed the listing's end time.
-      if (interest && Date.now() >= deadline) throw new TeaUnavailable();
-      await supabaseAdminInsertRows(c,'app_messages',[intended]);
-    });
-  if (!persisted.created) return sent(persisted.row);
-
-  await setSupabasePrimaryTyping(c, userId, receiverId, false);
-  runBackgroundTask(c, 'message_notification_failed', async () => {
+  if (attachment) media.interest = attachment;
+  const notify = async () => {
     const sender = await supabaseUserByAnyId(c, userId);
     const senderName = cleanText(sender?.full_name || sender?.username || 'Someone', 80);
     const privatePreview = mediaType === 'voice'
@@ -19266,8 +19239,70 @@ async function sendDirectMessage(c: any, interest = false) {
       data: { sender_id: userId, conversation_id: userId, message_id: id, actor_name: senderName },
       dedupeKey: `message:${id}`,
       dedupeSeconds: 86400,
+      confirmedMessageID: interest ? id : undefined,
     });
-  });
+  };
+  const sent = async (row: any) => {
+    if (!interest) return c.json(await messagePayload(c, supabaseMessageToLegacy(row)));
+    // Reconcile the in-app notice even if the first request saved the message
+    // but never made it as far as creating the notification.
+    await notify();
+    return c.json({ sent: true, message_id: id, receiver_id: receiverId });
+  };
+  const expectedMessage = { sender_id:userId, receiver_id:receiverId, body:content, media_url:mediaUrl||null, media_type:mediaType, media };
+  if (requestKey) {
+    const previous = await supabaseAdminQueryRows(c,'app_messages',{filters:{id:postgrestEqFilter(id)},limit:1});
+    if (previous[0]) {
+      try { sameChatOperation(previous[0],expectedMessage); }
+      catch { return c.json({detail:'This send request already belongs to a different message.',code:'CHAT_REQUEST_ID_CONFLICT'},409); }
+      return sent(previous[0]);
+    }
+  }
+  if (content && !mediaUrl) {
+    const recentDuplicate = await supabaseAdminQueryRows(c, 'app_messages', {
+      select: 'id,body',
+      filters: {
+        sender_id: postgrestEqFilter(userId),
+        receiver_id: postgrestEqFilter(receiverId),
+        created_at: `gt.${new Date(Date.now() - 30_000).toISOString()}`,
+      },
+      order: 'created_at.desc',
+      limit: 60,
+    });
+    if (recentDuplicate.some((row: any) => row.body === content && (!interest || row.id !== id))) {
+      await logSecurityEvent(c, 'duplicate_message_blocked', userId, { receiver_id: receiverId });
+      return c.json({ detail: 'You already sent that message. Try again in a moment.' }, 429);
+    }
+  }
+  const ts = now();
+  const intended = {
+    id,
+    sender_id: userId,
+    receiver_id: receiverId,
+    body: content,
+    media_url: mediaUrl || null,
+    media_type: mediaType,
+    media,
+    is_read: false,
+    status: 'sent',
+    legacy_created_at: ts,
+    created_at: ts,
+    updated_at: ts,
+  };
+  const persisted = await persistChatOperation(intended,
+    async () => (await supabaseAdminQueryRows(c,'app_messages',{filters:{id:postgrestEqFilter(id)},limit:1}))[0],
+    async () => {
+      // A slow block or duplicate check may have crossed the listing's end time.
+      if (interest && Date.now() >= deadline) throw new TeaUnavailable();
+      const rows = await supabaseAdminInsertRows(c,'app_messages',[intended]);
+      if (interest && rows[0]?.id !== id) throw Error('INTEREST_MESSAGE_UNCONFIRMED');
+    });
+  if (!persisted.created) return sent(persisted.row);
+
+  if (!interest) {
+    await setSupabasePrimaryTyping(c, userId, receiverId, false);
+    runBackgroundTask(c, 'message_notification_failed', notify);
+  }
   return sent({ id, sender_id: userId, receiver_id: receiverId, body: content, media_url: mediaUrl || null, media_type: mediaType, media, created_at: ts, updated_at: ts, status: 'sent' });
 }
 
@@ -20538,7 +20573,7 @@ function teaDependencies(c: any, viewerId: string, forInterest = false) {
         : { id: postgrestInFilter(ownerIds) };
       const [posts, owners, aliases] = await Promise.all([
         postIds.length ? supabaseAdminQueryRows(c, 'app_posts', {
-          select: 'id,legacy_post_id,app_user_id,user_id,content,status,visibility,metadata' + (forInterest ? ',editor_data' : ''),
+          select: 'id,legacy_post_id,app_user_id,user_id,content,status,visibility,metadata' + (forInterest ? ',editor_data,title' : ''),
           filters: { id: postgrestInFilter(postIds) }, limit: postIds.length,
         }) : Promise.resolve([]),
         ownerIds.length ? supabaseAdminQueryRows(c, 'app_users', {

@@ -3,10 +3,42 @@ export async function chatOperationID(sender: string, kind: string, target: stri
   const bytes = new TextEncoder().encode(['captro-chat-v1',sender,kind,target,key.toLowerCase()].join('\0'));
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
 }
+// Only the server creates this reference. Keep the authored message in the
+// existing private body column, so older clients can also read the title/link.
+export function interestAttachment(postID: string, title: string) {
+  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,119}$/.test(postID) || !title || /[\r\n]/.test(title)) {
+    throw Error('INVALID_INTEREST_REFERENCE');
+  }
+  return { post_id: postID, title, url: 'https://captro.app/post/' + postID };
+}
+
+export function interestMessagePayload(row: any) {
+  const reference = row?.media?.interest;
+  if (!reference || row.group_id || typeof reference.post_id !== 'string' || typeof reference.title !== 'string'
+      || typeof row.body !== 'string') return undefined;
+  try {
+    const expected = interestAttachment(reference.post_id, reference.title);
+    const prefix = 'Re: ' + expected.title + '\n' + expected.url + '\n';
+    if (reference.url !== expected.url || !row.body.startsWith(prefix) || row.body.length <= prefix.length) return undefined;
+    return { ...expected, message: row.body.slice(prefix.length) as string };
+  } catch {
+    return undefined;
+  }
+}
+
 export function sameChatOperation(existing: any, intended: any) {
-  for (const key of ['sender_id','receiver_id','group_id','body','media_url','media_type']) {
+  for (const key of ['sender_id','receiver_id','group_id','media_url','media_type']) {
     if ((existing[key]??null)!==(intended[key]??null)) throw Error('CHAT_REQUEST_ID_CONFLICT');
   }
+  if (intended.media?.interest) {
+    // The creator may have renamed their post since the first successful send.
+    // Reconcile only the same listing and same authored note, never rewrite it.
+    const saved = interestMessagePayload(existing);
+    const request = interestMessagePayload(intended);
+    if (!saved || !request || saved.post_id !== request.post_id || saved.message !== request.message) {
+      throw Error('CHAT_REQUEST_ID_CONFLICT');
+    }
+  } else if ((existing.body ?? null) !== (intended.body ?? null)) throw Error('CHAT_REQUEST_ID_CONFLICT');
   return existing;
 }
 export async function persistChatOperation(row: any, read: () => Promise<any>, insert: () => Promise<void>) {
