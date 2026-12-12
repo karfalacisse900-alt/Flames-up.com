@@ -1,7 +1,7 @@
 import XCTest
 @testable import MIRANative
 
-final class CaptroMeetTests: XCTestCase {
+final class CaptroMeetupTests: XCTestCase {
   func testVenueAndTimeValidation() {
     var draft = CaptroEventDraft()
     draft.hasSchedule = true

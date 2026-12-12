@@ -171,14 +171,12 @@ public enum MIRAMediaUploadTarget: Hashable {
   case general
   case feedPost
   case story
-  case meet
 
   var videoUploadContext: String? {
     switch self {
     case .general: return nil
     case .feedPost: return "home_post"
     case .story: return "story"
-    case .meet: return "meet"
     }
   }
 }
@@ -350,7 +348,7 @@ public final class MIRAMediaUploadService {
             height: actualHeight,
             durationSeconds: durationSeconds,
             resumable: mediaType == "video" ? true : nil,
-            uploadContext: mediaType == "video" || target == .meet ? target.videoUploadContext : (target == .feedPost ? "home_post" : nil)
+            uploadContext: mediaType == "video" ? target.videoUploadContext : (target == .feedPost ? "home_post" : nil)
           )
         )
         if intent.uploadMethod == "cloudflare_stream_tus" {

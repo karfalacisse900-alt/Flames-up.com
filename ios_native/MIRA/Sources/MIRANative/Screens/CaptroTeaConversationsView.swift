@@ -51,6 +51,23 @@ struct CaptroTeaQuote: View {
   }
 }
 
+struct CaptroNotesPlaceholder: View {
+  let label: String
+  var body: some View {
+    HStack(alignment: .top, spacing: MIRATheme.Layout.avatarGap) {
+      Circle().fill(MIRATheme.Color.hairline)
+        .frame(width: MIRATheme.Layout.rowAvatar, height: MIRATheme.Layout.rowAvatar)
+      VStack(alignment: .leading, spacing: 5) {
+        Text("Note title").miraText(.rowTitle)
+        Text("Note preview and author").font(.subheadline)
+      }.redacted(reason: .placeholder)
+    }
+    .padding(.vertical, 8)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(label)
+  }
+}
+
 struct CaptroTeaConversationsList: View {
   let api: MIRAAPIClient
   let active: Bool
@@ -124,14 +141,9 @@ struct CaptroTeaConversationsList: View {
     return List {
       if visibleRows.isEmpty {
         if (model.loading || !model.loaded || !activitiesLoaded) && activityError == nil && model.error == nil {
-          HStack(alignment: .top, spacing: MIRATheme.Layout.avatarGap) {
-            Circle().fill(MIRATheme.Color.hairline).frame(width: MIRATheme.Layout.rowAvatar, height: MIRATheme.Layout.rowAvatar)
-            VStack(alignment: .leading, spacing: 5) {
-              Text("Note title").miraText(.rowTitle)
-              Text("Note preview and author").font(.subheadline)
-            }.redacted(reason: .placeholder)
-          }.padding(.vertical, 8).listRowSeparator(.hidden)
-            .accessibilityElement(children: .ignore).accessibilityLabel("Loading Notes")
+          CaptroNotesPlaceholder(label: "Loading Notes")
+            .listRowSeparator(.hidden)
+            .listRowBackground(MIRATheme.Color.appBackground)
             .accessibilityIdentifier("tea.conversations.loading")
         }
         else if model.error == nil, model.loaded && activitiesLoaded && model.nextCursor == nil && activityCursor == nil && activityError == nil { Text("No Notes yet. Tap Post to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
@@ -140,22 +152,8 @@ struct CaptroTeaConversationsList: View {
         switch row {
         case .listing(let activity):
           Button { openActivity(activity) } label: {
-            HStack(alignment: .top, spacing: MIRATheme.Layout.avatarGap) {
-              CaptroTeaIdentity(name: activity.creatorName ?? "", photo: activity.creatorPhoto, size: MIRATheme.Layout.rowAvatar)
-              VStack(alignment: .leading, spacing: MIRATheme.Space.textGap) {
-                Text(activity.name).miraText(.rowTitle)
-                if let summary = activity.summary, !summary.isEmpty { Text(summary).miraText(.preview).lineLimit(2) }
-                if let label = activity.paymentLabel { Text(label).miraText(.metadata) }
-                TeaLinkFlow(spacing: 5) {
-                  if let name = activity.creatorName { Text(name).miraText(.metadata) }
-                  TeaConversationTime(value: activity.timestamp)
-                  Text(activity.typeLabel.uppercased()).miraText(.metadata).foregroundStyle(CaptroTeaStyle.accent)
-                }.foregroundStyle(MIRATheme.Color.textSecondary)
-              }.frame(maxWidth: .infinity, alignment: .leading)
-            }.contentShape(Rectangle())
+            CaptroTeaRow(entry: activity, showsChevron: false)
           }.buttonStyle(.plain).accessibilityIdentifier("tea.listing." + activity.id)
-            .padding(.top, 12).padding(.bottom, 10)
-            .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
             .background(CaptroFeedViewportMarker(owner: api.teaConversations.listViewport, postID: row.id, feed: "tea-list").allowsHitTesting(false))
             .listRowInsets(EdgeInsets(top: 0, leading: MIRATheme.Layout.listInset, bottom: 0, trailing: MIRATheme.Layout.listInset))
             .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
@@ -177,7 +175,10 @@ struct CaptroTeaConversationsList: View {
       }
       }
       if let activityError {
-        Button(activityError + " Retry") { Task { await loadActivities(true) } }
+        VStack(alignment: .leading) {
+          Text(activityError).font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary)
+          Button("Retry") { Task { await loadActivities(true) } }.frame(minHeight: 44)
+        }.listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
       }
       if let error = model.error {
         VStack(alignment: .leading) {

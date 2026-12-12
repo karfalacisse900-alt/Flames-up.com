@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the Foundation-only Meet regression tests on a Mac without booting iOS.
+# Run the Foundation-only Notes and Story regression tests on a Mac without booting iOS.
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -10,12 +10,12 @@ mkdir -p "$target" "$work/Tests/MIRANativeTests"
 cat > "$work/Package.swift" <<'EOF'
 // swift-tools-version: 5.9
 import PackageDescription
-let package = Package(name: "MeetChecks", platforms: [.macOS(.v13)], targets: [
+let package = Package(name: "NotesChecks", platforms: [.macOS(.v13)], targets: [
   .target(name: "MIRANative"), .testTarget(name: "MIRANativeTests", dependencies: ["MIRANative"])
 ])
 EOF
-cp "$app/Models/CaptroMeetSnapshot.swift" "$app/Services/CaptroStoryExpiry.swift" "$target/"
-cp "$root/Tests/MIRANativeTests/CaptroMeetPreviewTests.swift" "$work/Tests/MIRANativeTests/"
+cp "$app/Models/CaptroNotesFilter.swift" "$app/Services/CaptroStoryExpiry.swift" "$target/"
+cp "$root/Tests/MIRANativeTests/CaptroNotesNavigationTests.swift" "$work/Tests/MIRANativeTests/"
 # Compile the shipping Story declarations without the unrelated iOS model dependencies.
 {
   echo 'import Foundation'
@@ -23,4 +23,4 @@ cp "$root/Tests/MIRANativeTests/CaptroMeetPreviewTests.swift" "$work/Tests/MIRAN
     sed -n -E "/^public (struct|enum) $name[ :]/,/^}/p" "$app/Models/MIRAModels.swift"
   done
 } > "$target/Stories.swift"
-swift test --package-path "$work" --filter CaptroMeetPreviewTests
+swift test --package-path "$work" --filter CaptroNotesNavigationTests

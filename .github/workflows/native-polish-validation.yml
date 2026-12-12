@@ -280,8 +280,8 @@ jobs:
       - name: Verify selected Xcode and iOS SDK for the release candidate
         if: ${{ inputs.runner != 'macos-26' && inputs.runner != 'macos-26-intel' }}
         run: python3 scripts/app-store/verify-ios-sdk.py
-      - name: Run Meet preview and Story regression tests on macOS
-        run: bash scripts/native/check-meet-profile.sh
+      - name: Run Notes navigation and Story regression tests on macOS
+        run: bash scripts/native/check-notes-navigation.sh
       - name: Host Swift policy checks (no simulator)
         run: |
           set -o pipefail

@@ -349,7 +349,10 @@ test('composer reuses structured forms while Tea owns the eligible activity choi
   assert.doesNotMatch(composer, /More ways to create|stampChoiceRows/);
   const tea = readIOS('Screens/CaptroTeaView.swift');
   assert.match(tea, /activityChoices = \[\.club, \.deal, \.meetup\]\.filter/);
-  assert.match(tea, /ForEach\(\["All", "Clubs", "Meet"\]/);
+  assert.match(tea, /ForEach\(CaptroNotesFilter\.tabs/);
+  assert.doesNotMatch(tea, /CaptroMeetView|"Meet"/);
+  assert.match(readIOS('Models/CaptroNotesFilter.swift'), /tabs: \[Self\] = \[\.all, \.clubs\]/);
+  assert.doesNotMatch(mediaUpload, /case meet\b|\.meet\b/);
   assert.doesNotMatch(tea, /"Events"|"Create an Event"/);
   assert.match(composer, /creationCapabilities\?\.structuredTypes\.contains/);
   assert.match(composer, /if activityType == nil \{ homePostFields \} else \{ activityFields \}/);
