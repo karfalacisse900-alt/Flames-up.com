@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { PGlite } from '@electric-sql/pglite';
 import { mountMeet } from '../src/meet.ts';
 
-const migration = new URL('../../supabase/migrations/20261212160401_captro_meet_rooms.sql', import.meta.url);
+const migration = new URL('../../supabase/migrations/20261212164337_captro_meet_rooms.sql', import.meta.url);
 
 test('Meet API and real Postgres permission and invitation transitions', async t => {
   const db = new PGlite();
