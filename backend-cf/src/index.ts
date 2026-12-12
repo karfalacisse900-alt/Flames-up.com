@@ -39,6 +39,7 @@ import { createCaptroScanRoutes, receiptReviewPayload, signedPrivateObjectUrl } 
 import { attachPublicPostObjects, privateTicketPayload, creatorEventDetails, validateCreatorEvent, isEventPostType } from './post-objects';
 import { DIRECT_VIDEO_MAX_BYTES, uploadVideoLimit, postSoundtrackLimit, orderPostMediaAssets, streamProcessingState, streamUID } from './post-media';
 import { attachPublicCommerce, publicCommercePayload, validateCommerceInput, receiptTimestamp, commerceAvailability } from './commerce';
+import { discoverableListing, isRetiredGathering, listingType, privateMeetingPlace, validateListingSchedule } from './listing-lifecycle';
 import { cents, stripeMode, saleAmounts, eligibleDebitCard, payoutCardMetadata, instantBalance, payoutQuote, proportionalAmount } from './stripe-money';
 import { supabaseRuntimeURL } from './runtime-urls';
 import { decodeStripeResponse, stripeFailureCode } from './stripe-response';
@@ -53,6 +54,7 @@ import { bindVoiceAttachment, classifyOpenAIServiceFailure, createVoiceRoutes, i
 import { retiredPostInputError, retiredFeatureCode } from './retired-posting';
 import { rankVisibleFeedWindow } from './feed-relevance';
 import { homePostFilters, homePostRelations, isRegularHomePost } from './home-posts';
+import { mountMeet } from './meet';
 import { uncroppedHostedImageVariant } from './image-delivery';
 import { FeedCursorError, readFeedCursor, writeFeedCursor, feedBoundary, feedKeysetFilters, feedKeysetOrder } from './feed-pagination';
 
@@ -7213,7 +7215,7 @@ function supabaseAppPostToLegacy(row: any, author: any, isFollowing: boolean, co
     display_location_label: cleanText((raw as any).display_location_label || (metadata as any).display_location_label, 120),
     display_location_source: cleanText((raw as any).display_location_source || (metadata as any).display_location_source, 40),
     display_location_visibility: cleanText((raw as any).display_location_visibility || (metadata as any).display_location_visibility || 'public', 40),
-    post_type: cleanText(row?.post_type || 'general', 80),
+    post_type: listingType(cleanText(row?.post_type || 'general', 80)),
     stamp_variant: validatedStampVariant((metadata as any).stamp_variant, row?.post_type),
     place_id: cleanText((place as any).id, 160),
     place_name: cleanText((place as any).name, 180),
@@ -7357,7 +7359,11 @@ async function supabaseReadVisiblePosts(c: any, viewerId: string, options: Supab
   await supabaseHydratePostResponses(c, ordered, viewerId);
   await attachPublicPostObjects(ordered, (table, filters, select, limit) => supabaseAdminSelectRows(c, table, filters, select, limit));
   await attachPublicCommerce(ordered, (table, filters, select, limit) => supabaseAdminSelectRows(c, table, filters, select, limit));
-  return overlaySupabaseViewerEngagement(c, options.homeOnly ? ordered.filter(isRegularHomePost) : photoOnly ? feedPhotoPostsOnly(ordered) : ordered, viewerId);
+  // Keep old links, private history and the author's repair path, but never
+  // surface an incomplete or expired listing in public profiles or search.
+  const visible = postId || postIds.length || (ownerId && viewerSet.has(ownerId))
+    ? ordered : ordered.filter(post => discoverableListing(post));
+  return overlaySupabaseViewerEngagement(c, options.homeOnly ? visible.filter(isRegularHomePost) : photoOnly ? feedPhotoPostsOnly(visible) : visible, viewerId);
 }
 
 async function supabaseReadFeedPageV2(c: any, viewerId: string, options: {
@@ -9461,6 +9467,9 @@ async function commerceDetailsForPurchasable(c: any, purchasable: any, viewerApp
 function commercePayloadWithPricing(c: any, payload: any) {
   if (!payload) return payload;
   if (payload.paymentModel === 'free') return payload;
+  // Listing prices are the organiser's posted amount. Never add a card fee
+  // or make displaying the amount depend on a checkout provider.
+  if (['club', 'meetup', 'deal', 'offer'].includes(payload.contentType)) return payload;
   let fee: ReturnType<typeof getMarketplaceFeeConfig>;
   const currency = payload.lowestPrice?.currency || payload.prices?.[0]?.currency || 'USD';
   try { fee = getMarketplaceFeeConfig(c, currency); }
@@ -16522,7 +16531,7 @@ api.get('/users/:userId/showcase', authMiddleware, async (c) => {
   // Bounded references, each reauthorized against current canonical visibility.
   for (const id of [...new Set([pin, ...ids].filter(Boolean))]) {
     const [post] = await supabaseReadVisiblePosts(c, viewer, { ownerId: target.id, postId: id, limit: 1 });
-    if (post) visible.set(id, feedPostPayload(post, [], c.env));
+    if (post && discoverableListing(post)) visible.set(id, feedPostPayload(post, [], c.env));
   }
   return c.json({ pinned: visible.get(pin) || null, clubs: ids.map(id => visible.get(id)).filter(Boolean) });
 });
@@ -17090,7 +17099,7 @@ api.get('/posts/creation-capabilities', authMiddleware, async (c) => {
   if (restricted) return restricted;
   const user = await getSupabaseAppUserRowByAnyId(c, getUserId(c));
   if (!user) return c.json({ detail: 'User not found.' }, 404);
-  return c.json({ structured_types: ['club', 'event', 'meetup', 'deal'], media_writing_version: 2 }, 200,
+  return c.json({ structured_types: ['club', 'meetup', 'deal'], media_writing_version: 2 }, 200,
     { 'Cache-Control': 'no-store' });
 });
 
@@ -17120,17 +17129,15 @@ api.post('/posts', authMiddleware, async (c) => {
   const id = uuid();
   let postType = cleanText(b.post_type || b.postType || b.type || b.category || 'general', 50).toLowerCase() || 'general';
   if (postType === 'media') postType = 'general';
+  if (isRetiredGathering(postType)) return c.json({ detail: 'Use Meetup for scheduled gatherings.', code: 'USE_MEETUP' }, 400);
   if (postType === 'note') {
     return c.json({ detail: 'Notes are no longer supported.', code: 'NOTES_RETIRED' }, 410);
   }
   let creatorEvent: Record<string, any> | undefined;
   if (b.event != null) {
-    if (!isEventPostType(postType)) return c.json({ detail: 'Event details require a meetup or event post.' }, 400);
+    if (postType !== 'meetup') return c.json({ detail: 'Meeting details require a meetup post.' }, 400);
     try { creatorEvent = validateCreatorEvent(b.event); }
     catch (error: any) { return c.json({ detail: error.message }, 400); }
-    if (looksLikePrivatePlace(creatorEvent.venueName || '', creatorEvent.address || '', '')) {
-      return c.json({ detail: 'Use a public venue for this event.' }, 400);
-    }
   }
   const placeProvider = normalizeAppleMapKitProvider(b.place_provider || b.provider) || (b.place_name ? 'apple_mapkit' : '');
   const placeProviderId = cleanText(b.place_provider_id || b.place_id, 160);
@@ -17140,7 +17147,8 @@ api.post('/posts', authMiddleware, async (c) => {
   const placeCity = cleanText(b.place_city, 80);
   const placeRegion = cleanText(b.place_region, 80);
   const placeCountry = cleanText(b.place_country, 80);
-  if ((placeName || placeFormattedAddress) && looksLikePrivatePlace(placeName, placeFormattedAddress, placeCategory)) {
+  const privatePlace = postType === 'meetup' ? privateMeetingPlace : looksLikePrivatePlace;
+  if ((placeName || placeFormattedAddress) && privatePlace(placeName, placeFormattedAddress, placeCategory)) {
     return c.json({ detail: 'Private home-style addresses cannot be added as public place tags.' }, 400);
   }
   const isCheckin = postType === 'check_in' && placeProviderId ? 1 : 0;
@@ -17159,7 +17167,7 @@ api.post('/posts', authMiddleware, async (c) => {
   const rawIntent = b.creation_intent ?? b.creationIntent;
   const creationIntent = normalizeCreationIntent(rawIntent);
   if (rawIntent != null && (!creationIntent || (!['general', 'social', 'moment'].includes(postType)
-      && !(creationIntent === 'cover' && ['club', 'event', 'meetup', 'deal'].includes(postType))))) {
+      && !(creationIntent === 'cover' && ['club', 'meetup', 'deal'].includes(postType))))) {
     return c.json({ detail: 'Choose a valid writing intent.', code: 'CREATION_INTENT_INVALID' }, 400);
   }
   if (creationIntent && ((b.content != null && typeof b.content !== 'string')
@@ -17202,9 +17210,11 @@ api.post('/posts', authMiddleware, async (c) => {
     return c.json({ detail: 'Write a headline on the first cover item.', code: 'COVER_HEADLINE_REQUIRED' }, 400);
   }
   if (postTitle || postContent || mediaWriting.length || b.commerce?.title || b.commerce?.description) {
-    const activity = ['club', 'deal', 'meetup', 'event'].includes(postType);
+    const activity = ['club', 'deal', 'meetup'].includes(postType);
     const fields = [postTitle, postContent, ...mediaWriting.map(item => item.writing.text)];
     if (activity) fields.push(b.commerce?.title, b.commerce?.description);
+    if (postType === 'meetup') fields.push(creatorEvent?.venueName, creatorEvent?.address,
+      b.commerce?.location_name, b.commerce?.locationName, b.commerce?.address);
     const textToScreen = [...new Set(fields.filter(value => typeof value === 'string' && value.trim()))].join('\n');
     let safety = await screenCaptroText(c.env, textToScreen, {
       surface: 'post_text', subjectId: id, requestId: c.get?.('requestId') || '',
@@ -17322,6 +17332,7 @@ api.post('/posts', authMiddleware, async (c) => {
       location,
       city: placeCity || displayCity,
     });
+    creatorEvent = validateListingSchedule(postType, creatorEvent, commerceConfig?.purchasable);
   } catch (error: any) {
     return c.json({ detail: cleanText(error?.message, 300) || 'Enter valid purchase details.', code: 'COMMERCE_INPUT_INVALID' }, 400);
   }
@@ -17334,7 +17345,8 @@ api.post('/posts', authMiddleware, async (c) => {
   if (commerceConfig && !commerceCreatorId) {
     return c.json({ detail: 'Reconnect your account before creating a paid or joinable post.', code: 'COMMERCE_ACCOUNT_REQUIRED' }, 409);
   }
-  if (commerceConfig?.purchasable.payment_model === 'paid'
+  const inPersonListing = ['club', 'deal', 'meetup', 'offer', 'local_offer'].includes(postType);
+  if (!inPersonListing && commerceConfig?.purchasable.payment_model === 'paid'
       && commerceConfig.purchasable.commerce_class === 'outside_app') {
     try { getMarketplaceFeeConfig(c, commerceConfig.prices[0].currency); }
     catch { return c.json({ detail: 'That currency is not enabled for payments yet. Choose another supported currency.', code: 'CAPTRO_CURRENCY_FEE_NOT_CONFIGURED' }, 409); }
@@ -17434,7 +17446,7 @@ api.post('/posts', authMiddleware, async (c) => {
         purchasable_id: purchasable.id,
       })));
       if (priceRows.length !== commerceConfig.prices.length) throw new Error('COMMERCE_PRICE_WRITE_FAILED');
-      if (commerceConfig.purchasable.payment_model === 'paid'
+      if (!inPersonListing && commerceConfig.purchasable.payment_model === 'paid'
           && commerceConfig.purchasable.commerce_class === 'outside_app') {
         for (const price of priceRows) await ensureStripeProductAndPrice(c, purchasable, price);
       }
@@ -17647,7 +17659,7 @@ api.get('/posts/:postId', authMiddleware, async (c) => {
     if (post.detail?.event) post.detail.event = await postAttendanceDetails(c, post, userId);
     if (post.detail?.collection?.itemIds?.length) {
       const items = await supabaseReadVisiblePosts(c, userId, { postIds: post.detail.collection.itemIds, limit: 50 });
-      post.detail.collection = { items: items.filter(item => item.id !== post.id).map(item => ({ ...postPayload(item, [], c.env), detail: undefined })) };
+      post.detail.collection = { items: items.filter(item => item.id !== post.id && discoverableListing(item)).map(item => ({ ...postPayload(item, [], c.env), detail: undefined })) };
     }
     const response = c.json(postPayload(post, [], c.env));
     response.headers.set('cache-control', 'no-store');
@@ -17672,6 +17684,7 @@ api.post('/posts/:postId/responses', authMiddleware, async (c) => {
     if (!post) return c.json({ detail: 'Post not found.' }, 404);
     const config = post.response as CaptroPostResponseConfig | null;
     if (!config || config.type === 'question') return c.json({ detail: 'This post uses replies, not voting.' }, 409);
+    if (selectedOption && !discoverableListing(post)) return c.json({ detail: 'Responses are closed for this listing.' }, 409);
     if (selectedOption && !config.options.includes(selectedOption)) {
       return c.json({ detail: 'Choose an available response.' }, 400);
     }
@@ -17735,7 +17748,9 @@ async function postAttendanceDetails(c: any, post: any, viewerId: string) {
   const mine = authId ? await supabaseAdminSelectRows(c, 'app_post_attendance', { ...filter, user_id: postgrestEqFilter(authId) }, 'user_id', 1) : [];
   const people = await supabaseAdminQueryRows(c, 'app_post_attendance', { filters: filter, order: 'created_at.desc', limit: 5 });
   const users = await supabaseUsersByAnyIds(c, people.map(person => person.user_id));
-  return { ...post.detail.event, attendeesCount: count, viewerGoing: mine.length > 0,
+  return { ...post.detail.event,
+    attendanceEnabled: post.detail.event.attendanceEnabled === true && !post.detail.commerce && discoverableListing(post),
+    attendeesCount: count, viewerGoing: mine.length > 0,
     attendees: people.flatMap(person => {
       const user = users.get(person.user_id);
       return user ? [{ id: user.id, username: publicUsernameFor(user), profileImage: safeMediaReference(user.avatar_url) }] : [];
@@ -17755,6 +17770,7 @@ api.post('/posts/:postId/attendance', authMiddleware, async (c) => {
     const body: any = await c.req.json();
     if (typeof body.going !== 'boolean') return c.json({ detail: 'Choose an attendance status' }, 400);
     if (body.going) {
+      if (post.detail.commerce || !discoverableListing(post)) return c.json({ detail: 'RSVP unavailable' }, 409);
       await supabaseAdminUpsert(c, 'app_post_attendance', [{ post_id: post.supabase_post_id, user_id: authId }], 'post_id,user_id');
     } else {
       await supabaseAdminDeleteRows(c, 'app_post_attendance', { post_id: postgrestEqFilter(post.supabase_post_id), user_id: postgrestEqFilter(authId) });
@@ -17766,7 +17782,7 @@ api.post('/posts/:postId/attendance', authMiddleware, async (c) => {
 
 api.put('/posts/:postId/event', authMiddleware, async (c) => {
   c.header('Cache-Control', 'private, no-store');
-  const phoneGate = await requirePhoneVerified(c, 'edit events');
+  const phoneGate = await requirePhoneVerified(c, 'edit meetups');
   if (phoneGate) return phoneGate;
   const bodyTooLarge = rejectLargeRequest(c, 12000);
   if (bodyTooLarge) return bodyTooLarge;
@@ -17781,14 +17797,15 @@ api.put('/posts/:postId/event', authMiddleware, async (c) => {
     const owned = await supabaseOwnedAppPost(c, c.req.param('postId'), userId);
     if (owned.status !== 200) return c.json(owned.body, owned.status);
     if (owned.row.status !== 'active') return c.json({ detail: 'Post unavailable.' }, 404);
-    if (!isEventPostType(owned.row.post_type)) return c.json({ detail: 'This is not an event post.' }, 400);
+    if (!isEventPostType(owned.row.post_type)) return c.json({ detail: 'This is not a meetup.' }, 400);
     // An imported, issuer-managed event cannot be rewritten by a post author.
     const linked = await supabaseAdminSelectRows(c, 'app_post_objects', { post_id: postgrestEqFilter(owned.row.id) }, 'post_id', 1);
-    if (linked.length) return c.json({ detail: 'This event is managed by its ticket provider.' }, 409);
+    if (linked.length) return c.json({ detail: 'This meetup is managed by its ticket provider.' }, 409);
     let event: Record<string, any>;
-    try { event = validateCreatorEvent(await c.req.json()); }
-    catch (error: any) { return c.json({ detail: error.message || 'Invalid event details.' }, 400); }
-    if (looksLikePrivatePlace(event.venueName || '', event.address || '', '')) return c.json({ detail: 'Use a public venue for this event.' }, 400);
+    try {
+      event = validateCreatorEvent(await c.req.json());
+      validateListingSchedule('meetup', event);
+    } catch (error: any) { return c.json({ detail: error.message || 'Invalid meetup details.' }, 400); }
     const url = new URL(`${getSupabaseUrl(c)}/rest/v1/app_posts`);
     url.searchParams.set('id', postgrestEqFilter(owned.row.id));
     url.searchParams.set('status', 'eq.active');
@@ -17807,7 +17824,7 @@ api.put('/posts/:postId/event', authMiddleware, async (c) => {
     return c.json(postPayload(post, [], c.env));
   } catch (error: any) {
     console.warn(JSON.stringify({ event: 'event_edit_failed', code: getErrorCode(error).slice(0, 120) }));
-    return c.json({ detail: "Couldn't save event details. Please try again." }, 503);
+    return c.json({ detail: "Couldn't save meetup details. Please try again." }, 503);
   }
 });
 
@@ -18233,7 +18250,8 @@ function supabaseStoryToStatusRow(row: any, user: any, likesCount = 0, likedByMe
     audio_title: cleanText((audio as any).title, 180),
     audio_artist: cleanText((audio as any).artist, 180),
     audio_artwork_url: safeMediaReference((audio as any).artwork_url || ''),
-    audio_stream_url: safeMediaReference((audio as any).stream_url || ''),
+    // Resolve with /music/audius/stream on play. Never distribute user-supplied playback URLs.
+    audio_stream_url: '',
     audio_start_time: clampNumber((audio as any).start_time, 0, 60 * 60 * 6, 0),
     audio_duration: clampNumber((audio as any).duration, 0, 60, 0),
   };
@@ -18431,19 +18449,19 @@ api.post('/statuses', authMiddleware, async (c) => {
   const audioTitle = audioProvider ? cleanText(b.audio_title, 180) : '';
   const audioArtist = audioProvider ? cleanText(b.audio_artist, 120) : '';
   const audioArtworkUrl = audioProvider ? cleanText(b.audio_artwork_url, 1000) : '';
-  const audioStreamUrl = audioProvider ? cleanText(b.audio_stream_url, 2200) : '';
-  const audioStartTime = audioProvider ? clampNumber(b.audio_start_time, 0, 60 * 60 * 6, 0) : 0;
-  const audioDuration = audioProvider ? clampNumber(b.audio_duration, 5, 30, 15) : 0;
   const storyDurationSeconds = normalizeStoryDurationSeconds(b.duration || b.video_duration || b.video_duration_seconds || b.duration_seconds);
   const storyMediaType = String(b.media_type || b.mediaType || '').toLowerCase();
   if (!storyContent && !cleanText(b.image || '', 2200)) return c.json({ detail: 'Add a photo, video, or text before posting.' }, 400);
   if (!['image', 'video', 'text'].includes(storyMediaType || 'image')) return c.json({ detail: 'Unsupported story type.' }, 400);
   const storyIsVideo = storyMediaType.includes('video') || isVideoMediaUrl(String(b.image || ''));
+  const audioLimit = storyDurationSeconds || 5;
+  const audioStartTime = audioProvider ? clampNumber(b.audio_start_time, 0, 60 * 60 * 6, 0) : 0;
+  const audioDuration = audioProvider ? clampNumber(b.audio_duration, 1, audioLimit, Math.min(15, audioLimit)) : 0;
   if (storyIsVideo && !storyDurationSeconds) {
     return c.json({ detail: 'Story videos must be 15, 30, or 60 seconds.', code: 'STORY_VIDEO_DURATION_REQUIRED' }, 400);
   }
-  if (audioProvider && !audioTrackId) {
-    return c.json({ detail: 'Audio track id is required.' }, 400);
+  if (audioProvider && !/^[A-Za-z0-9_-]+$/.test(audioTrackId)) {
+    return c.json({ detail: 'Choose an available Audius track.' }, 400);
   }
   if (audioProvider && await supabaseAudiusTrackIsHidden(c, audioTrackId)) {
     return c.json({ detail: 'This sound is unavailable.' }, 400);
@@ -18453,17 +18471,12 @@ api.post('/statuses', authMiddleware, async (c) => {
   let verifiedLinkedItem: Record<string, string> | null = null;
   if (linked) {
     const linkedPostId = publicId(linked.post_id || linked.id, 120);
-    const requestedType = cleanText(linked.type, 20).toLowerCase();
-    if (!linkedPostId || !['post', 'club', 'event', 'meetup', 'deal', 'place'].includes(requestedType)) {
+    const requestedType = listingType(cleanText(linked.type, 20).toLowerCase());
+    if (!linkedPostId || !['post', 'club', 'meetup', 'deal', 'place'].includes(requestedType)) {
       return c.json({ detail: 'Choose a valid Captro item.' }, 400);
     }
-    const linkedRows = await supabaseAdminQueryRows(c, 'app_posts', {
-      select: 'id,legacy_post_id,title,content,post_type,visibility,status,metadata',
-      filters: { legacy_post_id: postgrestEqFilter(linkedPostId), status: postgrestEqFilter('active') },
-      limit: 1,
-    });
-    const linkedPost = linkedRows[0];
-    if (!linkedPost || normalizeVisibility(linkedPost.visibility) !== 'public') {
+    const [linkedPost] = await supabaseReadVisiblePosts(c, userId, { postId: linkedPostId, limit: 1 });
+    if (!linkedPost || normalizeVisibility(linkedPost.visibility) !== 'public' || !discoverableListing(linkedPost)) {
       return c.json({ detail: 'The linked Captro item is unavailable.' }, 400);
     }
     const actualType = cleanText(linkedPost.post_type, 20).toLowerCase();
@@ -18471,14 +18484,10 @@ api.post('/statuses', authMiddleware, async (c) => {
       return c.json({ detail: 'The selected item type does not match its post.' }, 400);
     }
     verifiedLinkedItem = { type: requestedType, id: linkedPostId, post_id: linkedPostId, title: cleanText(linkedPost.title || linkedPost.content, 120) || 'View on Captro' };
-    if (requestedType === 'event' || requestedType === 'meetup') {
-      const objectRows = await supabaseAdminQueryRows(c, 'app_post_objects', { select: 'public_data', filters: { post_id: postgrestEqFilter(linkedPost.id) }, limit: 1 });
-      const objectData = parseJsonObject(objectRows[0]?.public_data);
-      const creatorEvent = parseJsonObject((parseJsonObject(linkedPost.metadata) as any).creator_event);
-      const end = Date.parse(String((objectData as any).endsAt || (creatorEvent as any).endsAt || ''));
-      if (Number.isFinite(end)) {
-        if (end <= Date.now()) return c.json({ detail: 'This activity has ended.' }, 400);
-        if (end < Date.parse(expiresAt)) expiresAt = new Date(end).toISOString();
+    if (['meetup', 'deal', 'offer', 'local_offer', 'booking', 'reservation'].includes(actualType)) {
+      const schedule = linkedPost.detail?.commerce ?? linkedPost.detail?.event;
+      for (const deadline of [schedule?.endsAt, schedule?.expiresAt]) {
+        if (Date.parse(deadline) < Date.parse(expiresAt)) expiresAt = new Date(deadline).toISOString();
       }
     }
   }
@@ -18531,7 +18540,6 @@ api.post('/statuses', authMiddleware, async (c) => {
     title: audioTitle,
     artist: audioArtist,
     artwork_url: audioArtworkUrl,
-    stream_url: audioStreamUrl,
     start_time: audioStartTime,
     duration: audioDuration,
   };
@@ -18568,7 +18576,8 @@ api.post('/statuses', authMiddleware, async (c) => {
     background_color: b.background_color, text_color: b.text_color,
     visibility, user_username: publicUsernameFor(user), user_full_name: user?.full_name, user_profile_image: user?.avatar_url || user?.profile_image,
     audio_provider: audioProvider, audio_track_id: audioTrackId, audio_title: audioTitle, audio_artist: audioArtist,
-    audio_artwork_url: audioArtworkUrl, audio_stream_url: audioStreamUrl, audio_start_time: audioStartTime, audio_duration: audioDuration,
+    media_type: storyIsVideo ? 'video' : (mediaUrl ? 'image' : 'text'), duration_seconds: storyDurationSeconds || null,
+    audio_artwork_url: audioArtworkUrl, audio_stream_url: '', audio_start_time: audioStartTime, audio_duration: audioDuration,
     viewed_by: [], likes_count: 0, liked_by_me: false, created_at: createdAt, expires_at: expiresAt,
   });
 });
@@ -18927,6 +18936,32 @@ async function supabaseGroupMessageRows(c: any, groupId: string, input: { limit:
   const ordered = after ? rows : rows.reverse();
   return Promise.all(ordered.map((row) => messagePayload(c, supabaseMessageToLegacy(row))));
 }
+
+mountMeet(api, {
+  auth: authMiddleware,
+  viewer: async c => {
+    const user = await getSupabaseAppUserRowByAnyId(c, getUserId(c));
+    return user && supabaseUserStatus(user) === 'active' ? user.id : '';
+  },
+  blocked: supabaseBlockedUserIds,
+  rpc: supabaseAdminRpc,
+  limit: async (c, write, invite) => {
+    const actor = getUserId(c);
+    return (write && rejectLargeRequest(c, 8_000)) ||
+      await enforceRateLimit(c, write ? 'meet_write' : 'meet_read', actor, write ? 15 : 100, 60) ||
+      (invite ? await enforceRateLimit(c, 'meet_invite_daily', actor, 20, 86400) : null);
+  },
+  restriction: (c, type) => enforceUserRestriction(c, getUserId(c), type),
+  screen: (c, text) => screenTeaWrite(c, text, 'meet_invitation', async (value, surface) => {
+    const result = await screenCaptroText(c.env, value, { surface });
+    if (result !== 'unavailable') return result;
+    return screenStoryWithWorkersAI(c.env.AI, value, c.env.AI_TEXT_MODERATION_MODEL || '@cf/meta/llama-guard-3-8b', () => {});
+  }),
+  image: (c, media) => {
+    const url = safeMediaReference(media);
+    return !url || isVideoMediaUrl(url) ? '' : feedDeliveryUrl(url, 'image', c.env.CLOUDFLARE_IMAGES_FEED_VARIANT || '', c.env);
+  },
+});
 
 api.get('/conversations', authMiddleware, async (c) => {
   const userId = getUserId(c);
@@ -20616,13 +20651,18 @@ const beginCommercePurchaseHandler = async (c: any) => {
       if (purchasable) [post] = await supabaseReadVisiblePosts(c, buyerAppUserId, { postId: purchasable.post_id, limit: 1, hydration: 'access' });
     }
     if (!post || !purchasable) return c.json({ detail: 'This item is no longer available.', code: 'CAPTRO_ITEM_UNAVAILABLE' }, 404);
-    if (body.contentType && body.contentType !== purchasable.content_type) return c.json({ detail: 'Post type does not match.', code: 'CAPTRO_ITEM_MISMATCH' }, 400);
+    if (body.contentType && listingType(body.contentType) !== listingType(purchasable.content_type)) return c.json({ detail: 'Post type does not match.', code: 'CAPTRO_ITEM_MISMATCH' }, 400);
     stage = 'buyer_identity';
     c.set('commerceStage', stage);
     const availability = commerceAvailability(purchasable);
+    if (availability === 'incomplete') {
+      return c.json({ detail: 'This listing needs more details.', code: 'CAPTRO_ITEM_UNAVAILABLE' }, 409);
+    }
     if (availability === 'ended' || availability === 'expired') {
       const code = availability === 'ended' ? 'CAPTRO_EVENT_ENDED' : 'CAPTRO_ITEM_EXPIRED';
-      return c.json({ detail: purchaseFailureMessage(code), code }, 409);
+      const detail = listingType(purchasable.content_type) === 'meetup' ? 'This meetup has ended'
+        : ['deal', 'offer'].includes(purchasable.content_type) ? 'This deal has expired' : purchaseFailureMessage(code);
+      return c.json({ detail, code }, 409);
     }
     const buyerAuthId = await supabaseAuthUserIdForAppUserId(c, buyerAppUserId);
     if (!buyerAuthId) return c.json({ detail: 'Reconnect your account before joining or buying.', code: 'COMMERCE_ACCOUNT_REQUIRED' }, 409);
@@ -20646,6 +20686,9 @@ const beginCommercePurchaseHandler = async (c: any) => {
     const price = priceRows[0];
     if (!price) return c.json({ detail: 'That price is no longer available.', code: 'CAPTRO_PRICE_UNAVAILABLE' }, 409);
     if (purchasable.payment_model !== 'free' || Number(price.unit_amount) !== 0 || price.unit_amount == null) {
+      if (['club','meetup','event','offer','deal'].includes(purchasable.content_type)) {
+        return c.json({ code: 'COMMERCE_PAYMENTS_UNAVAILABLE', detail: 'Pay in person' }, 409, { 'Cache-Control': 'no-store' });
+      }
       return onlinePaymentUnavailable(c);
     }
     priceId = price.id;
@@ -26640,6 +26683,8 @@ async function permanentlyDeleteSupabaseAccount(env: Env, row: any) {
     },
     async () => {
   const userScopedDeletes: Array<[string, Array<[string, string]>]> = [
+    ['app_meet_invitations', [['sender_id', userId], ['recipient_id', userId]]],
+    ['app_meet_profiles', [['user_id', userId]]],
     ['app_tea_follows', [['user_id', userId]]],
     ['app_tea_replies', [['author_id', userId]]],
     ['app_tea_conversations', [['author_id', userId]]],

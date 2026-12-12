@@ -129,7 +129,7 @@ test('real Notes HTTP routes enforce identity, approval, recipient reads and exa
     mountTeaConversations(app,{auth,optionalAuth:async(c,next)=>next(),viewer:async c=>c.req.header('x-test-actor')||'',
       limit:async()=>null,restriction:async()=>null,rpc:async(c,name,body)=>rpc(name,body),
       listings:async(c,ids)=>new Map(ids.map(key=>[key,{state:key===id(88)?listingState:'unavailable',
-        ...(listingState==='active' && key===id(88)?{entry:{id:key,destination:{source:'activity',id:key}}}:{})}]))});
+        ...(listingState!=='unavailable' && key===id(88)?{entry:{id:key,kind:'offer',destination:{source:'activity',id:key}}}:{})}]))});
     const request=(path,actor='agency',method='GET',data)=>app.request(path,{method,headers:{...(actor?{'x-test-actor':actor}:{}),'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})},{JWT_SECRET:'isolated-note-cursor-key-not-production'});
     assert.equal((await (await request('/tea/conversations/capabilities')).json()).canCreateForms,true);
     assert.equal((await (await request('/tea/conversations/capabilities','reader')).json()).canCreateForms,false);
@@ -153,9 +153,11 @@ test('real Notes HTTP routes enforce identity, approval, recipient reads and exa
     listingState='ended';
     const expired=await (await request('/tea/conversations/'+id(2)+'/action','reader')).json();
     assert.equal(expired.note.primaryAction.state,'ended');assert.equal(expired.listing,null);
+    assert.equal(expired.note.primaryAction.listingKind,'offer');
     listingState='unavailable';
     const hidden=await (await request('/tea/conversations/'+id(2)+'/action','reader')).json();
     assert.equal(hidden.note.primaryAction.state,'unavailable');assert.equal(hidden.listing,null);
+    assert.equal(hidden.note.primaryAction.listingKind,undefined);
     const technology={request_id:id(3),title:'Test our idea',body:'A plain invitation.',links:[],primary_action:{kind:'external',label:'Join the test',url:'https://example.com/signup'}};
     assert.equal((await request('/tea/conversations','reader','POST',technology)).status,200);
     const external=await (await request('/tea/conversations/'+id(3)+'/action','other')).json();

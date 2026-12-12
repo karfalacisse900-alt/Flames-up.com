@@ -75,7 +75,8 @@ test('Home filters media presentation while retaining stored structured posts an
   const readVisiblePosts = worker.slice(readStart, readEnd);
   assert.ok(readStart >= 0 && readEnd > readStart);
   assert.match(readVisiblePosts, /const photoOnly = options\.photoOnly === true \|\| isDiscoverQuery/);
-  assert.match(readVisiblePosts, /photoOnly \? feedPhotoPostsOnly\(ordered\) : ordered/);
+  assert.match(readVisiblePosts, /ordered\.filter\(post => discoverableListing\(post\)\)/);
+  assert.match(readVisiblePosts, /photoOnly \? feedPhotoPostsOnly\(visible\) : visible/);
 
   const homeStart = worker.indexOf("api.get('/posts/feed'");
   const homeEnd = worker.indexOf("api.get('/posts/world-board'", homeStart);
@@ -346,7 +347,10 @@ test('composer reuses structured forms while Tea owns the eligible activity choi
   assert.match(composer, /stampType: hasSelectedStamp \? selectedStampKind\.rawValue : nil/);
   assert.match(composer, /postType: selectedStampKind\.backendPostType/);
   assert.doesNotMatch(composer, /More ways to create|stampChoiceRows/);
-  assert.match(readIOS('Screens/CaptroTeaView.swift'), /activityChoices = \[\.club, \.deal, \.event, \.meetup\]\.filter/);
+  const tea = readIOS('Screens/CaptroTeaView.swift');
+  assert.match(tea, /activityChoices = \[\.club, \.deal, \.meetup\]\.filter/);
+  assert.match(tea, /ForEach\(\["All", "Clubs", "Meet"\]/);
+  assert.doesNotMatch(tea, /"Events"|"Create an Event"/);
   assert.match(composer, /creationCapabilities\?\.structuredTypes\.contains/);
   assert.match(composer, /if activityType == nil \{ homePostFields \} else \{ activityFields \}/);
 });
@@ -399,7 +403,7 @@ test('composer selectors use one lifecycle owner and anchored editorial menus', 
 
 test('time directly edits its optional value and Maps search never requests device location on entry', () => {
   const time = composer.slice(composer.indexOf('private var timePicker'), composer.indexOf('private var hasUnsavedPost'));
-  const location = composer.slice(composer.indexOf('private struct PostLocationPickerSheet'), composer.indexOf('private struct PostPeopleTagSheet'));
+  const location = composer.slice(composer.indexOf('struct PostLocationPickerSheet'), composer.indexOf('private struct PostPeopleTagSheet'));
   assert.match(time, /datePickerStyle\(\.wheel\)/);
   assert.match(time, /Button\("Save"\)/);
   assert.match(time, /Button\("Cancel"\)/);

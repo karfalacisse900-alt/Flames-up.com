@@ -1,4 +1,5 @@
 import {decimalProviderUnits} from './currency.ts';
+import {listingInstant} from './listing-lifecycle.ts';
 type Select = (table: string, filters: Record<string, string>, select?: string, limit?: number) => Promise<any[]>;
 
 const text = (value: unknown, max = 300): string | undefined => typeof value === 'string' && value.trim()
@@ -15,14 +16,14 @@ export const isEventPostType = (value: unknown): boolean => ['event', 'meetup', 
 
 // This allowlist deliberately excludes tickets, identity, attendance totals and verification.
 export function validateCreatorEvent(value: unknown): Record<string, any> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Enter valid event details.');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Enter valid meetup details.');
   const input = value as Record<string, unknown>;
   const result: Record<string, any> = {};
   const read = (key: string) => input[key] ?? input[key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`)];
   for (const [key, limit] of Object.entries({ venueName: 180, address: 260, city: 80, timeZone: 100 })) {
     const value = read(key);
     if (value == null || value === '') continue;
-    if (typeof value !== 'string' || value.trim().length > limit) throw new Error(`Invalid event ${key}.`);
+    if (typeof value !== 'string' || value.trim().length > limit) throw new Error(`Invalid meetup ${key}.`);
     if (value.trim()) result[key] = value.trim();
   }
   if (result.timeZone) {
@@ -32,12 +33,12 @@ export function validateCreatorEvent(value: unknown): Record<string, any> {
   for (const key of ['startsAt', 'endsAt']) {
     const value = read(key);
     if (value == null || value === '') continue;
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.test(value)
-        || !Number.isFinite(Date.parse(value))) throw new Error('Enter a valid event date and time.');
-    result[key] = new Date(value).toISOString();
+    const instant = listingInstant(value);
+    if (!Number.isFinite(instant)) throw new Error('Enter a valid meetup date and time.');
+    result[key] = new Date(instant).toISOString();
   }
   if (result.endsAt && (!result.startsAt || result.endsAt <= result.startsAt)) throw new Error('End time must be after the start time.');
-  if (result.startsAt && !result.timeZone) throw new Error('Choose the event time zone.');
+  if (result.startsAt && !result.timeZone) throw new Error('Choose the meetup time zone.');
   if (input.price != null && input.price !== '') {
     const price = String(input.price).trim();
     const currency = typeof input.currency === 'string' ? input.currency.trim().toUpperCase() : '';
@@ -98,7 +99,7 @@ export async function attachPublicPostObjects(posts: any[], select: Select): Pro
   for (const row of rows) {
     const post = posts.find(post => post.supabase_post_id === row.post_id);
     if (!post) continue;
-    post.post_type = row.kind;
+    post.post_type = row.kind === 'event' ? 'meetup' : row.kind;
     post.detail = publicPostObject(row, receipts.find(receipt => receipt.id === row.receipt_id));
   }
 }

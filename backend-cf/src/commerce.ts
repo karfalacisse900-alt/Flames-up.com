@@ -1,4 +1,5 @@
 import { currencyRule, validateCurrencyAmount } from './currency.ts';
+import { listingInstant, listingState, listingType } from './listing-lifecycle.ts';
 type Select = (table: string, filters: Record<string, string>, select?: string, limit?: number) => Promise<any[]>;
 
 const CONTENT_TYPES = new Set([
@@ -42,8 +43,10 @@ function integer(value: unknown, min: number, max: number): number | undefined {
 function isoDate(value: unknown, label: string): string | undefined {
   const clean = text(value, 80);
   if (!clean) return undefined;
-  const parsed = Date.parse(clean);
-  if (!Number.isFinite(parsed)) throw new Error(`Enter a valid ${label}.`);
+  const parsed = listingInstant(clean);
+  if (!Number.isFinite(parsed)) {
+    throw new Error(`Enter a valid ${label} and time with a time zone.`);
+  }
   return new Date(parsed).toISOString();
 }
 
@@ -171,7 +174,7 @@ export function validateCommerceInput(value: unknown, options: {
       city: text(input.city, 100) || text(options.city, 100) || null,
       starts_at: startsAt || null,
       ends_at: endsAt || null,
-      timezone: text(input.timezone, 100) || null,
+      timezone: text(input.timezone ?? read(input, 'timeZone', 'time_zone'), 100) || null,
       capacity: capacity ?? null,
       expires_at: expiresAt || null,
       refund_policy: text(read(input, 'refundPolicy', 'refund_policy'), 1600) || '',
@@ -204,10 +207,10 @@ function pricePayload(row: any) {
 export function commerceAvailability(row: any, now = Date.now()): string {
   const status = String(row?.status || 'active');
   if (!['active', 'sold_out'].includes(status)) return status;
+  const state = listingState(row?.content_type, row, now);
+  if (state !== 'active') return state;
   const expires = Date.parse(String(row?.expires_at || ''));
   if (Number.isFinite(expires) && expires <= now) return 'expired';
-  const end = Date.parse(String(row?.ends_at || ''));
-  if (['event', 'meetup', 'party'].includes(row?.content_type) && Number.isFinite(end) && end <= now) return 'ended';
   return status;
 }
 
@@ -220,7 +223,7 @@ export function publicCommercePayload(row: any, prices: any[], viewer?: any) {
   const viewerStatus = viewer?.entitlement_status || viewer?.purchase_status || null;
   return {
     id: String(row?.id || ''),
-    contentType: String(row?.content_type || ''),
+    contentType: listingType(String(row?.content_type || '')),
     fulfillmentType: String(row?.fulfillment_type || ''),
     paymentModel: String(row?.payment_model || 'free'),
     commerceClass: String(row?.commerce_class || 'outside_app'),

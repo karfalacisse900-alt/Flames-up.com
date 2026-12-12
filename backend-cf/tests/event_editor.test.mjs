@@ -64,8 +64,11 @@ test('composer respects the keyboard and exposes editable stamps, not just hidde
   assert.match(home, /\.fullScreenCover\(isPresented: \$isShowingCreatePost\)/);
   assert.doesNotMatch(home, /\.miraFullScreenOverlay\(isPresented: \$isShowingCreatePost/);
   assert.match(composer, /ToolbarItem\(placement: \.confirmationAction\)/);
-  assert.match(composer, /DatePicker\("Date and time", selection: \$draft\.eventDraft\.startsAt/);
-  assert.match(composer, /eventDraft\.validationError/);
+  assert.match(composer, /DatePicker\("Starts", selection: \$draft\.eventDraft\.startsAt/);
+  assert.match(composer, /DatePicker\("Ends", selection: \$draft\.eventDraft\.endsAt/);
+  assert.match(composer, /DatePicker\("Ends", selection: \$draft\.commerceDraft\.expiresAt/);
+  assert.doesNotMatch(composer, /Remove expiration/);
+  assert.match(composer, /eventDraft\.meetupValidationError/);
   assert.match(composer, /let eventInput = activityType != nil && isEventStamp \? eventDraft\.input : nil/);
   assert.match(composer, /event: eventInput,/);
   assert.match(composer, /CaptroCompositionTextView/);

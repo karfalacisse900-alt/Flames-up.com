@@ -1,8 +1,10 @@
 import { commerceAvailability } from './commerce.ts';
+import { listingSchedule, listingState, listingType } from './listing-lifecycle.ts';
+import { decimalProviderUnits } from './currency.ts';
 import { FeedCursorError, readFeedCursor, writeFeedCursor, type FeedCursor } from './feed-pagination.ts';
 
 type Source = 'activity' | 'business' | 'post';
-type Kind = 'club' | 'event' | 'meetup' | 'offer' | 'reservation' | 'business';
+type Kind = 'club' | 'meetup' | 'offer' | 'reservation' | 'business';
 type Query = (table: string, input: { select: string; filters: Record<string, string>; order?: string; limit: number }) => Promise<any[]>;
 type Input = { cursor?: string; city?: string; lat?: string; lon?: string; includePosts?: boolean };
 type Point = { latitude: number; longitude: number };
@@ -16,23 +18,23 @@ type Dependencies = {
 };
 
 const types: Record<string, Kind> = {
-  club: 'club', group: 'club', event: 'event', party: 'event', ticket: 'event', access_pass: 'event',
+  club: 'club', group: 'club', event: 'meetup', party: 'meetup', ticket: 'meetup', access_pass: 'meetup',
   meetup: 'meetup', offer: 'offer', deal: 'offer', booking: 'reservation', reservation: 'reservation',
 };
-const postTypes: Record<string, Kind> = { ...types, local_offer: 'offer', concert: 'event', show: 'event' };
+const postTypes: Record<string, Kind> = { ...types, local_offer: 'offer', concert: 'meetup', show: 'meetup' };
 const colors: Record<Kind, string> = {
-  club: 'sage', event: 'lilac', meetup: 'navy', offer: 'sky', reservation: 'lilac', business: 'sand',
+  club: 'sage', meetup: 'navy', offer: 'sky', reservation: 'lilac', business: 'sand',
 };
 const icons: Record<Kind, string> = {
-  club: 'people', event: 'calendar', meetup: 'people', offer: 'ticket', reservation: 'calendar', business: 'storefront',
+  club: 'people', meetup: 'people', offer: 'ticket', reservation: 'calendar', business: 'storefront',
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const listing = 'id,post_id,creator_id,creator_app_user_id,content_type,title,description,status,visibility,audience,city,starts_at,ends_at,expires_at,capacity,quantity_committed,created_at,payment_model,commerce_class,public_data,prices:app_prices(unit_amount,currency,billing_period,active)';
+const listing = 'id,post_id,creator_id,creator_app_user_id,content_type,title,description,status,visibility,audience,city,address,location_name,timezone,starts_at,ends_at,expires_at,capacity,quantity_committed,created_at,payment_model,commerce_class,public_data,prices:app_prices(unit_amount,currency,billing_period,active)';
 const businessListing = 'id,owner_id,name,category,paused,published,latitude,longitude,location_updated_at';
 const businessDetails = businessListing + ',pickup_address,hours,avatar_url,photos';
 const activityTypes = Object.keys(types);
 const postListing = 'id,legacy_post_id,user_id,app_user_id,post_type,title,content,status,visibility,metadata,created_at,listing:app_purchasables(),activity_object:app_post_objects(kind,public_data)';
-const legacyType = (row: any): string => postTypes[row.post_type] ? row.post_type : row.activity_object?.kind === 'event' ? 'event' : row.post_type;
+const legacyType = (row: any): string => listingType(postTypes[row.post_type] ? row.post_type : row.activity_object?.kind === 'event' ? 'event' : row.post_type);
 const tableBySource = { activity: 'app_purchasables', business: 'app_businesses', post: 'app_posts' };
 const timeBySource = { activity: 'created_at', business: 'location_updated_at', post: 'created_at' };
 const sourceRank = { activity: 2, business: 1, post: 0 };
@@ -93,7 +95,7 @@ function filtersFor(source: Source, cursor: FeedCursor, search: ReturnType<typeo
     if (search.city === 'new york') terms.push('or(' + newYorkNames.map(name => 'city.ilike.' + name).join(',') + ')');
     else if (search.city) filters.city = 'ilike.' + search.city;
     terms.push('or(expires_at.is.null,expires_at.gt.' + now + ')',
-      'or(content_type.not.in.(event,meetup,party),ends_at.is.null,ends_at.gt.' + now + ')');
+      'or(content_type.in.(club,group),ends_at.is.null,ends_at.gt.' + now + ')');
   } else if (source === 'post') {
     // Legacy structured records stay discoverable without creating or migrating
     // purchases. The anti-join prevents duplicate rows for newer listings.
@@ -150,11 +152,12 @@ function eligibility(candidate: Candidate, access: Access, deps: Dependencies, s
     || (post.metadata?.moderation_status && post.metadata.moderation_status !== 'approved')) return null;
   if (source === 'post') {
     const kind = postTypes[legacyType(row)];
-    const end = row.activity_object?.public_data?.endsAt ?? post.metadata?.creator_event?.endsAt;
-    if (!kind || (!includeEnded && end && Date.parse(end) <= now)
+    const schedule = row.activity_object?.public_data ?? post.metadata?.creator_event;
+    const status = listingState(legacyType(row), schedule, now);
+    if (!kind || status === 'incomplete' || (!includeEnded && status !== 'active')
       || (search.city && (post.metadata?.display_location_visibility !== 'public'
         || cityName(String(post.metadata?.display_city ?? '')) !== search.city))) return null;
-    return { kind, status: end && Date.parse(end) <= now ? 'ended' : 'active', name: row.title };
+    return { kind, status, name: row.title, schedule };
   }
   const kind = types[row.content_type];
   const status = commerceAvailability(row, now);
@@ -188,16 +191,23 @@ export async function teaNoteListings(deps: Dependencies, ids: string[], now = D
 }
 
 function listingCollection(row: any) {
-  if (row.payment_model !== 'paid') return {};
-  const timing = row.public_data?.organizerCollectionTime;
+  if (row.payment_model !== 'paid') return { paymentModel: 'free' };
   const prices = (Array.isArray(row.prices) ? row.prices : []).filter((p: any) => p.active === true);
-  if (row.commerce_class === 'outside_app' && typeof timing === 'string' && timing.trim() && prices.length &&
+  if (prices.length &&
       prices.every((p: any) => p.currency === prices[0].currency && p.billing_period === 'one_time' &&
         Number.isSafeInteger(p.unit_amount) && p.unit_amount > 0)) {
-    return { collectionPrice: Math.min(...prices.map((p: any) => p.unit_amount)), collectionCurrency: prices[0].currency,
+    return { paymentModel: 'paid', collectionPrice: Math.min(...prices.map((p: any) => p.unit_amount)), collectionCurrency: prices[0].currency,
       collectionFrom: prices.length > 1 };
   }
-  return { onlineUnavailable: true };
+  return { paymentModel: 'paid' };
+}
+
+function legacyCollection(schedule: any) {
+  if (!(Number(schedule?.price) > 0)) return { paymentModel: 'free' };
+  try {
+    return { paymentModel: 'paid', collectionPrice: decimalProviderUnits(String(schedule.price), schedule.currency, false),
+      collectionCurrency: schedule.currency };
+  } catch { return { paymentModel: 'paid' }; }
 }
 
 function item(candidate: Candidate, visible: NonNullable<ReturnType<typeof eligibility>>) {
@@ -206,7 +216,8 @@ function item(candidate: Candidate, visible: NonNullable<ReturnType<typeof eligi
     id: source + ':' + row.id, kind: visible.kind, name: visible.name, status: visible.status,
     color: colors[visible.kind], icon: icons[visible.kind], timestamp,
     destination: { source, id: row.id },
-    ...(source === 'activity' ? listingCollection(row) : {}),
+    ...(source === 'activity' ? { ...listingSchedule(row), ...listingCollection(row) } : {}),
+    ...(source === 'post' && 'schedule' in visible ? { ...listingSchedule(visible.schedule), ...legacyCollection(visible.schedule) } : {}),
     ...(source === 'post' ? { post: { id: row.legacy_post_id || row.id, title: row.title,
       content: row.content, post_type: legacyType(row), user_id: row.app_user_id } } : {}),
   };
@@ -260,14 +271,7 @@ export async function teaPage(deps: Dependencies, secret: string, viewer: string
         const row = candidate.row;
         const owner = access.owners.get(candidate.source === 'activity' ? row.creator_id : row.user_id || row.app_user_id);
         const post = access.posts.get(candidate.source === 'activity' ? row.post_id : row.id);
-        const schedule = row.activity_object?.public_data ?? post?.metadata?.creator_event;
-        const startsAt = row.starts_at ?? schedule?.startsAt ?? null;
-        const endsAt = row.ends_at ?? schedule?.endsAt ?? null;
-        const expiresAt = row.expires_at ?? schedule?.expiresAt ?? null;
-        const deadline = ['event', 'meetup'].includes(visible.kind) ? endsAt ?? startsAt : null;
-        if ((deadline && Date.parse(deadline) <= now) || (expiresAt && Date.parse(expiresAt) <= now)) continue;
         items.push(candidate.source === 'business' ? listing : Object.assign(listing, {
-          startsAt, endsAt, expiresAt,
           creatorID: owner?.id ?? null,
           creatorName: owner?.full_name || owner?.username || null,
           creatorPhoto: owner?.avatar_url || null,
@@ -293,7 +297,7 @@ async function linkedEvents(deps: Dependencies, club: any, now: number) {
     order: 'starts_at.asc.nullslast,id.asc', limit: ids.length,
   });
   const candidates: Candidate[] = rows
-    .filter(row => row.creator_id === club.creator_id && types[row.content_type] === 'event' && ids.includes(row.id))
+    .filter(row => row.creator_id === club.creator_id && types[row.content_type] === 'meetup' && ids.includes(row.id))
     .map(row => ({ source: 'activity', row, timestamp: row.created_at }));
   if (!candidates.length) return [];
   const access = await loadAccess(candidates, deps);
@@ -317,7 +321,7 @@ export async function teaDetail(deps: Dependencies, source: string, id: string, 
   if (!row) throw new TeaUnavailable();
   const candidate: Candidate = { row, source, timestamp: row[timeBySource[source]] };
   const access = await loadAccess([candidate], deps);
-  const visible = eligibility(candidate, access, deps, scope({}), now);
+  const visible = eligibility(candidate, access, deps, scope({}), now, true);
   if (!visible) throw new TeaUnavailable();
   if (source === 'business') {
     const { owner_id, ...business } = row;

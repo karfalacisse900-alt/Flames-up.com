@@ -12,6 +12,7 @@ import { creatorEventDetails, isEventPostType, validateCreatorEvent } from '../s
 import * as pagination from '../src/feed-pagination.ts';
 import * as homePosts from '../src/home-posts.ts';
 import { validateCommerceInput, publicCommercePayload } from '../src/commerce.ts';
+import * as listingLifecycle from '../src/listing-lifecycle.ts';
 import { teaPage } from '../src/tea.ts';
 
 // Run production handlers/mappers against isolated records. These are contract
@@ -89,7 +90,7 @@ function harness({ initial = [], following = [], blocked = [], insertFailure = f
   const normalizeMedia = (images, image) => [...new Set([...array(images), image].map(clean).filter(Boolean))];
   const bindings = {
     ...writing, ...pagination, ...homePosts, retiredPostInputError, orderPostMediaAssets, postSoundtrackLimit, rankVisibleFeedWindow,
-    validatedStampVariant, creatorEventDetails, isEventPostType, validateCreatorEvent,
+    validatedStampVariant, creatorEventDetails, isEventPostType, validateCreatorEvent, ...listingLifecycle,
     URL, Headers, Response, console: { warn() {}, error() {} },
     cleanText: clean, cleanMultilineText: clean, publicId: clean,
     parseJsonArray: array, parseJsonObject: object, safeMediaReference: clean,
@@ -137,6 +138,7 @@ function harness({ initial = [], following = [], blocked = [], insertFailure = f
     writeSupabasePrimaryPostPlace: async () => {}, recordAbuseSignals: async () => {},
     supabaseIncrementAppUserPostCount: async () => {},
     supabasePostCommentCount: async () => 0, supabasePostCommentCounts: async () => new Map(),
+    postAttendanceDetails: async (_, post) => ({ ...post.detail.event, goingCount: 0, isGoing: false }),
     supabaseRelatedInteractionUserIds: async (_, id) => [id, id === author.id ? author.supabase_user_id : viewer.supabase_user_id],
     supabaseBlockedUserIds: async () => new Set(blocked),
     supabaseUsersByAnyIds: async () => new Map([[author.id, author], [author.supabase_user_id, author], [viewer.id, viewer]]),
@@ -200,8 +202,44 @@ function harness({ initial = [], following = [], blocked = [], insertFailure = f
   return { ...routes, context, media, posts, queries, trace, purchasables, prices, memberships };
 }
 
+const schedule = { starts_at: '2098-06-11T15:00:00Z', ends_at: '2098-06-11T16:00:00Z',
+  time_zone: 'America/New_York', address: '90 Main St, Brooklyn, NY' };
+
+test('public profile and search suppress incomplete or ended legacy meetups, with original IDs intact for repair and old links', async () => {
+  const active = validateCreatorEvent(schedule);
+  const initial = [active, {...active, address:'NYC'}, {...active, startsAt:'2020-06-11T15:00:00Z', endsAt:'2020-06-11T16:00:00Z'}]
+    .map((creator_event, i) => ({ id:postId(i+100), legacy_post_id:postId(i+100), post_type:'event',
+      title:'Walking group', app_user_id:author.id, user_id:author.supabase_user_id, visibility:'public', status:'active',
+      metadata:{creator_event}, media:[{url:photo,type:'image'}] }));
+  const h = harness({initial});
+  const asViewer = h.context({viewerId:viewer.id});
+  for (const options of [{ownerId:author.id}, {search:'Walking group'}]) {
+    const visible = await h.read(asViewer, viewer.id, {...options, prefetchedRows: initial});
+    assert.equal(visible.length,1);
+    assert.equal(visible[0].id,initial[0].id);
+    assert.equal(visible[0].post_type,'meetup');
+  }
+  const own = await h.read(h.context(), author.id, {ownerId:author.id, prefetchedRows:initial});
+  assert.equal(own.length,3);
+  assert.equal(own[1].detail.event.creatorEditable,true);
+  const past = await h.details(h.context({viewerId:viewer.id,id:initial[2].id}));
+  assert.equal(past.value.id,initial[2].id);
+  assert.equal(past.value.detail.event.endsAt,initial[2].metadata.creator_event.endsAt);
+});
+
+test('retired event types, incomplete meetups and expired offers are rejected before a post is written', async () => {
+  for (const post_type of ['event', 'ticket', 'party', 'concert', 'show', 'access_pass', 'meetup', 'deal']) {
+    const h = harness();
+    const commerce = { ...schedule, content_type: post_type, address: 'NYC' };
+    if (post_type === 'deal') Object.assign(commerce, {starts_at: null, ends_at: '2020-01-02T00:00:00Z'});
+    const result = await h.publish(h.context({ body: { ...h.media(), post_type, title: 'Test', commerce } }));
+    assert.equal(result.status, 400);
+    assert.equal(h.posts.length, 0);
+  }
+});
+
 test('publication keeps canonical IDs while Home accepts only regular media and Details retains all listings', async () => {
-  for (const post_type of ['general', 'club', 'event', 'meetup', 'deal', 'group', 'offer', 'local_offer', 'ticket', 'booking', 'party', 'place', 'guide', 'travel']) {
+  for (const post_type of ['general', 'club', 'meetup', 'deal', 'group', 'offer', 'local_offer', 'booking', 'place', 'guide', 'travel']) {
     for (const kind of ['photo', 'video', 'carousel']) {
       const h = harness();
       let upload = h.media(kind === 'video' ? video : photo, 'approved', kind === 'video' ? 'video' : 'image');
@@ -210,6 +248,8 @@ test('publication keeps canonical IDs while Home accepts only regular media and 
         upload = Object.fromEntries(Object.keys(upload).map(key => [key, [...upload[key], ...second[key]]]));
       }
       const body = { ...upload, post_type, title: 'Trace fixture', content: 'Preserved caption', client_request_id: 'trace-request' };
+      if (post_type === 'meetup') body.event = schedule;
+      if (['deal', 'offer', 'local_offer', 'booking'].includes(post_type)) body.commerce = schedule;
       const published = await h.publish(h.context({ body }));
       assert.equal(published.status, 200);
       const id = published.value.id;
@@ -235,12 +275,47 @@ test('publication keeps canonical IDs while Home accepts only regular media and 
   }
 });
 
-test('free and paid Club, Event, Meetup and Deal use existing creation records, appear in Tea, and never enter any Home mode', async () => {
-  for (const [type, paid] of [['club',false],['club',true],['event',false],['meetup',false],['deal',false]]) {
+test('native Notes forms submit matching snake-case schedule fields without media or a checkout', async () => {
+  for (const type of ['meetup', 'deal']) {
+    const h = harness();
+    const isMeetup = type === 'meetup';
+    const body = {
+      post_type: type, visibility: 'public', title: 'Isolated ' + type,
+      content: 'Synthetic test', client_request_id: 'native-schedule-' + type,
+      ...(isMeetup ? { event: { ...schedule, venue_name: 'Library', city: 'Brooklyn', attendance_enabled: true } } : {}),
+      commerce: {
+        content_type: type, enabled: true, title: 'Isolated ' + type, description: 'Synthetic test',
+        timezone: schedule.time_zone, ends_at: schedule.ends_at,
+        ...(isMeetup ? { starts_at: schedule.starts_at, address: schedule.address, location_name: 'Library', city: 'Brooklyn' }
+          : { expires_at: schedule.ends_at }),
+        payment_model: isMeetup ? 'free' : 'paid', commerce_class: 'outside_app', currency: 'USD', audience: 'anyone',
+        pass_required: !isMeetup, prices: [{ label: 'General', unit_amount: isMeetup ? 0 : 1500 }],
+      },
+    };
+    if (isMeetup) {
+      const incomplete = structuredClone(body);
+      incomplete.event.address = incomplete.commerce.address = 'NYC';
+      assert.equal((await h.publish(h.context({ body: incomplete }))).status, 400);
+      assert.equal(h.posts.length, 0);
+    }
+    const result = await h.publish(h.context({ body }));
+    assert.equal(result.status, 200, JSON.stringify(result.value));
+    assert.equal((await h.publish(h.context({ body }))).value.idempotent_replay, true);
+    assert.equal(h.posts.length, 1);
+    assert.equal(h.purchasables.length, 1);
+    assert.equal(h.prices[0].unit_amount, isMeetup ? 0 : 1500);
+    assert.equal(h.purchasables[0].timezone, schedule.time_zone);
+    assert.equal(Date.parse(h.purchasables[0].ends_at), Date.parse(schedule.ends_at));
+    if (isMeetup) assert.equal(h.purchasables[0].address, schedule.address);
+  }
+});
+
+test('free and paid Club, Meetup and Deal use existing creation records, appear in Tea, and never enter any Home mode', async () => {
+  for (const [type, paid] of [['club',false],['club',true],['meetup',false],['deal',false],['deal',true]]) {
     const h = harness({ following: [author.id] });
     const body = { ...h.media(), post_type: type, title: 'Isolated ' + type, content: 'Existing activity form',
       client_request_id: 'create-' + type, display_city: 'New York', display_location_visibility: 'public',
-      commerce: { contentType: type, paymentModel: paid ? 'paid' : 'free', commerceClass: 'outside_app',
+      commerce: { ...(type === 'club' ? {} : schedule), contentType: type, paymentModel: paid ? 'paid' : 'free', commerceClass: 'outside_app',
         prices: [{ label: 'General', unitAmount: paid ? 500 : 0 }], currency: 'USD', audience: 'anyone' } };
     const published = await h.publish(h.context({ body }));
     assert.equal(published.status, 200, JSON.stringify(published.value));
@@ -254,7 +329,8 @@ test('free and paid Club, Event, Meetup and Deal use existing creation records, 
       assert.equal((mode ? home.value.posts : home.value).length, 0);
     }
     const deps = {
-      query: async table => table === 'app_purchasables' ? h.purchasables : [],
+      query: async table => table === 'app_purchasables'
+        ? h.purchasables.map(row => ({...row, prices:h.prices.filter(price => price.purchasable_id === row.id)})) : [],
       access: async () => ({ posts: new Map(h.posts.map(post => [post.id,post])),
         owners: new Map([[author.supabase_user_id, { ...author, is_private: false }]]), blocked: new Set() }),
       isActiveUser: () => true, commerce: async row => publicCommercePayload(row, h.prices),
@@ -262,6 +338,8 @@ test('free and paid Club, Event, Meetup and Deal use existing creation records, 
     const tea = await teaPage(deps, 'isolated-feed-fixture-not-a-live-key', viewer.id, {});
     assert.equal(tea.items.length, 1); assert.equal(tea.items[0].destination.id, h.purchasables[0].id);
     assert.equal(tea.items[0].kind, type === 'deal' ? 'offer' : type);
+    assert.equal(tea.items[0].paymentModel, paid ? 'paid' : 'free');
+    if (paid) assert.equal(tea.items[0].collectionPrice, 500);
     const replay = await h.publish(h.context({ body }));
     assert.equal(replay.value.id, published.value.id);
     assert.equal(h.posts.length, 1); assert.equal(h.purchasables.length, 1);

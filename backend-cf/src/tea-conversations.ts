@@ -135,8 +135,15 @@ export function mountTeaConversations(api: any, deps: Dependencies) {
       const rows = Array.isArray(value) ? value : [value];
       const listingIDs = rows.flatMap(row => row.primaryAction?.kind === 'listing' ? [listingKey(row.primaryAction)] : []);
       const listings = deps.listings ? await deps.listings(c, listingIDs) : new Map();
-      const decorated = rows.map(row => row.primaryAction?.kind === 'listing'
-        ? {...row,primaryAction:{...row.primaryAction,state:listings.get(listingKey(row.primaryAction))?.state ?? 'unavailable'}} : row);
+      const decorated = rows.map(row => {
+        if (row.primaryAction?.kind !== 'listing') return row;
+        const listing = listings.get(listingKey(row.primaryAction));
+        const state = listing?.state ?? 'unavailable';
+        // An authorized ended link needs only its type. Never include the
+        // venue or any other listing data for an unavailable destination.
+        const listingKind = state === 'ended' ? listing?.entry?.kind : undefined;
+        return {...row, primaryAction: {...row.primaryAction, state, listingKind}};
+      });
       const result = Array.isArray(value) ? decorated : decorated[0];
       return deps.authors ? deps.authors(c, result) : result;
     };

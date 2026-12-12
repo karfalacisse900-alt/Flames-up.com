@@ -30,7 +30,10 @@ test('legacy text has no Home card or empty Profile tile; stored records remain 
   assert.match(feed, /pageOffsets\[section\] = skip \+ loaded\.count/);
   assert.match(feed, /isLastVisible/);
   const profile = read('Screens/ProfileChatVerificationStudio.swift');
-  assert.equal((profile.match(/ForEach\(captroProfessionalMoments\(model.posts, user: model.user\)\)/g) || []).length, 2);
+  assert.match(profile, /ForEach\(captroProfessionalMoments\(model.posts, user: model.user\)\)/);
+  assert.match(profile, /ForEach\(captroProfessionalMoments\(model.posts, user: model.user, publicAt: discoveryTime\)\)/);
+  assert.match(profile, /pinned\.canDiscover\(at: discoveryTime\)/);
+  assert.match(profile, /\.task\(id: nextListingDeadline\)/);
   const moments = read('Models/CaptroProfessionalAccount.swift');
   assert.match(moments, /seen.insert\(post.id\).inserted && !post.isLegacyOrdinaryTextPost && !post.isProfilePlan/);
   assert.match(profile, /CaptroLegacyPostArchive\(posts: model.posts, api: model.api\)/);
@@ -63,8 +66,13 @@ test('Story asynchronous results and playback are owned by the selected stable i
   assert.match(story, /updateStory\(id: story\.id/);
   assert.match(story, /currentStory\?\.id == story\.id/);
   assert.match(story, /!storyPresentationPaused && scenePhase == \.active/);
-  assert.match(story, /guard shouldPlayCurrentStory, !isStorySoundMuted, resumeStoryAudioAfterInterruption/);
-  // A mute selected while a stream resolves must also gate its initial playback.
-  assert.match(story, /if shouldPlayCurrentStory && !isStorySoundMuted/);
-  assert.match(story, /videoMuted: story.hasAudio \|\| isStorySoundMuted/);
+  assert.match(story, /guard !Task\.isCancelled, currentStory\?\.id == story\.id, !isClosing else \{ audio\.stop\(\)/);
+  assert.match(story, /if currentStory\?\.id != id \{ stopStoryAudio\(\) \}/);
+  assert.match(story, /guard shouldPlayCurrentStory, !storyAudioInterrupted/);
+  // A mute selected while a stream resolves must apply before either clock starts.
+  assert.match(story, /player\.isMuted = isStorySoundMuted[\s\S]*?storyVideoSync\.bind[\s\S]*?photoClockID == story\.id/);
+  assert.match(story, /videoMuted: story\.suppressesOriginalAudio \|\| isStorySoundMuted/);
+  const composer = read('Screens/NotificationLibrarySearchCreateViews.swift').split('struct CreateStoryNativeView')[1];
+  assert.match(composer, /MIRAAudiusMusicPickerSheet[\s\S]*?isStory: true/);
+  assert.match(composer, /audioStartTime: music\?\.clipStart,\s*audioDuration: music\?\.clipDuration/);
 });

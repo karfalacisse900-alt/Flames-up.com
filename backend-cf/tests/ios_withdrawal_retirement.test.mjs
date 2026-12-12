@@ -25,7 +25,7 @@ test('shipping app sources cannot present or call the cash withdrawal and payout
   const retired = [
     /CaptroWithdrawView|CaptroPayoutOnboardingCoordinator|CaptroSellerIdentityCoordinator|\bquotePayout\b|\bwithdraw\s*\(/,
     /\/creator\/payouts\b|\/commerce\/payout-account\b|\/commerce\/seller-identity\b|\/rewards\/withdrawals\b/i,
-    /(?:Button|Label|NavigationLink|navigationTitle|accessibilityLabel)\s*\(\s*"\s*(?:withdraw|cash[ -]?out|confirm payout)(?:["\s])/i,
+    /(?:Button|Label|NavigationLink|navigationTitle|accessibilityLabel)\s*\(\s*"\s*(?:withdraw(?! invitation")|cash[ -]?out|confirm payout)(?:["\s])/i,
   ];
   const matches = sourceFiles.filter(path => {
     const source = readFileSync(path, 'utf8');
