@@ -22,7 +22,7 @@ public struct CaptroWelcomeReviewHost: View {
     Group {
       if session.isGuest {
         VStack(spacing: 20) {
-          Text("Guest session â€” no authenticated account").accessibilityIdentifier("welcome.guest.confirmed")
+          Text("Guest session , no authenticated account").accessibilityIdentifier("welcome.guest.confirmed")
           Button("Back to welcome") { session.exitGuestMode() }
         }
       } else { AuthNativeView(session: session, api: api) }

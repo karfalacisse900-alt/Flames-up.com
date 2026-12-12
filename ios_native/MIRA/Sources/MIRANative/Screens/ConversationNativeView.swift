@@ -372,7 +372,7 @@ final class ConversationNativeModel: ObservableObject {
         guard accepts(generation), !accessRevoked else { return }
         try await stageAttachment(data: data, types: item.supportedContentTypes)
       } catch {
-        if accepts(generation) { attachmentError = "Couldnâ€™t read the selected attachment. Choose it again." }
+        if accepts(generation) { attachmentError = "Couldn’t read the selected attachment. Choose it again." }
       }
     }
   }
@@ -398,7 +398,7 @@ final class ConversationNativeModel: ObservableObject {
     defer { isSubmittingDraft = false }
     for attachment in attachments {
       guard let data = await loadLocalRetryData(from: attachment.file), accepts(generation), !accessRevoked else {
-        if accepts(generation) { attachmentError = "Couldnâ€™t open this attachment. Remove it and choose it again." }
+        if accepts(generation) { attachmentError = "Couldn’t open this attachment. Remove it and choose it again." }
         return
       }
       let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -443,7 +443,7 @@ final class ConversationNativeModel: ObservableObject {
       localId = replacingLocalId
     } else {
       guard let localURL = await localStore.storeOutgoingMedia(data: data, fileName: fileName) else {
-        attachmentError = "Couldnâ€™t save this attachment for sending. Try again."
+        attachmentError = "Couldn’t save this attachment for sending. Try again."
         return false
       }
       guard accepts(generation), !accessRevoked else { return false }
@@ -944,7 +944,7 @@ public struct ConversationNativeView: View {
       headerControls
       if let notice = model.syncNotice {
         Button { Task { await model.retryRefresh() } } label: {
-          Text(notice.hasPrefix("Offline") ? notice : "Reconnectingâ€¦")
+          Text(notice.hasPrefix("Offline") ? notice : "Reconnecting…")
             .miraText(.metadata).foregroundStyle(MIRATheme.Color.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.vertical, 6)
@@ -1139,7 +1139,7 @@ public struct ConversationNativeView: View {
           )
         }
         if message.status == "failed" {
-          Text("Failed to send Â· long press to retry")
+          Text("Failed to send · long press to retry")
             .font(.caption2)
             .foregroundStyle(MIRATheme.Color.textError)
         }
@@ -1256,7 +1256,7 @@ public struct ConversationNativeView: View {
           ProgressView()
             .scaleEffect(0.75)
         }
-        Text(model.isLoadingOlder ? "Loading earlier messagesâ€¦" :
+        Text(model.isLoadingOlder ? "Loading earlier messages…" :
                (model.earlierLoadFailed ? "Retry loading earlier messages" : "Load earlier messages"))
           .font(.caption.weight(.semibold))
       }
@@ -1281,7 +1281,7 @@ public struct ConversationNativeView: View {
     case "sending":
       return message.uploadStatus == "uploading" ? "uploading" : "sending"
     case "failed":
-      return "failed Â· hold to retry"
+      return "failed · hold to retry"
     case "delivered":
       return "delivered"
     case "read":
@@ -1312,7 +1312,7 @@ public struct ConversationNativeView: View {
   private var composer: some View {
     VStack(alignment: .leading, spacing: 4) {
       if model.isPreparingAttachments || model.isUploading {
-        ProgressView(model.isPreparingAttachments ? "Preparing attachmentsâ€¦" : "Sendingâ€¦")
+        ProgressView(model.isPreparingAttachments ? "Preparing attachments…" : "Sending…")
           .font(.footnote).padding(.horizontal, 16)
       }
       if !model.attachments.isEmpty {
@@ -1367,7 +1367,7 @@ public struct ConversationNativeView: View {
         .buttonStyle(.plain).disabled(model.composerBusy)
         .accessibilityLabel("Add attachment")
 
-        TextField(model.isGroup ? "Message the clubâ€¦" : "Message", text: $model.draft, axis: .vertical)
+        TextField(model.isGroup ? "Message the club…" : "Message", text: $model.draft, axis: .vertical)
           .lineLimit(1...4).miraText(.body).foregroundStyle(MIRATheme.Color.textPrimary)
           .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
           .overlay { RoundedRectangle(cornerRadius: 22).stroke(ChatRoomPalette.hairline, lineWidth: 1) }

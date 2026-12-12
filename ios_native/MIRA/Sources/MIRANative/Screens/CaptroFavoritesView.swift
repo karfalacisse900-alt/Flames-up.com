@@ -55,7 +55,7 @@ struct CaptroFavoritePicker: View {
             guard let original else { return }; saving=true
             Task {
               if await store.organize(previous: original, collectionIDs: selected) { dismiss() }
-              else { error="Couldnâ€™t save your choices. Cancel or reload to try again." }
+              else { error="Couldn’t save your choices. Cancel or reload to try again." }
               saving=false
             }
           }.disabled(loading || saving || original == nil)
@@ -189,7 +189,7 @@ struct CaptroFavoritesView: View {
               }.disabled(loading)
             }
           } else {
-            emptyRow(collectionID == nil ? "Nothing saved yet. Tap a postâ€™s star to save it." : "No saved posts in this collection.")
+            emptyRow(collectionID == nil ? "Nothing saved yet. Tap a post’s star to save it." : "No saved posts in this collection.")
           }
         }
         .scrollTargetLayout()
