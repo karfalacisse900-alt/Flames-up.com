@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { Hono } from 'hono';
 import ts from 'typescript';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -33,6 +34,51 @@ function run(code, bindings = {}, name = 'handler') {
     ...bindings,
   });
 }
+test('old Meet app routes return a non-cacheable 404 without reading profiles, invitations or chats', async () => {
+  const api = new Hono();
+  const routes = ast.statements.filter(n => ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) &&
+    n.expression.expression.getText(ast) === 'api.all' && n.expression.arguments[1]?.getText(ast) === 'retiredMeet');
+  run([fn('retiredMeet'), ...routes.map(n => n.getText(ast))].join('\n'), { api }, 'api');
+  api.all('*', c => c.text('Other route'));
+  for (const [method, path] of [['GET','/meet'], ['GET','/meet?version=2'], ['PUT','/meet/profile'],
+    ['POST','/meet/invitations'], ['POST','/meet/invitations/old'], ['GET','/meet/invitations/old/chat']]) {
+    const response = await api.request(path, { method });
+    assert.equal(response.status, 404);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    const body = await response.json();
+    assert.equal(body.code, 'MEET_RETIRED');
+    assert.deepEqual(Object.keys(body).sort(), ['code','detail']);
+  }
+  for (const path of ['/meetups', '/conversations', '/tea/conversations']) {
+    assert.equal(await (await api.request(path)).text(), 'Other route');
+  }
+});
+
+test('retired Meet photo and video contexts stop before upload allocation, other contexts continue', async () => {
+  for (const path of ['/media/upload-intent', '/upload/image-direct', '/upload/video-direct']) {
+    let checks = 0;
+    const post = run([fn('retiredMeet'), fn('isMeetUpload'), handler('post', path)].join('\n'), {
+      getUserId: () => 'synthetic', requireSupabasePrimaryDatabase: () => null,
+      rejectLargeRequest: () => null, enforceRateLimit: () => null,
+      validatePrePublishUploadInput: () => { checks++; return { ok:false, status:400 }; },
+      cloudflareAccountId: () => { checks++; return ''; },
+      cloudflareStreamToken: () => '', cloudflareImagesToken: () => '',
+    });
+    const request = body => post({ req: {json: async () => body}, header() {}, json: (data, status) => ({data, status}) });
+    for (const body of [{upload_context:'meet'}, {uploadContext:'Meet'}, {upload_context:'meet_profile'},
+      {upload_context:'story',uploadContext:'meet'}]) {
+      const result = await request(body);
+      assert.equal(result.status,404);
+      assert.equal(result.data.code,'MEET_RETIRED');
+    }
+    assert.equal(checks, 0);
+    for (const context of ['meetup', 'story', 'home_post', undefined]) {
+      await request({upload_context:context});
+    }
+    assert.equal(checks,4);
+  }
+});
+
 test('Story create and read preserve selected audio for eligible viewers only', async () => {
   // Use the real handlers and serializers with disposable in-memory rows. No provider calls.
   const rows = [];

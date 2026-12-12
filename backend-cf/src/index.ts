@@ -54,7 +54,6 @@ import { bindVoiceAttachment, classifyOpenAIServiceFailure, createVoiceRoutes, i
 import { retiredPostInputError, retiredFeatureCode } from './retired-posting';
 import { rankVisibleFeedWindow } from './feed-relevance';
 import { homePostFilters, homePostRelations, isRegularHomePost } from './home-posts';
-import { mountMeet } from './meet';
 import { uncroppedHostedImageVariant } from './image-delivery';
 import { FeedCursorError, readFeedCursor, writeFeedCursor, feedBoundary, feedKeysetFilters, feedKeysetOrder } from './feed-pagination';
 
@@ -321,6 +320,18 @@ api.use('*', securityHeaders);
 const retiredFeature = (feature: string) => (c: any) => c.json({
   detail: `${feature} has been removed from Captro.`,
 }, 410);
+
+// Older iOS clients discard cached Meet profiles and invitations on a 404.
+function retiredMeet(c: any) {
+  c.header('Cache-Control', 'private, no-store');
+  return c.json({ code: 'MEET_RETIRED', detail: 'Meet is no longer available. Existing chats are still in Messages.' }, 404);
+}
+function isMeetUpload(body: any) {
+  return [body?.upload_context, body?.uploadContext].some(value =>
+    typeof value === 'string' && /^meet(?:[_-]profile)?$/i.test(value.trim()));
+}
+api.all('/meet', retiredMeet);
+api.all('/meet/*', retiredMeet);
 
 api.all('/publisher/*', retiredFeature('Publisher tools'));
 api.all('/admin/publisher-applications', retiredFeature('Publisher applications'));
@@ -18942,32 +18953,6 @@ async function supabaseGroupMessageRows(c: any, groupId: string, input: { limit:
   return Promise.all(ordered.map((row) => messagePayload(c, supabaseMessageToLegacy(row))));
 }
 
-mountMeet(api, {
-  auth: authMiddleware,
-  viewer: async c => {
-    const user = await getSupabaseAppUserRowByAnyId(c, getUserId(c));
-    return user && supabaseUserStatus(user) === 'active' ? user.id : '';
-  },
-  blocked: supabaseBlockedUserIds,
-  rpc: supabaseAdminRpc,
-  limit: async (c, write, invite) => {
-    const actor = getUserId(c);
-    return (write && rejectLargeRequest(c, 8_000)) ||
-      await enforceRateLimit(c, write ? 'meet_write' : 'meet_read', actor, write ? 15 : 100, 60) ||
-      (invite ? await enforceRateLimit(c, 'meet_invite_daily', actor, 20, 86400) : null);
-  },
-  restriction: (c, type) => enforceUserRestriction(c, getUserId(c), type),
-  screen: (c, text) => screenTeaWrite(c, text, 'meet_invitation', async (value, surface) => {
-    const result = await screenCaptroText(c.env, value, { surface });
-    if (result !== 'unavailable') return result;
-    return screenStoryWithWorkersAI(c.env.AI, value, c.env.AI_TEXT_MODERATION_MODEL || '@cf/meta/llama-guard-3-8b', () => {});
-  }),
-  image: (c, media) => {
-    const url = safeMediaReference(media);
-    return !url || isVideoMediaUrl(url) ? '' : feedDeliveryUrl(url, 'image', c.env.CLOUDFLARE_IMAGES_FEED_VARIANT || '', c.env);
-  },
-});
-
 api.get('/conversations', authMiddleware, async (c) => {
   const userId = getUserId(c);
   const supabaseRequired = requireSupabasePrimaryDatabase(c, 'conversations_read');
@@ -19986,6 +19971,7 @@ api.post('/media/upload-intent', authMiddleware, async (c) => {
   if (dailyLimited) return dailyLimited;
 
   const body: any = await c.req.json().catch(() => ({}));
+  if (isMeetUpload(body)) return retiredMeet(c);
   const validation = validatePrePublishUploadInput(c.env, body);
   if (!validation.ok) return c.json({ detail: validation.detail, code: validation.code }, validation.status as any);
 
@@ -20268,12 +20254,15 @@ api.post('/upload/image-direct', authMiddleware, async (c) => {
   if (limited) return limited;
   const dailyLimited = await enforceRateLimit(c, 'upload_image_direct_daily', userId, 250, 86400);
   if (dailyLimited) return dailyLimited;
+  const bodyTooLarge = rejectLargeRequest(c, 24_000);
+  if (bodyTooLarge) return bodyTooLarge;
+  const body: any = await c.req.json().catch(() => ({}));
+  if (isMeetUpload(body)) return retiredMeet(c);
   const accountId = cloudflareAccountId(c.env);
   const token = cloudflareImagesToken(c.env);
   if (!accountId || !token) {
     return c.json({ detail: 'Image upload is not configured.' }, 503);
   }
-  const body: any = await c.req.json().catch(() => ({}));
   const filename = cleanText(body.filename || body.file_name || 'captro-upload.jpg', 180);
   const mimeType = normalizedContentType(body.mime_type || body.mimeType || 'image/jpeg');
   if (mimeType && (!ALLOWED_IMAGE_TYPES.has(mimeType) || !extensionAllowed(filename, ALLOWED_IMAGE_EXTENSIONS))) {
@@ -20331,6 +20320,10 @@ api.post('/upload/video-direct', authMiddleware, async (c) => {
   if (limited) return limited;
   const dailyLimited = await enforceRateLimit(c, 'upload_video_direct_daily', userId, 100, 86400);
   if (dailyLimited) return dailyLimited;
+  const bodyTooLarge = rejectLargeRequest(c, 24_000);
+  if (bodyTooLarge) return bodyTooLarge;
+  const body: any = await c.req.json().catch(() => ({}));
+  if (isMeetUpload(body)) return retiredMeet(c);
   const accountId = cloudflareAccountId(c.env);
   const token = cloudflareStreamToken(c.env);
   if (!accountId || !token) {
