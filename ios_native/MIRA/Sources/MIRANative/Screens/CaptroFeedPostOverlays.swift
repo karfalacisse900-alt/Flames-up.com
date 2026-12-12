@@ -22,12 +22,11 @@ enum CaptroStampKind: String, Identifiable {
     .social,
     .club,
     .meetup,
-    .event,
     .deal,
   ]
 
   var id: String { rawValue }
-  var backendPostType: String { rawValue }
+  var backendPostType: String { self == .event ? "meetup" : rawValue }
 
   var displayName: String {
     switch self {
@@ -36,7 +35,7 @@ enum CaptroStampKind: String, Identifiable {
     case .club: return "Club"
     case .group: return "Group"
     case .meetup: return "Meetup"
-    case .event: return "Event"
+    case .event: return "Meetup"
     case .party: return "Party"
     case .ticket: return "Ticket / Pass"
     case .booking: return "Booking"
@@ -67,7 +66,7 @@ enum CaptroStampKind: String, Identifiable {
     case .club: return "club"
     case .group: return "group"
     case .meetup: return "meetup"
-    case .event: return "event"
+    case .event: return "meetup"
     case .party: return "party"
     case .ticket: return "ticket"
     case .booking: return "booking"
@@ -173,7 +172,7 @@ extension MIRAPost {
     case "club": return .club
     case "group", "access", "group_access": return .group
     case "meetup": return .meetup
-    case "event", "concert", "show": return .event
+    case "event", "concert", "show": return .meetup
     case "party": return .party
     case "ticket", "access_pass": return detail?.travel == nil ? .ticket : .travel
     case "booking", "reservation": return .booking

@@ -38,7 +38,7 @@ struct CaptroCommerceEditorFields: View {
                 set: { draft.organizerCollectionTime = String($0.prefix(180)) }
               ))
             } else {
-              Text("Online payments aren’t available yet.")
+              Text("Pay in person")
                 .font(.system(size: 12))
                 .foregroundStyle(MIRATheme.Color.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

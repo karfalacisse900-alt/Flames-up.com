@@ -116,7 +116,7 @@ struct CaptroPostDetailSections: View {
       CaptroEventTicketSection(post: post, ticket: model.privateObject?.ticket, api: model.api)
       if model.canEditEvent {
         Button(action: onEditEvent) {
-          Label("Edit event", systemImage: "square.and.pencil")
+          Label("Edit meetup", systemImage: "square.and.pencil")
             .font(.system(size: 14, weight: .semibold))
             .frame(minHeight: 44)
         }.buttonStyle(.plain)
@@ -130,6 +130,24 @@ struct CaptroPostDetailSections: View {
         }
       }
 
+      let deadline = post.detail?.event?.endsAt.flatMap(captroTeaDate)
+      if let event = post.detail?.event {
+        if let address = event.address, let url = CaptroListingTime.directions(address: address, city: event.city) {
+          Link("Get directions", destination: url).frame(minHeight: 44)
+        }
+      }
+      TimelineView(.explicit([Date()] + [deadline].compactMap { $0 }.filter { $0 > Date() })) { _ in
+        if let deadline, deadline <= Date() {
+          Text("This meetup has ended").font(.subheadline.weight(.semibold))
+        } else if deadline != nil {
+          attendanceButton
+        }
+      }
+    }
+    .padding(16)
+  }
+
+  private var attendanceButton: some View {
       Button {
         Task { await model.toggleAttendance() }
       } label: {
@@ -150,8 +168,6 @@ struct CaptroPostDetailSections: View {
       .buttonStyle(.plain)
       .disabled(!attendanceEnabled || model.isUpdatingAttendance)
       .accessibilityLabel(attendanceTitle)
-    }
-    .padding(16)
   }
 
   private var attendanceEnabled: Bool { post.detail?.event?.attendanceEnabled == true }

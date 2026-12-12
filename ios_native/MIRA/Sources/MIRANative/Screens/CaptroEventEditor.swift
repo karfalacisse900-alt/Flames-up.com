@@ -6,10 +6,10 @@ struct CaptroEventEditorFields: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      Toggle("Date and time", isOn: $draft.hasSchedule)
+      Toggle("Start time", isOn: $draft.hasSchedule).disabled(draft.hasSchedule)
       if draft.hasSchedule {
         DatePicker("Starts", selection: $draft.startsAt, displayedComponents: [.date, .hourAndMinute])
-        Toggle("End time", isOn: $draft.hasEndTime)
+        Toggle("End time", isOn: $draft.hasEndTime).disabled(draft.hasEndTime)
         if draft.hasEndTime {
           DatePicker("Ends", selection: $draft.endsAt, displayedComponents: [.date, .hourAndMinute])
         }
@@ -39,7 +39,7 @@ struct CaptroEventEditorFields: View {
         }
         Toggle("Allow people to join", isOn: $draft.attendanceEnabled)
       }
-      if let error = draft.validationError {
+      if let error = draft.meetupValidationError {
         Text(error).font(.system(size: 13)).foregroundStyle(MIRATheme.Color.textMuted)
       }
     }
@@ -80,7 +80,7 @@ struct CaptroEventEditSheet: View {
       }
       .scrollDismissesKeyboard(.interactively)
       .background(MIRATheme.Color.surface)
-      .navigationTitle("Edit event")
+      .navigationTitle("Edit meetup")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(isSaving) }
@@ -90,9 +90,9 @@ struct CaptroEventEditSheet: View {
               isSaving = true
               defer { isSaving = false }
               do { try await model.updateEvent(draft.input); dismiss() }
-              catch { self.error = "Couldn't save event details. Your edits are still here. Please try again." }
+              catch { self.error = "Couldn't save meetup details. Your edits are still here. Please try again." }
             }
-          }.disabled(isSaving || draft.validationError != nil)
+          }.disabled(isSaving || draft.meetupValidationError != nil)
         }
       }
     }

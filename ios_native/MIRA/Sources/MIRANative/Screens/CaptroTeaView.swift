@@ -17,11 +17,16 @@ struct CaptroTeaEntry: Codable, Hashable, Identifiable {
   var collectionCurrency: String?
   var collectionFrom: Bool?
   var onlineUnavailable: Bool?
+  var timeZone: String?
+  var locationName: String?
+  var address: String?
+  var paymentModel: String?
   var paymentLabel: String? {
-    if let collectionPrice, let collectionCurrency {
+    if let collectionPrice, collectionPrice > 0, let collectionCurrency {
       return (collectionFrom == true ? "From " : "") + CaptroMoney.format(minorUnits: collectionPrice, currency: collectionCurrency) + " · Pay in person"
     }
-    return onlineUnavailable == true ? "Online payments aren’t available yet." : nil
+    if onlineUnavailable == true || paymentModel == "paid" { return "Pay in person" }
+    return paymentModel == "free" || collectionPrice == 0 ? "Free" : nil
   }
   var creatorID: String? = nil
   var creatorName: String? = nil
@@ -31,9 +36,15 @@ struct CaptroTeaEntry: Codable, Hashable, Identifiable {
   var endsAt: String? = nil
   var expiresAt: String? = nil
   var discoveryDeadline: Date? {
-    let expiry = expiresAt.flatMap(captroTeaDate)
-    let end = ["event", "meetup"].contains(kind) ? (endsAt ?? startsAt).flatMap(captroTeaDate) : nil
-    return [expiry, end].compactMap { $0 }.min()
+    CaptroListingTime.deadline(kind: kind, end: endsAt, expiry: expiresAt)
+  }
+  func discoverable(at now: Date) -> Bool {
+    if ["event", "meetup"].contains(kind) {
+      guard let start = startsAt.flatMap(captroTeaDate), let end = discoveryDeadline, end > start,
+            !(address ?? "").isEmpty else { return false }
+    }
+    if ["offer", "deal"].contains(kind), discoveryDeadline == nil { return false }
+    return (discoveryDeadline ?? .distantFuture) > now && !["expired", "ended"].contains(status)
   }
   let icon: String?
   let destination: CaptroTeaDestination
@@ -42,9 +53,9 @@ struct CaptroTeaEntry: Codable, Hashable, Identifiable {
   var typeLabel: String {
     switch kind {
     case "club": return "Club"
-    case "event": return "Event"
+    case "event": return "Meetup"
     case "meetup": return "Meetup"
-    case "offer": return "Offer"
+    case "offer", "deal": return "Deal"
     case "reservation": return "Reservation"
     default: return "Business"
     }
@@ -148,11 +159,16 @@ enum CaptroTeaPalette: String {
     _receivedAt = State(initialValue: cached?.receivedAt)
   }
 
+  @State private var discoveryDate = Date()
+  private var nextExpiry: Date? {
+    guard section == "Activities", isActive else { return nil }
+    return entries.compactMap(\.discoveryDeadline).filter { $0 > discoveryDate }.min()
+  }
+
   private var discoveryEntries: [CaptroTeaEntry] {
     entries.filter { entry in
-      guard entry.destination.source != "business" else { return false }
+      guard entry.destination.source != "business", entry.discoverable(at: max(discoveryDate, Date())) else { return false }
       if filter == "Clubs" { return entry.kind == "club" }
-      if filter == "Events" { return ["event", "meetup"].contains(entry.kind) }
       return true
     }
   }
@@ -177,7 +193,13 @@ enum CaptroTeaPalette: String {
           onCreated: { createdActivity = $0 }, onClose: { creatingActivity = nil })
       }
       .task(id: api.presentationScope) { await restoreReadingPosition() }
+      .task(id: nextExpiry) {
+        guard let nextExpiry else { return }
+        try? await Task.sleep(for: .seconds(max(0, nextExpiry.timeIntervalSinceNow)))
+        if !Task.isCancelled { discoveryDate = Date() }
+      }
       .onChange(of: listScenePhase) { _, phase in
+        if phase == .active { discoveryDate = Date() }
         if phase != .active { saveReadingPosition() }
       }
       .onChange(of: isActive) { _, active in if !active { saveReadingPosition() } }
@@ -197,7 +219,7 @@ enum CaptroTeaPalette: String {
   }
 
   private var activityTypePicker: some View {
-    CaptroActivityTypePicker(api: api, includesNotes: section == "Conversations") { kind in
+    CaptroActivityTypePicker(api: api, includesNotes: section != "Activities") { kind in
       if let kind { pendingActivity = kind } else { pendingNote = true }
       choosingActivity = false
     }
@@ -259,9 +281,9 @@ enum CaptroTeaPalette: String {
           ScrollView(.horizontal, showsIndicators: false) { filterTabs(expanded: false) }
         }
         MIRAHairline(color: CaptroTeaStyle.separator)
-        if section != "Conversations" {
+        if section == "Activities" {
         HStack {
-          Text("Clubs & Events")
+          Text("Activities")
             .font(.caption).foregroundStyle(.secondary)
           Spacer()
           if filter != "Activities" {
@@ -272,6 +294,10 @@ enum CaptroTeaPalette: String {
         }
         ZStack {
           activityList
+          if filter == "Meet" {
+            CaptroMeetView(api: api, viewerID: viewerID, active: isActive, signIn: signIn)
+              .id(api.presentationScope)
+          }
       CaptroTeaConversationsList(api: api, active: isActive && path.isEmpty && section == "Conversations", viewerID: viewerID, signIn: signIn, created: created,
         activities: entries, activityCursor: cursor, activitiesLoaded: didLoad,
         activityError: error, loadActivities: { reset in await load(reset: reset) },
@@ -298,7 +324,7 @@ enum CaptroTeaPalette: String {
 
   private func filterTabs(expanded: Bool) -> some View {
     HStack(spacing: 0) {
-      ForEach(["All", "Clubs", "Events"], id: \.self) { item in
+      ForEach(["All", "Clubs", "Meet"], id: \.self) { item in
         Button { selectFilter(item) } label: {
           Text(item).font(.system(size: filterSize, weight: filter == item ? .semibold : .regular))
             .foregroundStyle(filter == item ? CaptroTeaStyle.accent : MIRATheme.Color.textPrimary)
@@ -319,7 +345,7 @@ enum CaptroTeaPalette: String {
       List {
         // Keep the inactive list mounted for scroll restoration, but do not
         // expose its initial loading/error status while conversations are shown.
-        if section == "Clubs & Events", discoveryEntries.isEmpty {
+        if section == "Activities", discoveryEntries.isEmpty {
           if loading || (!didLoad && error == nil) {
             listRow { ProgressView("Loading Tea").frame(maxWidth: .infinity).padding(.vertical, 16) }
           } else if let error {
@@ -342,7 +368,7 @@ enum CaptroTeaPalette: String {
           listRow {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
               .accessibilityLabel("Loading more activities")
-              .task(id: cursor + section + queryKey) { if section == "Clubs & Events" { await load(reset: false) } }
+              .task(id: cursor + section + queryKey) { if section == "Activities" { await load(reset: false) } }
           }
         } else if !discoveryEntries.isEmpty, let error {
           listRow { status(message: error, button: "Retry") { Task { await load(reset: cursor == nil) } } }
@@ -356,18 +382,18 @@ enum CaptroTeaPalette: String {
       .onAppear {
         api.teaDetails.listViewport.select(activityViewportKey)
         api.teaDetails.listViewport.updateOrder(discoveryEntries.map(\.id))
-        api.teaDetails.listViewport.setActive(section == "Clubs & Events")
+        api.teaDetails.listViewport.setActive(section == "Activities")
       }
       .onDisappear { api.teaDetails.listViewport.setActive(false) }
-      .onChange(of: section) { _, section in api.teaDetails.listViewport.setActive(section == "Clubs & Events") }
+      .onChange(of: section) { _, section in api.teaDetails.listViewport.setActive(section == "Activities") }
       .onChange(of: entries) { _, _ in api.teaDetails.listViewport.updateOrder(discoveryEntries.map(\.id)) }
       .onChange(of: activityViewportKey) { _, key in
         api.teaDetails.listViewport.select(key)
         api.teaDetails.listViewport.updateOrder(discoveryEntries.map(\.id))
       }
-      .opacity(section == "Clubs & Events" ? 1 : 0)
-      .allowsHitTesting(section == "Clubs & Events")
-      .accessibilityHidden(section != "Clubs & Events")
+      .opacity(section == "Activities" ? 1 : 0)
+      .allowsHitTesting(section == "Activities")
+      .accessibilityHidden(section != "Activities")
   }
 
   private var postButton: some View {
@@ -375,16 +401,16 @@ enum CaptroTeaPalette: String {
       if viewerID == nil { signIn() }
       else { choosingActivity = true }
     } label: {
-      Text(section == "Conversations" ? "Post" : "Create").font(.subheadline.weight(.semibold))
+      Text(section != "Activities" ? "Post" : "Create").font(.subheadline.weight(.semibold))
         .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
-      .accessibilityLabel(section == "Conversations" ? "Post to Notes" : "Create activity")
+      .accessibilityLabel(section != "Activities" ? "Post to Notes" : "Create activity")
       .accessibilityIdentifier(section == "Conversations" ? "tea.compose" : "tea.createActivity")
       .foregroundStyle(CaptroTeaStyle.accent)
   }
   private func showAllActivities() {
-    filter = "Activities"; section = "Clubs & Events"
+    filter = "Activities"; section = "Activities"
   }
   private func finishActivityCreation() {
     guard let post = createdActivity else { return }
@@ -407,7 +433,7 @@ enum CaptroTeaPalette: String {
     guard restoredScope == api.presentationScope else { return }
     let scope = MIRALocalJSONCache.currentScopeIdentifier
     let all = section == "Conversations"
-    let anchor = all ? api.teaConversations.listViewport.savedAnchor(for: "tea-list")
+    let anchor = filter == "Meet" ? nil : all ? api.teaConversations.listViewport.savedAnchor(for: "tea-list")
                      : api.teaDetails.listViewport.savedAnchor(for: activityViewportKey)
     let position = ReadingPosition(filter: filter,
       mixedOrder: api.teaConversations.notesList().discovery.committed, anchor: anchor)
@@ -422,13 +448,13 @@ enum CaptroTeaPalette: String {
     guard !Task.isCancelled, owner == api.presentationScope else { return }
     restoredScope = owner
     guard path.isEmpty, filter == "All", let saved,
-          ["All", "Clubs", "Events", "Activities"].contains(saved.filter) else { return }
+          ["All", "Clubs", "Meet", "Activities"].contains(saved.filter) else { return }
     filter = saved.filter
-    section = filter == "All" ? "Conversations" : "Clubs & Events"
+    section = filter == "All" ? "Conversations" : filter == "Meet" ? "Meet" : "Activities"
     let model = api.teaConversations.notesList()
     model.discovery.restore(saved.mixedOrder)
     model.objectWillChange.send()
-    if let anchor = saved.anchor {
+    if filter != "Meet", let anchor = saved.anchor {
       if filter == "All" { api.teaConversations.listViewport.restoreSavedAnchor(anchor, for: "tea-list") }
       else { api.teaDetails.listViewport.restoreSavedAnchor(anchor, for: activityViewportKey) }
     }
@@ -436,7 +462,7 @@ enum CaptroTeaPalette: String {
 
   private func selectFilter(_ item: String) {
     filter = item
-    section = item == "All" ? "Conversations" : "Clubs & Events"
+    section = item == "All" ? "Conversations" : item == "Meet" ? "Meet" : "Activities"
   }
 
 
@@ -560,7 +586,7 @@ private struct CaptroActivityTypePicker: View {
       do {
         let capabilities: CaptroCreationCapabilities = try await api.getFresh("/posts/creation-capabilities")
         guard !Task.isCancelled, owner == api.presentationScope else { return }
-        activityChoices = [.club, .deal, .event, .meetup].filter { capabilities.structuredTypes.contains($0.backendPostType) }
+        activityChoices = [.club, .deal, .meetup].filter { capabilities.structuredTypes.contains($0.backendPostType) }
       } catch {
         guard !Task.isCancelled, owner == api.presentationScope else { return }
         loadError = (error as? MIRAAPIError)?.errorDescription ?? "Couldn’t check creation access. Try again."
@@ -572,7 +598,6 @@ private struct CaptroActivityTypePicker: View {
     switch kind {
     case .club: return "Create a Club"
     case .deal: return "Post a Deal"
-    case .event: return "Create an Event"
     case .meetup: return "Host a Meetup"
     default: return kind.displayName
     }
@@ -659,6 +684,10 @@ struct CaptroTeaDetailView: View {
     item.creatorName = item.creatorName ?? entry.creatorName
     item.creatorPhoto = item.creatorPhoto ?? entry.creatorPhoto
     item.startsAt = detail.commerce?.startsAt ?? item.startsAt ?? entry.startsAt
+    item.endsAt = detail.commerce?.endsAt ?? item.endsAt ?? entry.endsAt
+    item.address = detail.commerce?.address ?? item.address ?? entry.address
+    item.timeZone = detail.commerce?.timeZone ?? item.timeZone ?? entry.timeZone
+    item.locationName = detail.commerce?.locationName ?? item.locationName ?? entry.locationName
     item.expiresAt = detail.commerce?.expiresAt ?? item.expiresAt ?? entry.expiresAt
     if let description = detail.commerce?.description, !description.isEmpty {
       item.summary = description
@@ -704,21 +733,24 @@ struct CaptroTeaDetailView: View {
         } else if let commerceModel {
           TeaActivityContent(entry: displayedEntry, model: commerceModel, verified: verified, viewerID: viewerID, signIn: signIn)
           if verified, let events = detail?.linkedEvents, !events.isEmpty {
-            Text("Club events").font(.headline).accessibilityAddTraits(.isHeader)
-            ForEach(events) { event in
+            TimelineView(.explicit([Date()] + events.compactMap(\.discoveryDeadline).filter { $0 > Date() }.sorted())) { _ in
+              let current = events.filter { $0.discoverable(at: Date()) }
+              if !current.isEmpty { Text("Club meetups").font(.headline).accessibilityAddTraits(.isHeader) }
+              ForEach(current) { event in
               NavigationLink(value: event) { CaptroTeaRow(entry: event) }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("tea.linked." + event.id)
+              }
             }
           }
         } else {
           let info = displayedEntry
           TeaEntityCard(entry: info, location: detail?.commerce?.city, showsStatus: false)
-          if let date = (info.startsAt ?? info.expiresAt).flatMap(captroTeaDate) {
-            TeaFact(symbol: "calendar", value: date.formatted(date: .abbreviated, time: .shortened), palette: .lilac)
+          if let date = CaptroListingTime.label(start: info.startsAt, end: info.endsAt ?? info.expiresAt, zone: info.timeZone) {
+            TeaFact(symbol: "calendar", value: date, palette: .lilac)
           }
           if let label = info.paymentLabel { TeaFact(symbol: "ticket", value: label, palette: .sand) }
-          if let location = detail?.commerce?.address ?? detail?.commerce?.locationName {
+          if let location = info.address ?? info.locationName {
             TeaFact(symbol: "location", value: location, palette: .sky)
           }
         }
@@ -809,12 +841,8 @@ private struct TeaActivityContent: View {
       if let schedule = commerce.scheduleLabel {
         TeaFact(symbol: "calendar", value: schedule, palette: .lilac)
       }
-      if commerce.paymentModel == "free" {
-        TeaFact(symbol: "ticket", value: "Free", palette: .sand)
-      } else if let price = commerce.resolvedLowestPrice, let terms = price.stampPrice {
-        let amount = ["one_time", "one-time", "once"].contains(price.billingPeriod) ? price.money : terms
-        let label = commerce.prices.count > 1 ? "From \(amount)" : (entry.kind == "event" ? "\(amount) Entry" : amount)
-        TeaFact(symbol: "ticket", value: commerce.collectionTime == nil ? label : (commerce.listingPrice ?? label), palette: .sand)
+      if let label = commerce.listingPrice {
+        TeaFact(symbol: "ticket", value: label, palette: .sand)
       }
       if verified && commerce.joinedCount > 0 && ["event", "meetup", "club"].contains(entry.kind) {
         TeaFact(symbol: "person.3.fill", value: "\(commerce.joinedCount.formatted()) \(entry.kind == "club" ? "joined" : "going")", palette: .sky)
@@ -822,29 +850,27 @@ private struct TeaActivityContent: View {
       if verified, let remaining = commerce.remaining {
         TeaFact(symbol: "number", value: remaining == 0 ? "Sold out" : "\(remaining) spots left", palette: .sage)
       }
-      if let location = commerce.address ?? commerce.locationName, !location.isEmpty {
-        Button {
-          let query = [location, commerce.city].compactMap { $0 }.joined(separator: ", ")
-          var maps = URLComponents(string: "https://maps.apple.com/")!
-          maps.queryItems = [URLQueryItem(name: "daddr", value: query)]
-          if let url = maps.url { UIApplication.shared.open(url) }
-        } label: { TeaFact(symbol: "location", value: location, palette: .sky, link: true) }
-          .buttonStyle(.plain)
-          .accessibilityHint("Opens directions")
+      if let name = entry.locationName, name != entry.address {
+        TeaFact(symbol: "mappin", value: name, palette: .sky)
       }
-      if let end = commerce.expiresAt.flatMap(captroBusinessDate) {
-        TeaFact(symbol: "clock", value: "Ends \(end.formatted(date: .abbreviated, time: .shortened))", palette: .sand)
+      if let address = entry.address, !address.isEmpty {
+        TeaFact(symbol: "location", value: address, palette: .sky)
+        if let url = CaptroListingTime.directions(address: address, city: commerce.city) {
+          Link("Get directions", destination: url).frame(minHeight: 44)
+        }
       }
       }
       .overlay(alignment: .bottom) { Rectangle().fill(MIRATheme.Color.divider).frame(height: 0.5).accessibilityHidden(true) }
       if verified {
-        if viewerID == nil && commerce.isPaid {
-          Text(commerce.paymentNotice(organizer: model.post.userFullName ?? "The organizer"))
-            .font(.subheadline).foregroundStyle(.secondary)
-        } else if viewerID == nil {
-          Button("Sign in to continue", action: signIn)
-            .buttonStyle(.plain)
-            .modifier(TeaPrimary())
+        if viewerID == nil {
+          TimelineView(.explicit([Date()] + [commerce.deadline].compactMap { $0 }.filter { $0 > Date() })) { _ in
+            if let message = commerce.endedMessage { Text(message).font(.subheadline.weight(.semibold)) }
+            else if !commerce.isPaid {
+              Button("Sign in to continue", action: signIn)
+                .buttonStyle(.plain)
+                .modifier(TeaPrimary())
+            }
+          }
         } else {
           CaptroCommerceDetailSection(model: model, teaStyle: true)
         }

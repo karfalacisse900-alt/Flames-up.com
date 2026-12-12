@@ -55,16 +55,15 @@ public struct CaptroCommerceDetails: Codable, Hashable, Identifiable {
     return time
   }
   public var listingPrice: String? {
-    guard let price = resolvedLowestPrice, let terms = price.stampPrice else { return nil }
-    guard collectionTime != nil, price.unitAmount > 0 else { return terms }
+    guard isPaid else { return "Free" }
+    guard let price = resolvedLowestPrice, let terms = price.stampPrice else { return "Pay in person" }
     let amount = ["once", "one_time", "one-time"].contains(price.billingPeriod) ? price.money : terms
     return (prices.filter(\.active).count > 1 ? "From " : "") + amount + " · Pay in person"
   }
   public func paymentNotice(organizer: String) -> String {
-    if let time = collectionTime {
-      return "\(organizer) collects payment in person: \(time). Online payments coming soon."
-    }
-    return "Online payments aren’t available yet."
+    guard isPaid else { return "Free" }
+    if let time = collectionTime { return "\(organizer) collects payment in person · \(time)" }
+    return "Pay in person"
   }
   public var isActiveForViewer: Bool { ["active", "confirmed", "used"].contains(viewerStatus ?? "") }
   public var requiresPaymentContinuation: Bool { viewerStatus == "payment_pending" }
@@ -82,19 +81,16 @@ public struct CaptroCommerceDetails: Codable, Hashable, Identifiable {
   }
 
   public var scheduleLabel: String? {
-    guard let start = Self.date(startsAt) else { return nil }
-    let date = DateFormatter()
-    date.locale = .autoupdatingCurrent
-    date.timeZone = timeZone.flatMap(TimeZone.init(identifier:)) ?? .autoupdatingCurrent
-    date.setLocalizedDateFormatFromTemplate("EEE MMM d")
-    let time = DateFormatter()
-    time.locale = .autoupdatingCurrent
-    time.timeZone = date.timeZone
-    time.setLocalizedDateFormatFromTemplate("jmm")
-    if let end = Self.date(endsAt) {
-      return "\(date.string(from: start)) · \(time.string(from: start))–\(time.string(from: end))"
-    }
-    return "\(date.string(from: start)) · \(time.string(from: start))"
+    CaptroListingTime.label(start: startsAt, end: endsAt ?? expiresAt, zone: timeZone)
+  }
+
+  var deadline: Date? {
+    CaptroListingTime.deadline(kind: contentType, end: endsAt, expiry: expiresAt)
+  }
+
+  var endedMessage: String? {
+    guard ["expired", "ended"].contains(status) || (deadline ?? .distantFuture) <= Date() else { return nil }
+    return CaptroListingTime.endedMessage(for: contentType)
   }
 
   public var compactAvailabilityLabel: String? {
@@ -106,9 +102,7 @@ public struct CaptroCommerceDetails: Codable, Hashable, Identifiable {
   // Cached data can outlive an event. Never infer an end from a start-only date.
   public var unavailablePurchaseTitle: String? {
     if ["cancelled", "canceled"].contains(status) { return "CANCELLED" }
-    if status == "ended" || (["event", "meetup", "party"].contains(contentType)
-        && Self.date(endsAt).map({ $0 <= Date() }) == true) { return "EVENT ENDED" }
-    if status == "expired" || Self.date(expiresAt).map({ $0 <= Date() }) == true { return "EXPIRED" }
+    if let endedMessage { return endedMessage }
     if !["active", "sold_out"].contains(status) { return "UNAVAILABLE" }
     return nil
   }
@@ -308,10 +302,11 @@ struct CaptroCommerceDraft: Codable, Hashable {
   mutating func configureDefaults(for kind: CaptroStampKind) {
     guard enabled else { return }
     if [.event, .party, .ticket].contains(kind) { passRequired = true }
-    if kind == .deal { passRequired = true }
+    if kind == .deal { passRequired = true; hasExpiration = true }
   }
 
   var validationError: String? {
+    if hasExpiration && expiresAt <= Date() { return "Choose a future end time." }
     guard CaptroMoney.supportedCurrencies.contains(currency) else { return "Choose a supported currency before publishing. Your saved price has not been changed." }
     if let capacityValue = positiveInt(capacity), capacityValue < 1 { return "Capacity must be at least 1." }
     if !capacity.trimmingCharacters(in: .whitespaces).isEmpty && positiveInt(capacity) == nil { return "Enter a valid capacity." }
@@ -334,7 +329,8 @@ struct CaptroCommerceDraft: Codable, Hashable {
     event: CaptroEventInput?,
     locationName: String?,
     address: String?,
-    city fallbackCity: String?
+    city fallbackCity: String?,
+    timeZone: String? = nil
   ) -> CaptroCommerceInput? {
     guard enabled, validationError == nil, CaptroMoney.supportedCurrencies.contains(currency),
           let contentType = kind.commerceContentType else { return nil }
@@ -357,8 +353,8 @@ struct CaptroCommerceDraft: Codable, Hashable {
       address: clean(event?.address ?? address),
       city: clean(event?.city ?? fallbackCity),
       startsAt: event?.startsAt,
-      endsAt: event?.endsAt,
-      timezone: event?.timeZone,
+      endsAt: kind == .deal && hasExpiration ? formatter.string(from: expiresAt) : event?.endsAt,
+      timezone: event?.timeZone ?? (hasExpiration ? timeZone : nil),
       capacity: positiveInt(capacity),
       expiresAt: hasExpiration ? formatter.string(from: expiresAt) : nil,
       refundPolicy: refundPolicy.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -640,4 +636,36 @@ private struct CaptroCommerceDecisionRequest: Encodable {
 
 private struct CaptroCommerceConsumeRequest: Encodable {
   let token: String
+}
+
+enum CaptroListingTime {
+  static func deadline(kind: String, end: String?, expiry: String?) -> Date? {
+    guard !["club", "group", "note"].contains(kind) else { return nil }
+    return [end, expiry].compactMap { $0.flatMap(captroTeaDate) }.min()
+  }
+
+  static func endedMessage(for kind: String) -> String {
+    switch kind {
+    case "event", "meetup", "party": return "This meetup has ended"
+    case "offer", "deal", "local_offer": return "This deal has expired"
+    default: return "This listing has ended"
+    }
+  }
+
+  static func label(start: String?, end: String?, zone: String?) -> String? {
+    let formatter = DateFormatter()
+    formatter.locale = .autoupdatingCurrent
+    formatter.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+    formatter.setLocalizedDateFormatFromTemplate("EEE MMM d jmm z")
+    let first = start.flatMap(captroTeaDate).map { formatter.string(from: $0) }
+    guard let last = end.flatMap(captroTeaDate) else { return first }
+    return (first.map { $0 + " – " } ?? "Ends ") + formatter.string(from: last)
+  }
+
+  static func directions(address: String, city: String?) -> URL? {
+    var components = URLComponents(string: "https://maps.apple.com/")
+    let destination = city.flatMap { $0.isEmpty || address.localizedCaseInsensitiveContains($0) ? nil : $0 }
+    components?.queryItems = [URLQueryItem(name: "daddr", value: [address, destination].compactMap { $0 }.joined(separator: ", "))]
+    return components?.url
+  }
 }

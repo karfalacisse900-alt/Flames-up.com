@@ -159,7 +159,7 @@ final class PostDetailModel: ObservableObject {
     do {
       guard !commerce.isPaid, !commerce.requiresPaymentContinuation,
             commerce.prices.contains(where: { $0.id == priceId && $0.active && $0.unitAmount == 0 }) else {
-        commerceError = "Online payments aren’t available yet."
+        commerceError = "Pay in person"
         return
       }
       let encoder = JSONEncoder()
@@ -534,7 +534,8 @@ final class PostDetailModel: ObservableObject {
   }
 
   func toggleAttendance() async {
-    guard !isUpdatingAttendance, let event = post.detail?.event, event.attendanceEnabled == true else { return }
+    guard !isUpdatingAttendance, let event = post.detail?.event, event.attendanceEnabled == true,
+          (event.endsAt.flatMap(captroTeaDate) ?? .distantPast) > Date() else { return }
     isUpdatingAttendance = true
     defer { isUpdatingAttendance = false }
     let going = event.viewerGoing != true
@@ -723,7 +724,7 @@ public struct PostDetailNativeView: View {
     .toolbar { detailHeader }
     .miraHideTabBarOnAppear()
     .confirmationDialog("Post", isPresented: $isPostOptionsPresented, titleVisibility: .hidden) {
-      if model.canEditEvent { Button("Edit event") { isEditingEvent = true } }
+      if model.canEditEvent { Button("Edit meetup") { isEditingEvent = true } }
       Button("Report post", role: .destructive) { presentPostReport() }
       Button("Cancel", role: .cancel) {}
     }
@@ -789,7 +790,7 @@ public struct PostDetailNativeView: View {
     ToolbarItem(placement: .topBarTrailing) {
       Menu {
         CaptroFavoriteMenuAction(post: model.post, store: model.api.favorites)
-        if model.canEditEvent { Button("Edit event") { isEditingEvent = true } }
+        if model.canEditEvent { Button("Edit meetup") { isEditingEvent = true } }
         Button("Report post", role: .destructive) { presentPostReport() }
       } label: {
         Image(systemName: "ellipsis").frame(width: 44, height: 44)

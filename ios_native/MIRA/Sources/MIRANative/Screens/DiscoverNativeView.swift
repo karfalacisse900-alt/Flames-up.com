@@ -1193,11 +1193,12 @@ struct StoryViewerNativeView: View {
   @State private var isStoryPaused = false
   @State private var isStoryPlaybackArmed = false
   @State private var isClosing = false
-  @State private var storyAudioPlayer: AVPlayer?
-  @State private var isStoryAudioPlaying = false
-  @State private var isStoryAudioLoading = false
+  @State private var storyAudio: CaptroPreparedAudio?
+  @State private var audioClockReleasedID: String?
+  @State private var storyVideo: AVPlayer?
+  @State private var storyVideoSync = CaptroVideoSoundSync()
+  @State private var storyAudioInterrupted = false
   @State private var isStorySoundMuted = false
-  @State private var resumeStoryAudioAfterInterruption = false
   @State private var isSubmittingStoryLike = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
@@ -1248,8 +1249,9 @@ struct StoryViewerNativeView: View {
     .onChange(of: allGroups) { _, _ in recheckStoryExpiry() }
     .task(id: photoClockID) {
       guard let id = photoClockID else { return }
+      resumeStoryAudioIfNeeded()
       let seconds = currentStory?.durationSeconds ?? 0
-      let duration = Double(seconds > 0 ? seconds : 5)
+      let duration = Double(seconds > 0 ? seconds : MIRAStatusPreview.photoSeconds)
       var lastTick = ProcessInfo.processInfo.systemUptime
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
@@ -1362,8 +1364,14 @@ struct StoryViewerNativeView: View {
       resetClock(for: currentStory?.id)
       armStoryPlaybackForCurrentStory(reason: "story_changed")
     }
-    .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackShouldPause)) { _ in pauseStoryAudioForInterruption() }
-    .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackMayResume)) { _ in resumeStoryAudioIfNeeded() }
+    .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackShouldPause)) { _ in
+      storyAudioInterrupted = true
+      pauseStoryAudioForInterruption()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .miraPlaybackMayResume)) { _ in
+      storyAudioInterrupted = false
+      resumeStoryAudioIfNeeded()
+    }
     .onDisappear {
       stopStoryAudio()
     }
@@ -1391,12 +1399,16 @@ struct StoryViewerNativeView: View {
     if let story = currentStory, let url = story.mediaURL {
       ZStack {
         RemoteMediaView(url: url, isVideo: video(story), placeholderURL: storyPosterURL(for: url),
-          contentMode: .fit, shouldPlay: shouldPlayCurrentStory, videoMuted: story.hasAudio || isStorySoundMuted,
+          contentMode: .fit, shouldPlay: shouldPlayCurrentStory, videoMuted: story.suppressesOriginalAudio || isStorySoundMuted,
           maxPixelSize: 1920, placeholderColor: .white, placeholderTint: .gray, plainBackground: true,
           onDecodedPreview: { _ in if currentStory?.id == story.id { readyID = story.id } },
           onMediaFailure: { skipUnavailable(story.id) },
-          onVideoProgress: { value in
+          onVideoProgress: { value, player in
             guard currentStory?.id == story.id, shouldPlayCurrentStory else { return }
+            if story.hasAudio, storyVideo !== player {
+              storyVideo = player
+              resumeStoryAudioIfNeeded()
+            }
             readyID = story.id
             progress = value
           }, onVideoEnded: {
@@ -1425,7 +1437,8 @@ struct StoryViewerNativeView: View {
   }
 
   private var shouldPlayCurrentStory: Bool {
-    isStoryPlaybackArmed && !isClosing && !isStoryPaused
+    let clockReady = currentStory?.hasAudio != true || audioClockReleasedID == currentStory?.id
+    return clockReady && isStoryPlaybackArmed && !isClosing && !isStoryPaused
       && !storyPresentationPaused && scenePhase == .active
   }
 
@@ -1659,73 +1672,61 @@ struct StoryViewerNativeView: View {
 
   @MainActor
   private func prepareStoryAudioIfNeeded() async {
-    stopStoryAudio()
-    guard let story = currentStory, story.hasAudio else { return }
-    isStoryAudioLoading = true
-    defer { isStoryAudioLoading = false }
-    guard let stream = await storyAudioStreamURL(for: story), let url = URL(string: stream) else { return }
-    guard !Task.isCancelled, currentStory?.id == story.id, !isClosing else { return }
-    let player = AVPlayer(url: url)
-    storyAudioPlayer = player
-    if shouldPlayCurrentStory && !isStorySoundMuted {
-      player.play()
-      isStoryAudioPlaying = true
-    } else {
-      resumeStoryAudioAfterInterruption = !isStorySoundMuted
+    guard !Task.isCancelled, !isClosing, let story = currentStory, story.hasAudio else { return }
+    // Give the clip a bounded head start while the photo or poster loads. Network
+    // failure must not hold the viewer on one Story or play after it was skipped.
+    let deadline = Task { @MainActor in
+      do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+      guard !Task.isCancelled, currentStory?.id == story.id, !isClosing else { return }
+      audioClockReleasedID = story.id
     }
-  }
-
-  private func storyAudioStreamURL(for story: MIRAStatusPreview) async -> String? {
-    let stream = story.audioStreamUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if !stream.isEmpty { return stream }
-    guard
-      let encoded = story.audioTrackId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-      !encoded.isEmpty
-    else {
-      return nil
+    defer {
+      deadline.cancel()
+      if !Task.isCancelled, currentStory?.id == story.id, !isClosing {
+        audioClockReleasedID = story.id
+        resumeStoryAudioIfNeeded()
+      }
     }
-    do {
-      let track: MIRAAudiusTrack = try await api.get("/music/audius/stream/\(encoded)")
-      return track.streamUrl
-    } catch {
-      return nil
-    }
+    guard let track = CaptroPostSoundtrack(story: story) else { return }
+    guard let audio = try? await CaptroPreparedAudio.make(track, api: api, buffer: false) else { return }
+    guard !Task.isCancelled, currentStory?.id == story.id, !isClosing else { audio.stop(); return }
+    storyAudio = audio
   }
 
   private func toggleStoryAudio() {
     isStorySoundMuted.toggle()
-    if isStorySoundMuted {
-      resumeStoryAudioAfterInterruption = false
-      storyAudioPlayer?.pause()
-      isStoryAudioPlaying = false
-    } else if storyAudioPlayer != nil {
-      resumeStoryAudioAfterInterruption = true
-      resumeStoryAudioIfNeeded()
-    } else if !isStoryAudioLoading, currentStory?.hasAudio == true {
-      Task { await prepareStoryAudioIfNeeded() }
-    }
+    storyAudio?.player.isMuted = isStorySoundMuted
   }
 
   private func stopStoryAudio() {
-    storyAudioPlayer?.pause()
-    storyAudioPlayer = nil
-    isStoryAudioPlaying = false
-    isStoryAudioLoading = false
-    resumeStoryAudioAfterInterruption = false
+    audioClockReleasedID = nil
+    storyVideoSync.stop()
+    storyVideo = nil
+    storyAudio?.stop()
+    storyAudio = nil
   }
 
   private func pauseStoryAudioForInterruption() {
-    resumeStoryAudioAfterInterruption = resumeStoryAudioAfterInterruption || isStoryAudioPlaying
-    storyAudioPlayer?.pause()
-    isStoryAudioPlaying = false
+    storyVideoSync.stop()
+    storyAudio?.player.pause()
   }
 
   private func resumeStoryAudioIfNeeded() {
-    guard shouldPlayCurrentStory, !isStorySoundMuted, resumeStoryAudioAfterInterruption, let storyAudioPlayer else { return }
-    storyAudioPlayer.play()
-    isStoryAudioPlaying = true
-    resumeStoryAudioAfterInterruption = false
+    guard shouldPlayCurrentStory, !storyAudioInterrupted, let story = currentStory, let audio = storyAudio else { return }
+    guard video(story) ? storyVideo != nil : photoClockID == story.id else { return }
+    CaptroStampMusicPlayback.stopActive()
+    let session = AVAudioSession.sharedInstance()
+    try? session.setCategory(.playback, mode: .default)
+    try? session.setActive(true)
+    let player = audio.player
+    player.isMuted = isStorySoundMuted
+    if video(story) {
+      guard let storyVideo else { return }
+      storyVideoSync.bind(video: storyVideo, sound: player, start: audio.loop.startSeconds)
+    } else if photoClockID == story.id, let end = player.currentItem?.forwardPlaybackEndTime.seconds,
+              player.currentTime().seconds < end {
+      player.play()
+    }
   }
 
   private func deleteCurrentStory() async {
@@ -1782,6 +1783,7 @@ struct StoryViewerNativeView: View {
     for account in localRailGroups ?? [] {
       let items = account.statuses ?? []
       guard let index = items.firstIndex(where: { $0.id == id }) else { continue }
+      if currentStory?.id != id { stopStoryAudio() }
       activeGroupOverride = account
       localStories = items.map { story in
         guard let change = likeChanges[story.id] else { return story }

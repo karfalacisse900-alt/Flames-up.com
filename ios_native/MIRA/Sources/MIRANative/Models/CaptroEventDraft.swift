@@ -54,6 +54,26 @@ struct CaptroEventDraft: Codable, Hashable {
     attendanceEnabled = event.attendanceEnabled ?? true
   }
 
+  // A place name or a locality alone is not a street address.
+  static func hasStreet(_ address: String, city: String?) -> Bool {
+    let parts = address.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    guard let street = parts.first,
+          street.range(of: #"^\d+[a-zA-Z]?(?:[-/]\d+)?\s+.*\p{L}"#, options: .regularExpression) != nil
+    else { return false }
+    let locality = city?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return [locality, parts.dropFirst().first ?? ""].contains { value in
+      value.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count >= 2
+    }
+  }
+
+  var meetupValidationError: String? {
+    guard hasSchedule && hasEndTime else { return "Choose a start and end time." }
+    guard endsAt > Date() else { return "Choose a future end time." }
+    if let validationError { return validationError }
+    guard Self.hasStreet(address, city: city) else { return "Add a street number, street and city." }
+    return nil
+  }
+
   var validationError: String? {
     if hasSchedule && hasEndTime && endsAt <= startsAt { return "End time must be after the start time." }
     if hasPrice && !normalizedPrice.isEmpty {

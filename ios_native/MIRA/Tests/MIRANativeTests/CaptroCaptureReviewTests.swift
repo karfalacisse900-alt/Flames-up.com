@@ -5,6 +5,30 @@ import UniformTypeIdentifiers
 @testable import MIRANative
 
 final class CaptroCaptureReviewTests: XCTestCase {
+  func testStoryUsesSavedClipWithoutLoopingOrExposingOriginalAudio() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    func story(_ json: String) throws -> MIRAStatusPreview {
+      try decoder.decode(MIRAStatusPreview.self, from: Data(json.utf8))
+    }
+    let video = try story(#"{"id":"video","media_type":"video","audio_provider":"audius","audio_track_id":"demo","audio_stream_url":"https://expired.invalid","audio_start_time":45,"audio_duration":52}"#)
+    let selected = try XCTUnwrap(CaptroPostSoundtrack(story: video))
+    XCTAssertEqual(selected.start, 45)
+    XCTAssertEqual(selected.duration, 52)
+    XCTAssertFalse(selected.loops)
+    XCTAssertNil(selected.stream)
+    XCTAssertTrue(video.suppressesOriginalAudio)
+
+    let hidden = try story(#"{"id":"hidden","audio_provider":"audius","audio_track_id":"demo","audio_hidden":true}"#)
+    XCTAssertNil(CaptroPostSoundtrack(story: hidden))
+    XCTAssertTrue(hidden.suppressesOriginalAudio)
+    let plain = try story(#"{"id":"plain","media_type":"video"}"#)
+    XCTAssertNil(CaptroPostSoundtrack(story: plain))
+    XCTAssertFalse(plain.suppressesOriginalAudio)
+    let photo = try story(#"{"id":"photo","audio_provider":"audius","audio_track_id":"demo","audio_start_time":7,"audio_duration":2}"#)
+    XCTAssertEqual(CaptroPostSoundtrack(story: photo)?.duration, 2)
+  }
+
   func testStoryDurationDoesNotCutLongCameraRecordingToFifteenSeconds() {
     XCTAssertNil(CaptroCaptureReview.storyDuration(for: nil))
     XCTAssertNil(CaptroCaptureReview.storyDuration(for: .nan))

@@ -70,6 +70,17 @@ struct CaptroPostSoundtrack: Hashable {
     duration = post.audioDuration
   }
 
+  init?(story: MIRAStatusPreview) {
+    guard story.hasAudio, let id = story.audioTrackId,
+          id.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else { return nil }
+    self.id = id
+    postID = nil
+    stream = nil // Resolve by ID so a revoked track cannot play from a saved URL.
+    start = max(0, story.audioStartTime ?? 0)
+    duration = min(60, max(1, story.audioDuration ?? story.durationSeconds ?? MIRAStatusPreview.photoSeconds))
+    loops = false
+  }
+
   init(_ track: MIRAAudiusTrack, loops: Bool = true) {
     self.loops = loops
     postID = nil

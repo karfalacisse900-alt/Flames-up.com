@@ -43,7 +43,13 @@ struct CaptroCommerceDetailSection: View {
             factBlock("ABOUT", commerce.description)
           }
         }
-        purchaseControls(commerce)
+        TimelineView(.explicit([Date()] + [commerce.deadline].compactMap { $0 }.filter { $0 > Date() })) { _ in
+          if let message = commerce.endedMessage {
+            Text(message).font(.subheadline.weight(.semibold))
+          } else {
+            purchaseControls(commerce)
+          }
+        }
       }
       .padding(.horizontal, teaStyle ? 0 : 16)
       .padding(.vertical, teaStyle ? 0 : 20)
@@ -103,7 +109,13 @@ struct CaptroCommerceDetailSection: View {
     VStack(alignment: .leading, spacing: 14) {
       thinDivider
       if let schedule = commerce.scheduleLabel { iconFact("calendar", schedule) }
-      if let address = commerce.address { iconFact("mappin.and.ellipse", address) }
+      if let name = commerce.locationName { iconFact("mappin.and.ellipse", name) }
+      if let address = commerce.address {
+        Text(address)
+        if let url = CaptroListingTime.directions(address: address, city: commerce.city) {
+          Link("Get directions", destination: url).frame(minHeight: 44)
+        }
+      }
       if let age = commerce.publicData?.ageRequirement { iconFact("person.text.rectangle", age) }
       HStack(spacing: 16) {
         if let capacity = commerce.capacity {
@@ -160,7 +172,7 @@ struct CaptroCommerceDetailSection: View {
         .font(.system(size: 14))
         .foregroundStyle(CaptroDetailStyle.secondary)
       }
-      if let expires = formattedDate(commerce.expiresAt) { iconFact("clock", "Valid until \(expires)") }
+      if let label = commerce.scheduleLabel { iconFact("clock", label) }
       if let remaining = commerce.remaining { iconFact("number", "\(remaining) remaining") }
       if let rules = commerce.publicData?.redemptionRules { factBlock("REDEMPTION RULES", rules) }
     }
@@ -193,8 +205,10 @@ struct CaptroCommerceDetailSection: View {
       if !teaStyle { thinDivider }
       if commerce.isPaid {
         if !teaStyle, let price = commerce.listingPrice { Text(price) }
-        Text(commerce.paymentNotice(organizer: model.post.userFullName ?? "The organizer"))
-          .font(.subheadline).foregroundStyle(CaptroDetailStyle.secondary)
+        if commerce.collectionTime != nil {
+          Text(commerce.paymentNotice(organizer: model.post.userFullName ?? "The organizer"))
+            .font(.subheadline).foregroundStyle(CaptroDetailStyle.secondary)
+        }
       } else if commerce.prices.count > 1 {
         Picker("Ticket type", selection: $selectedPriceID) {
           ForEach(commerce.prices) { price in
@@ -390,7 +404,8 @@ struct CaptroCommerceDetailSection: View {
 
   private func contentLabel(_ commerce: CaptroCommerceDetails) -> String {
     switch commerce.contentType {
-    case "local_offer", "offer": return "OFFER"
+    case "local_offer", "offer": return "DEAL"
+    case "event": return "MEETUP"
     case "access_pass", "ticket": return "TICKET / ACCESS PASS"
     case "booking", "reservation": return "BOOKING"
     default: return commerce.contentType.uppercased()

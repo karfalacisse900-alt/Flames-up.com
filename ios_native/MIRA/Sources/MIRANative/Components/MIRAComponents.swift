@@ -872,7 +872,7 @@ public struct RemoteMediaView: View {
   let onDecodedPreview: ((UIImage) -> Void)?
   let imageStatusRect: CGRect?
   let onMediaFailure: (() -> Void)?
-  let onVideoProgress: ((Double) -> Void)?
+  let onVideoProgress: ((Double, AVPlayer) -> Void)?
   let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
 
@@ -895,7 +895,7 @@ public struct RemoteMediaView: View {
     onDecodedPreview: ((UIImage) -> Void)? = nil,
     imageStatusRect: CGRect? = nil,
     onMediaFailure: (() -> Void)? = nil,
-    onVideoProgress: ((Double) -> Void)? = nil,
+    onVideoProgress: ((Double, AVPlayer) -> Void)? = nil,
     onVideoEnded: (() -> Void)? = nil,
     onMeasuredRatio: @escaping (CGFloat) -> Void = { _ in }
   ) {
@@ -1032,7 +1032,7 @@ struct MIRAResolvedVideoPlayer: View {
   let placeholderTint: Color
   let plainBackground: Bool
   let onMediaFailure: (() -> Void)?
-  let onVideoProgress: ((Double) -> Void)?
+  let onVideoProgress: ((Double, AVPlayer) -> Void)?
   let onVideoEnded: (() -> Void)?
   let onMeasuredRatio: (CGFloat) -> Void
   @Environment(\.captroVideoSoundOutput) private var videoSound
@@ -1123,7 +1123,7 @@ struct MIRAResolvedVideoPlayer: View {
         let duration = player.currentItem?.duration.seconds ?? 0
         let elapsed = player.currentTime().seconds
         if elapsed.isFinite {
-          onVideoProgress(duration.isFinite && duration > 0 ? min(1, max(0, elapsed / duration)) : 0)
+          onVideoProgress(duration.isFinite && duration > 0 ? min(1, max(0, elapsed / duration)) : 0, player)
         }
         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
       }
@@ -1180,7 +1180,9 @@ struct MIRAResolvedVideoPlayer: View {
             item === player.currentItem, wantsPlayback, isOnScreen, !globallyPaused,
             MIRAPlaybackCoordinator.ownsVideo(player) else { return }
       onVideoEnded?()
-      if matchingSound != nil { player.pause(); return }
+      // A Story follows its viewer's queue. Do not replay its first frame or
+      // seek the soundtrack while the next Story is taking over.
+      if onVideoProgress != nil || matchingSound != nil { player.pause(); return }
       player.seek(to: .zero)
       syncPlayback(player)
     }

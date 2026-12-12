@@ -100,7 +100,7 @@ struct CaptroTeaConversationsList: View {
     for listing in activities {
       guard ["club", "offer", "event", "meetup"].contains(listing.kind),
             ["active", "sold_out"].contains(listing.status),
-            (listing.discoveryDeadline ?? .distantFuture) > now else { continue }
+            listing.discoverable(at: now) else { continue }
       let created = captroTeaDate(listing.timestamp) ?? .distantPast
       let score = rank.listingScore(created: created, open: listing.status == "active", starts: listing.startsAt.flatMap(captroTeaDate))
       byID[listing.id] = .listing(listing)
@@ -149,7 +149,7 @@ struct CaptroTeaConversationsList: View {
                 TeaLinkFlow(spacing: 5) {
                   if let name = activity.creatorName { Text(name).miraText(.metadata) }
                   TeaConversationTime(value: activity.timestamp)
-                  Text(activity.kind == "offer" ? "DEAL" : activity.kind.uppercased()).miraText(.metadata).foregroundStyle(CaptroTeaStyle.accent)
+                  Text(activity.typeLabel.uppercased()).miraText(.metadata).foregroundStyle(CaptroTeaStyle.accent)
                 }.foregroundStyle(MIRATheme.Color.textSecondary)
               }.frame(maxWidth: .infinity, alignment: .leading)
             }.contentShape(Rectangle())

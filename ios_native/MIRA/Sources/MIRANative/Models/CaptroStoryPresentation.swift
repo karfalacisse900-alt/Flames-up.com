@@ -18,7 +18,7 @@ struct CaptroStoryStampPresentation {
       switch linked.type.lowercased() {
       case "club": label = "Club"
       case "group", "group_access", "access": label = "Group"
-      case "event", "concert", "show": label = "Event"
+      case "event", "concert", "show": label = "Meetup"
       case "party": label = "Party"
       case "meetup": label = "Meetup"
       case "deal": label = "Deal"

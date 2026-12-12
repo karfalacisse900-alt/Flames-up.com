@@ -922,6 +922,11 @@ public struct MIRAStoryLinkedItem: Codable, Hashable, Identifiable {
 }
 
 public struct MIRAStatusPreview: Codable, Identifiable, Hashable {
+  static let photoSeconds = 5
+
+  // A removed or unplayable song must never reveal the video's original audio.
+  var suppressesOriginalAudio: Bool { audioHidden?.value == true || audioProvider?.lowercased() == "audius" }
+
   public let id: String
   public let userId: String?
   public let content: String?

@@ -846,6 +846,7 @@ private struct MIRABroadLocationSearchResult: Decodable, Identifiable, Hashable 
 }
 
 struct MIRAExactPostPlace: Identifiable, Hashable {
+  var timeZoneID: String?
   let provider: String
   let providerPlaceId: String?
   let name: String
@@ -939,6 +940,7 @@ struct MIRAExactPostPlace: Identifiable, Hashable {
       region: placemark.administrativeArea,
       country: placemark.country
     )
+    timeZoneID = mapItem.timeZone?.identifier
   }
 
   init(snapshot: MIRADraftPlaceSnapshot) {
@@ -1156,7 +1158,7 @@ public struct CreatePostNativeView: View {
     self.initialAdditionalMedia = initialAdditionalMedia
     self.initialCaption = initialCaption
     self.onClose = onClose
-    self.activityType = activityType.flatMap { ["club", "event", "meetup", "deal"].contains($0) ? $0 : nil }
+    self.activityType = activityType == "event" ? "meetup" : activityType.flatMap { ["club", "event", "meetup", "deal"].contains($0) ? $0 : nil }
     self.onCreated = onCreated
     var composition = CaptroCompositionDraft()
     if let type = self.activityType, let kind = CaptroStampKind(rawValue: type) {
@@ -1164,7 +1166,9 @@ public struct CreatePostNativeView: View {
       composition.hasSelectedStamp = true
       composition.commerceDraft.enabled = true
       composition.commerceDraft.configureDefaults(for: kind)
-      composition.eventDraft.hasSchedule = [.event, .meetup].contains(kind)
+      composition.eventDraft.hasSchedule = kind == .meetup
+      composition.eventDraft.hasEndTime = kind == .meetup
+      composition.commerceDraft.hasExpiration = kind == .deal
       if composition.eventDraft.hasSchedule {
         composition.eventDraft.startsAt = Date().addingTimeInterval(86400)
         composition.eventDraft.endsAt = composition.eventDraft.startsAt.addingTimeInterval(3600)
@@ -1271,6 +1275,7 @@ public struct CreatePostNativeView: View {
       if let track = selectedAudioTrack { selectedAudioTrack = track.adjustedForPost(videoSeconds: limit) }
     }
     .onChange(of: selectedPlace) { _, place in
+      if let zone = place?.timeZoneID { eventDraft.timeZone = zone }
       if isEventStamp {
         eventDraft.venueName = place?.displayName ?? ""
         eventDraft.address = place?.addressText ?? ""
@@ -1574,23 +1579,14 @@ public struct CreatePostNativeView: View {
     }
     Divider()
     if isEventStamp {
-      DatePicker("Date and time", selection: $draft.eventDraft.startsAt, displayedComponents: [.date, .hourAndMinute])
-        .onChange(of: eventDraft.startsAt) { _, _ in eventDraft.hasSchedule = true }
-      if let validation = eventDraft.validationError { fieldError(validation) }
+      Group {
+        DatePicker("Starts", selection: $draft.eventDraft.startsAt)
+        DatePicker("Ends", selection: $draft.eventDraft.endsAt)
+      }.environment(\.timeZone, TimeZone(identifier: eventDraft.timeZone) ?? .current)
       Divider()
     } else if selectedStampKind == .deal {
-      if commerceDraft.hasExpiration {
-        DatePicker("Ends", selection: $draft.commerceDraft.expiresAt)
-      } else {
-        Button { commerceDraft.hasExpiration = true } label: {
-          HStack {
-            Text("Ends")
-            Spacer()
-            Text("Add expiration").foregroundStyle(.secondary)
-            Image(systemName: "chevron.right").font(.caption)
-          }.frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain)
-      }
+      DatePicker("Ends", selection: $draft.commerceDraft.expiresAt)
+        .environment(\.timeZone, TimeZone(identifier: eventDraft.timeZone) ?? .current)
       Divider()
     }
     if selectedStampKind == .club { activityAccess }
@@ -1603,15 +1599,32 @@ public struct CreatePostNativeView: View {
       }.frame(minHeight: 44)
     }.buttonStyle(.plain)
     Divider()
-    if selectedStampKind == .event { activityAccess }
+    if isEventStamp || selectedStampKind == .deal {
+      if let address = selectedPlace?.formattedAddress {
+        Text(address).font(.subheadline).foregroundStyle(.secondary)
+      } else if isEventStamp {
+        TextField("Venue name (optional)", text: $draft.eventDraft.venueName)
+        TextField("Street number and street", text: $draft.eventDraft.address).textContentType(.streetAddressLine1)
+        TextField("City", text: $draft.eventDraft.city).textContentType(.addressCity)
+      }
+      if isEventStamp, let issue = eventDraft.meetupValidationError { fieldError(issue) }
+      if selectedPlace?.timeZoneID != nil {
+        Text(eventDraft.timeZone.replacingOccurrences(of: "_", with: " ")).font(.footnote).foregroundStyle(.secondary)
+      } else {
+        Picker("Time zone", selection: $draft.eventDraft.timeZone) {
+          ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { zone in
+            Text(zone.replacingOccurrences(of: "_", with: " ")).tag(zone)
+          }
+        }.pickerStyle(.menu)
+      }
+      Divider()
+    }
+    if selectedStampKind == .deal { activityAccess }
     DisclosureGroup("More options", isExpanded: $showingMore) {
       VStack(alignment: .leading, spacing: 12) {
         capacitySection
         if selectedStampKind == .deal {
           TextField("Redemption instructions", text: $draft.commerceDraft.redemptionRules, axis: .vertical)
-          if commerceDraft.hasExpiration {
-            Button("Remove expiration", role: .destructive) { commerceDraft.hasExpiration = false }
-          }
         }
         if selectedStampKind == .club { optionalScheduleSection(label: "Add date (optional)") }
         Button("Add photos or videos") { openPresentation(.media) }.disabled(!canAddMedia)
@@ -1705,20 +1718,11 @@ public struct CreatePostNativeView: View {
         Picker("Currency", selection: $draft.commerceDraft.currency) {
           ForEach(CaptroMoney.creationCurrencies, id: \.self) { Text($0).tag($0) }
         }
-        Picker("Used for", selection: $draft.commerceDraft.isUsedOutsideApp) {
-          Text("In person / service").tag(true)
-          Text("Digital access").tag(false)
-        }
-        if commerceDraft.isUsedOutsideApp {
-              TextField("When I collect payment in person (optional)", text: Binding(
-                get: { commerceDraft.organizerCollectionTime ?? "" },
-                set: { commerceDraft.organizerCollectionTime = String($0.prefix(180)) }
-              ))
-            } else {
-          Text("Online payments aren’t available yet.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        }
+        Text("Pay in person").font(.footnote).foregroundStyle(.secondary)
+        TextField("When I collect payment in person (optional)", text: Binding(
+          get: { commerceDraft.organizerCollectionTime ?? "" },
+          set: { commerceDraft.organizerCollectionTime = String($0.prefix(180)) }
+        ))
         TextField("Refund / cancellation policy (optional)", text: $draft.commerceDraft.refundPolicy, axis: .vertical)
           .lineLimit(2...4)
       }
@@ -1871,7 +1875,7 @@ public struct CreatePostNativeView: View {
     if draft.structured {
       guard creationCapabilities?.structuredTypes.contains(selectedStampKind.backendPostType) == true,
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-      if isEventStamp && eventDraft.validationError != nil { return false }
+      if isEventStamp && eventDraft.meetupValidationError != nil { return false }
       if commerceDraft.enabled && commerceDraft.validationError != nil { return false }
     }
     return !mediaItems.isEmpty || draft.structured
@@ -1970,7 +1974,7 @@ public struct CreatePostNativeView: View {
 
   private func submit() async {
     guard !isPosting, !isLoadingMedia, canPost else { return }
-    if isEventStamp, let error = eventDraft.validationError {
+    if isEventStamp, let error = eventDraft.meetupValidationError {
       errorMessage = error
       return
     }
@@ -2076,7 +2080,8 @@ public struct CreatePostNativeView: View {
         event: eventInput,
         locationName: selectedPlace?.displayName,
         address: selectedPlace?.addressText,
-        city: selectedPlace?.city ?? (shouldPublishBroadLocation ? broadLocation.city : nil)
+        city: selectedPlace?.city ?? (shouldPublishBroadLocation ? broadLocation.city : nil),
+        timeZone: eventDraft.timeZone
       )
       let music = activityType == nil ? selectedAudioTrack?.adjustedForPost(videoSeconds: videoClipLimit) : nil
       let body = CreatePostBody(
@@ -2337,6 +2342,12 @@ public struct CreatePostNativeView: View {
     momentType = draft.momentType ?? "Thought"
     eventDraft = draft.eventDraft ?? CaptroEventDraft()
     commerceDraft = draft.commerceDraft ?? CaptroCommerceDraft()
+    if selectedStampKind == .event { selectedStampKind = .meetup }
+    if selectedStampKind == .meetup {
+      eventDraft.hasSchedule = true
+      eventDraft.hasEndTime = true
+    }
+    if selectedStampKind == .deal { commerceDraft.hasExpiration = true }
     postResponse = draft.postResponse
     hashtags = draft.hashtags
     selectedAudioTrack = draft.selectedAudioTrack
@@ -2808,6 +2819,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
   var homePost = false
   var video: MIRAPickedMedia?
   var videoIndex: Int?
+  var isStory = false
   @State private var playableURL: URL?
   @State private var waveform: [Float] = []
   @State private var waveformFinished = false
@@ -3014,7 +3026,9 @@ private struct MIRAAudiusMusicPickerSheet: View {
   }
 
   private var videoLimit: Int? {
-    video?.sourceDimension?.durationSeconds.flatMap { $0 >= 1 ? Int($0.rounded(.down)) : nil }
+    if isStory, video == nil { return MIRAStatusPreview.photoSeconds }
+    guard let seconds = video?.sourceDimension?.durationSeconds, seconds.isFinite, seconds >= 1 else { return nil }
+    return Int(isStory ? min(60, seconds) : seconds)
   }
 
   private func playableDuration(_ url: URL) async throws -> Int {
@@ -3058,7 +3072,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
           } label: {
             Label(previewsSection ? "Stop preview" : "Preview", systemImage: previewsSection ? "stop.fill" : "play.fill")
               .frame(maxWidth: .infinity, minHeight: 46).background(MIRATheme.Color.surfaceSoft, in: Capsule())
-          }.captroSoundtrack(track: video == nil ? CaptroPostSoundtrack(track) : nil, api: api,
+          }.captroSoundtrack(track: video == nil ? CaptroPostSoundtrack(track, loops: !isStory) : nil, api: api,
             active: previewsSection && video == nil)
           .task(id: playableURL) {
             guard video != nil else { return }
@@ -3130,7 +3144,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
   }
 
   @ViewBuilder private func clipTiming(start: Int, length: Int, total: Int) -> some View {
-    if let videoLimit {
+    if let videoLimit, video != nil {
       HStack {
         Text("Start \(clipTime(start))")
         Spacer()
@@ -3148,7 +3162,8 @@ private struct MIRAAudiusMusicPickerSheet: View {
           .accessibilityLabel("Music duration").accessibilityValue(clipTime(length))
         }
       } else { Text("Duration \(clipTime(length))").font(.subheadline.monospacedDigit()) }
-      Text("Slide \(videoIndex ?? 1) · Video \(clipTime(videoLimit)) · Available audio \(clipTime(total))")
+      Text(isStory ? "Story \(clipTime(videoLimit)) · Available audio \(clipTime(total))"
+          : "Slide \(videoIndex ?? 1) · Video \(clipTime(videoLimit)) · Available audio \(clipTime(total))")
         .font(.footnote).foregroundStyle(.secondary)
       if waveformFinished && waveform.isEmpty {
         Text("Waveform unavailable · Time ruler").font(.caption).foregroundStyle(.secondary)
@@ -3871,7 +3886,8 @@ private struct PostBroadLocationPickerSheet: View {
   }
 }
 
-private struct PostLocationPickerSheet: View {
+struct PostLocationPickerSheet: View {
+  var publicVenuesOnly = false
   let api: MIRAAPIClient
   @Binding var selectedPlace: MIRAExactPostPlace?
   let onClose: (() -> Void)?
@@ -3959,7 +3975,7 @@ private struct PostLocationPickerSheet: View {
     activeSearch?.cancel()
     let request = MKLocalSearch.Request()
     request.naturalLanguageQuery = clean
-    request.resultTypes = [.pointOfInterest, .address]
+    request.resultTypes = publicVenuesOnly ? .pointOfInterest : [.pointOfInterest, .address]
     let operation = MKLocalSearch(request: request)
     activeSearch = operation
     isLoading = true
@@ -3970,7 +3986,9 @@ private struct PostLocationPickerSheet: View {
         Task { @MainActor in operation.cancel() }
       }
       guard !Task.isCancelled, clean == cleanQuery else { return }
-      places = response.mapItems.map(MIRAExactPostPlace.init(mapItem:))
+      places = response.mapItems.map(MIRAExactPostPlace.init(mapItem:)).filter { place in
+        !publicVenuesOnly || CaptroEventDraft.hasStreet(place.formattedAddress ?? "", city: place.city)
+      }
       errorMessage = nil; isLoading = false
     } catch {
       guard !Task.isCancelled, clean == cleanQuery else { return }
@@ -4344,6 +4362,12 @@ public struct CreateStoryNativeView: View {
     .task {
       managedClubs = (try? await api.get("/statuses/clubs/managed")) ?? []
     }
+    .task(id: pendingStoryMedia?.localID) {
+      guard let media = pendingStoryMedia, media.kind == .video, media.sourceDimension?.durationSeconds == nil else { return }
+      let dimension = await media.mediaDimension()
+      guard !Task.isCancelled, pendingStoryMedia?.localID == media.localID else { return }
+      pendingStoryMedia?.sourceDimension = dimension
+    }
     .miraFullScreenOverlay(isPresented: $showCamera, background: .black) { closeCamera in
       MIRAStoryLiveCameraView(
         captureMode: .photoAndVideo,
@@ -4369,7 +4393,8 @@ public struct CreateStoryNativeView: View {
       .ignoresSafeArea()
     }
     .miraBottomSheet(isPresented: $showMusicPicker, preferredHeightFraction: 0.78) { closeSheet in
-      MIRAAudiusMusicPickerSheet(api: api, selectedTrack: $selectedAudioTrack, onClose: closeSheet)
+      MIRAAudiusMusicPickerSheet(api: api, selectedTrack: $selectedAudioTrack, onClose: closeSheet,
+        homePost: true, video: pendingStoryMedia?.kind == .video ? pendingStoryMedia : nil, isStory: true)
     }
   }
 
@@ -4476,10 +4501,23 @@ public struct CreateStoryNativeView: View {
             .buttonStyle(.plain)
             Divider()
             if media != nil {
-              Button { showMusicPicker = true } label: {
-                storyDetailRow("Music", value: selectedAudioTrack?.displayTitle ?? "", icon: "music.note")
+              HStack(spacing: 4) {
+                Button {
+                  isStoryCaptionFocused = false
+                  showMusicPicker = true
+                } label: {
+                  storyDetailRow("Music", value: selectedAudioTrack.map { "\($0.displayTitle) · \($0.displayArtist)" } ?? "", icon: "music.note")
+                }
+                .accessibilityIdentifier("story.music")
+                if selectedAudioTrack != nil {
+                  Button { selectedAudioTrack = nil } label: {
+                    Image(systemName: "xmark.circle").frame(width: 44, height: 44)
+                  }
+                  .accessibilityLabel("Remove sound")
+                }
               }
               .buttonStyle(.plain)
+              .disabled(isPosting)
               Divider()
             }
             if let errorMessage {
@@ -4567,6 +4605,8 @@ public struct CreateStoryNativeView: View {
   }
 
   private func submit(media: MIRAPickedMedia?) async {
+    guard !isPosting else { return }
+    let selection = media == nil ? nil : selectedAudioTrack
     let content = storyCaption.trimmingCharacters(in: .whitespacesAndNewlines)
     guard media != nil || !content.isEmpty else {
       errorMessage = "Add a photo, video, or text before posting."
@@ -4584,6 +4624,9 @@ public struct CreateStoryNativeView: View {
     do {
       var uploaded: String?
       let capturedVideoDuration = try await media?.validatedVideoDuration()
+      // Back to camera can replace a photo with a video, or shorten the recording.
+      let clipLimit = capturedVideoDuration.map { max(1, Int(min($0, 60))) } ?? MIRAStatusPreview.photoSeconds
+      let music = selection?.adjustedForPost(videoSeconds: clipLimit)
       if let media {
         uploaded = try await MIRAMediaUploadService(api: api, target: .story).upload(
           media,
@@ -4619,14 +4662,13 @@ public struct CreateStoryNativeView: View {
           mediaType: media?.kind == .video ? "video" : media == nil ? "text" : "image",
           duration: CaptroCaptureReview.storyDuration(for: capturedVideoDuration),
           editorMetadata: media?.editorMetadata,
-          audioProvider: selectedAudioTrack == nil ? nil : "audius",
-          audioTrackId: selectedAudioTrack?.resolvedTrackId,
-          audioTitle: selectedAudioTrack?.displayTitle,
-          audioArtist: selectedAudioTrack?.displayArtist,
-          audioArtworkUrl: selectedAudioTrack?.artworkUrl,
-          audioStreamUrl: selectedAudioTrack?.streamUrl,
-          audioStartTime: selectedAudioTrack == nil ? nil : 0,
-          audioDuration: selectedAudioTrack.map { min(max($0.duration ?? 15, 5), 30) }
+          audioProvider: music == nil ? nil : "audius",
+          audioTrackId: music?.resolvedTrackId,
+          audioTitle: music?.displayTitle,
+          audioArtist: music?.displayArtist,
+          audioArtworkUrl: music?.artworkUrl,
+          audioStartTime: music?.clipStart,
+          audioDuration: music?.clipDuration
         )
       )
       MIRAPerformanceTimeline.mark("post_upload_complete", detail: "story")
