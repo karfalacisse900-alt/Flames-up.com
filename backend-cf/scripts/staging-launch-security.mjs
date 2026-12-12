@@ -119,13 +119,22 @@ try {
     visibility:'public',client_request_id:randomUUID(),commerce:{content_type:'deal',payment_model:'free',
      audience:'anyone',ends_at:ends,timezone:'America/New_York'}};
    await publish({...deal,commerce:{...deal.commerce,audience:'friends'}},[400]);
+   const ids=new Map();
    for(const draft of [club,meetup,deal]){
     const created=await publish(draft);
     assert.ok(created.id);
     assert.equal((await publish(draft)).id,created.id);
+    ids.set(draft.title,created.id);
    }
    const page=await call('/tea?include_posts=1',reader.token);
    const expected=new Map();
+   const attempts=[];
+   const conversation=async(user,peer)=>{
+    const matches=(await call('/conversations',user.token)).filter(row=>row.other_user?.id===peer.id);
+    assert.equal(matches.length,1,'One direct conversation for this pair');
+    return matches[0];
+   };
+   const notices=async user=>(await call('/notifications',user.token)).filter(item=>item.type==='message'&&expected.has(item.data?.message_id));
    for(const [draft,source] of [[club,'post'],[meetup,'post'],[deal,'activity']]){
     const matches=page.items.filter(row=>row.name===draft.title&&row.creatorID===owner.id);
     assert.equal(matches.length,1);
@@ -134,20 +143,50 @@ try {
     const body={source,id:destination.id,message:'Can a friend come too?',client_request_id:randomUUID()};
     await send({...body,receiver_id:reader.id},[400]);
     await send(body,[404],owner.token);
+    // Close the first response without reading the acknowledgement. Replay the exact
+    // same operation as an iPhone with a lost connection, then check server state.
+    const lost=await fetch(api+'/tea/interest',{method:'POST',headers:headers(reader.token),
+      body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});
+    await lost.body?.cancel();
+    assert.equal(lost.status,200,'First send must commit');
+    attempts.push(body);
     const sent=await send(body);
     assert.ok(sent.sent&&sent.message_id&&sent.receiver_id===owner.id);
     assert.equal((await send(body)).message_id,sent.message_id);
     await send({...body,message:'Changed after sending'},[409]);
-    expected.set(sent.message_id,'Re: '+draft.title+'\n'+body.message);
+    expected.set(sent.message_id,{title:draft.title,message:body.message,post_id:ids.get(draft.title)});
    }
-   const messages=await call('/messages/'+reader.id,owner.token);
-   assert.equal(messages.length,3);
-   for(const message of messages){
-    assert.ok(message.sender_id===reader.id&&message.receiver_id===owner.id);
-    assert.ok(expected.has(message.id)&&expected.get(message.id)===message.content);
-    expected.delete(message.id);
+   assert.equal((await conversation(owner,reader)).unread_count,3);
+   assert.equal((await conversation(reader,owner)).unread_count,0);
+   const alerts=await notices(owner);
+   assert.equal(alerts.length,3,'One notification per committed send');
+   assert.equal(new Set(alerts.map(a=>a.data.message_id)).size,3);
+   assert.equal((await notices(reader)).length,0);
+   for(const item of alerts){
+    assert.equal(item.is_read,false);
+    assert.ok(item.data.sender_id===reader.id,'Notification opens the sender thread');
+    assert.ok(!JSON.stringify(item).includes('Can a friend'),'No private text in a notification');
    }
-   assert.equal(expected.size,0);
+   await call('/notifications/mark-read',owner.token,'POST',{ids:alerts.map(a=>a.id)});
+   const open=alerts[0].data.sender_id;
+   for(const messages of [await call('/messages/'+open,owner.token),await call('/messages/'+owner.id,reader.token)]){
+    assert.equal(messages.length,3);
+    for(const message of messages){
+     assert.ok(message.sender_id===reader.id&&message.receiver_id===owner.id);
+     const context=expected.get(message.id);
+     assert.ok(context&&message.interest?.message===context.message,'Private reply text retained');
+     assert.ok(message.interest.title===context.title&&message.interest.post_id===context.post_id,'Original title and post id retained');
+     assert.ok(message.interest.url==='https://captro.app/post/'+context.post_id,'Captro link points to the original post');
+    }
+   }
+   for(const context of expected.values()){
+    assert.equal((await call('/posts/'+context.post_id,reader.token)).id,context.post_id);
+   }
+   await send(attempts[0]);
+   assert.equal((await conversation(owner,reader)).unread_count,0);
+   const readBack=await notices(owner);
+   assert.ok(readBack.length===3&&readBack.every(item=>item.is_read===true),'Retry keeps cleared notifications read');
+   console.log('PASS lost confirmation, one private thread, title and link on both sides, one unread notification per message');
    const found=page.items.find(row=>row.name===deal.title&&row.creatorID===owner.id);
    const reply={...found.destination,message:'Is this still available?',client_request_id:randomUUID()};
    await send({...reply,id:randomUUID()},[404]);
@@ -161,6 +200,14 @@ try {
    assert.equal(expired.length,1);
    await send(reply,[404]);
    assert.equal((await call('/messages/'+reader.id,owner.token)).length,3);
+   const response=await call('/messages',owner.token,'POST',{receiver_id:reader.id,content:'Yes, see you there.',client_request_id:randomUUID()});
+   assert.ok(response.id);
+   assert.equal((await conversation(reader,owner)).unread_count,1);
+   for(const rows of [await call('/messages/'+owner.id,reader.token),await call('/messages/'+reader.id,owner.token)]){
+    assert.equal(rows.length,4);
+    assert.ok(rows.some(row=>row.id===response.id&&row.content==='Yes, see you there.'&&!row.interest));
+   }
+   console.log('PASS creator reply visible on both accounts in the existing thread');
   });
   return;
  }

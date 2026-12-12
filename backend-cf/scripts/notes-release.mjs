@@ -4,6 +4,7 @@ const baseline='80400a6aed22a82d4ab82df88ab5916765a756ef';
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const paths=['backend-cf/src','backend-cf/wrangler.toml','backend-cf/package.json','backend-cf/package-lock.json'];
 assert.deepEqual(git('diff','--name-only',baseline,'HEAD','--',...paths).split('\n'),[
+  'backend-cf/src/chat-idempotency.ts',
   'backend-cf/src/index.ts',
   'backend-cf/src/listing-lifecycle.ts',
   'backend-cf/src/tea.ts',
