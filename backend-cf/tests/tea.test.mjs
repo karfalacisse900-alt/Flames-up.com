@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { teaPage, teaDetail, teaNoteListings, TeaUnavailable, TeaInputError } from '../src/tea.ts';
+import { teaPage, teaDetail, teaNoteListings, teaInterestTarget, TeaUnavailable, TeaInputError } from '../src/tea.ts';
 import { readFeedCursor, FeedCursorError } from '../src/feed-pagination.ts';
 
 const key = 'a-test-key-that-is-not-a-production-secret';
@@ -59,7 +59,9 @@ function fixture() {
       calls.push([table, query]);
       const time = table === 'app_businesses' ? 'location_updated_at' : 'created_at';
       if (table === 'app_posts') {
-        if (query.filters.id) return [...postRows.values()].filter(row => query.filters.id.includes(row.id));
+        if (query.filters.id || query.filters.legacy_post_id) return [...postRows.values()].filter(row =>
+          (query.filters.id?.includes(row.id) || query.filters.legacy_post_id === 'eq.' + row.legacy_post_id)
+          && (query.filters.listing !== 'is.null' || !rows.app_purchasables.some(activity => activity.post_id === row.id)));
         const allowed = query.filters.and.match(/post_type\.in\.\(([^)]+)\)/)[1].split(',');
         assert.equal(query.filters['activity_object.kind'], 'eq.event');
         assert.ok(query.select.includes('activity_object:app_post_objects(kind,public_data)'));
@@ -82,6 +84,48 @@ function fixture() {
   };
   return { deps, calls, activity, business, owners, blocked, postRows };
 }
+
+test('private interest resolves only a live public listing, its real creator and the unshadowed fallback post', async () => {
+  const f = fixture();
+  const resolve = (n, actor = viewer) => teaInterestTarget(f.deps, actor, 'activity', id(n), now);
+  for (const [n, kind] of [[1,'club'],[2,'deal'],[3,'meetup'],[4,'event']]) {
+    const activity = f.activity(n,kind);
+    const target = await resolve(n);
+    assert.equal(target.creatorID, 'user-' + n);
+    assert.equal(target.title, activity.title);
+    await assert.rejects(resolve(n,target.creatorID),TeaUnavailable);
+    await assert.rejects(resolve(n,activity.creator_id),TeaUnavailable);
+  }
+  f.activity(5,'club',{owner:{is_private:true}});
+  f.activity(6,'club',{row:{audience:'friends'}});
+  f.activity(7,'club',{owner:{metadata:{status:'suspended'}}});
+  f.activity(8,'deal',{row:{expires_at:old}});
+  f.activity(9,'meetup',{row:{ends_at:new Date(now).toISOString()}});
+  f.activity(10,'meetup',{row:{address:'NYC'}});
+  f.activity(11,'club',{post:{visibility:'private'}});
+  f.activity(12,'club',{post:{metadata:{discover_blocked_at:at}}});
+  f.activity(13,'club',{post:{editor_data:{moderation:{status:'pending'}}}});
+  f.activity(14,'club',{row:{creator_app_user_id:'another'}});
+  f.activity(15,'club',{post:{user_id:id(999)}});
+  f.activity(16,'booking');
+  f.activity(17,'deal',{row:{status:'draft'}});
+  const blocked = f.activity(18,'club');
+  f.blocked.add(blocked.creator_id);
+  const restricted = f.activity(19,'club',{row:{visibility:'private'},post:{post_type:'club',title:'Hidden'}});
+  for (let n=5;n<=19;n++) await assert.rejects(resolve(n),TeaUnavailable);
+  await assert.rejects(teaInterestTarget(f.deps,viewer,'post',restricted.post_id,now),TeaUnavailable);
+  await assert.rejects(teaInterestTarget(f.deps,viewer,'business',id(1),now),TeaInputError);
+  await assert.rejects(teaInterestTarget(f.deps,viewer,'post','invalid,id.eq.bad',now),TeaInputError);
+  const legacy = { ...f.postRows.get(id(501)), id:id(888), legacy_post_id:'legacy-sketch', title:'Sketch group', post_type:'club' };
+  f.postRows.set(legacy.id,legacy);
+  for (const key of [legacy.id,legacy.legacy_post_id]) {
+    const target = await teaInterestTarget(f.deps,viewer,'post',key,now);
+    assert.equal(target.id,legacy.id);
+    assert.equal(target.creatorID,'user-1');
+  }
+  legacy.post_type = 'general';
+  await assert.rejects(teaInterestTarget(f.deps,viewer,'post',legacy.id,now),TeaUnavailable);
+});
 
 test('Tea returns individually addressable public objects; all visibility checks also run for direct details', async () => {
   const f = fixture();

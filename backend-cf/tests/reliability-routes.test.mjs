@@ -10,7 +10,9 @@ function route(method,path,deps) {
   const node=ast.statements.find(n=>ts.isExpressionStatement(n)&&ts.isCallExpression(n.expression)&&
     n.expression.expression.getText(ast)===`api.${method}`&&n.expression.arguments[0]?.text===path);
   assert.ok(node,path);
-  const code=ts.transpileModule(`const handler=${node.expression.arguments.at(-1).getText(ast)};`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const shared=['/messages','/tea/interest'].includes(path)
+    ? ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='sendDirectMessage').getText(ast) : '';
+  const code=ts.transpileModule(shared+`const handler=${node.expression.arguments.at(-1).getText(ast)};`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   return Function(...Object.keys(deps),code+';return handler;')(...Object.values(deps));
 }
 const clean=v=>String(v??'').trim();

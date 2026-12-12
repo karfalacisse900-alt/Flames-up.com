@@ -11,6 +11,23 @@ export function isRetiredGathering(type: string) {
   return type !== 'meetup' && gatherings.has(type);
 }
 
+// Creation only. A public Club can still require approval for membership.
+// Reservations and bookings are separate products, not Deals.
+export function publicListingCreation(postType: string, commerce: any) {
+  const types = [postType];
+  if (commerce?.enabled !== false) {
+    const declared = commerce?.contentType ?? commerce?.content_type;
+    if (typeof declared === 'string') types.push(declared.trim().toLowerCase());
+  }
+  return types.some(type => gatherings.has(type) || ['club', 'group', 'deal', 'offer', 'local_offer'].includes(type));
+}
+
+export function publicListingAudience(input: any) {
+  return [input.visibility, input.commerce?.visibility].every(value => value === undefined || value === 'public')
+    && [input.audience, input.commerce?.audience].every(value =>
+      value === undefined || ['anyone', 'approval', 'public'].includes(value));
+}
+
 // Require a complete local date, clock and explicit offset. JS would silently
 // turn February 31 into a different day, or parse a date alone at UTC midnight.
 export function listingInstant(value: unknown): number {

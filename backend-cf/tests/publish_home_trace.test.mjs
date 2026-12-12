@@ -71,7 +71,7 @@ function matchesExpression(row, expression) {
   throw Error(`Unhandled fixture expression ${expression}`);
 }
 
-function harness({ initial = [], following = [], blocked = [], insertFailure = false, overrides = {} } = {}) {
+function harness({ initial = [], following = [], blocked = [], insertFailure = false, privateProfile = false, replayUnavailable = false, overrides = {} } = {}) {
   const posts = initial.map(row => ({ ...row }));
   const purchasables = [], prices = [], memberships = [];
   const assets = new Map();
@@ -127,7 +127,7 @@ function harness({ initial = [], following = [], blocked = [], insertFailure = f
     requirePhoneVerified: async () => null, rejectLargeRequest: () => null,
     requireSupabasePrimaryDatabase: () => null, supabasePrimaryConfigured: () => true,
     enforceRateLimit: async () => null, enforceUserRestriction: async () => null,
-    getSupabaseAppUserRowByAnyId: async (_, id) => id === author.id ? author : viewer,
+    getSupabaseAppUserRowByAnyId: async (_, id) => id === author.id ? { ...author, is_private: privateProfile } : viewer,
     supabaseAppUserToLegacyUser: value => value,
     screenCaptroText: async () => 'approved', validateCommerceInput, publicCommercePayload,
     commercePayloadWithPricing: (_, payload) => payload,
@@ -165,6 +165,7 @@ function harness({ initial = [], following = [], blocked = [], insertFailure = f
       if (table === 'app_follows') return following.map(id => ({ app_following_id: id, status: 'active' }));
       assert.equal(table, 'app_posts');
       const filters = query.filters || {};
+      if (replayUnavailable && filters['metadata->>client_request_id']) throw Error('UNAVAILABLE');
       let rows = posts.filter(row => Object.entries(filters).every(([key, condition]) => {
         if (key === 'home_listing') return !purchasables.some(item => item.post_id === row.id);
         if (query.order === pagination.feedKeysetOrder || key === 'and' || key.startsWith('home_'))
@@ -204,6 +205,61 @@ function harness({ initial = [], following = [], blocked = [], insertFailure = f
 
 const schedule = { starts_at: '2098-06-11T15:00:00Z', ends_at: '2098-06-11T16:00:00Z',
   time_zone: 'America/New_York', address: '90 Main St, Brooklyn, NY' };
+
+test('only new public listings can publish; commerce aliases and visibility overrides cannot bypass it', async () => {
+  const h = harness();
+  for (const post_type of ['club', 'group', 'deal', 'local_offer', 'offer', 'meetup', 'event', 'party', 'ticket', 'access_pass', 'concert', 'show']) {
+    for (const visibility of ['private', 'friends', 'followers', 'only_me', null]) {
+      const result = await h.publish(h.context({ body: { post_type, visibility, title: 'Private draft' } }));
+      assert.equal(result.status, 400);
+      assert.equal(result.value.code, 'LISTING_PUBLIC_REQUIRED');
+    }
+  }
+  for (const commerce of [{contentType:'club', audience:'followers'}, {content_type:'offer', visibility:'friends'},
+    {content_type:'deal', audience:'unknown'}, {contentType:'event', audience:'private'}]) {
+    const result = await h.publish(h.context({ body: {post_type:'general', visibility:'public', commerce} }));
+    assert.equal(result.value.code, 'LISTING_PUBLIC_REQUIRED');
+  }
+  assert.equal(h.posts.length + h.purchasables.length + h.memberships.length, 0);
+  const restricted = harness({ privateProfile:true });
+  const denied = await restricted.publish(restricted.context({body:{post_type:'club',title:'New Club',visibility:'public'}}));
+  assert.equal(denied.status,403);
+  assert.equal(denied.value.code,'LISTING_PUBLIC_PROFILE_REQUIRED');
+  assert.equal(restricted.posts.length,0);
+  const club = await h.publish(h.context({body:{post_type:'club', title:'Public club',
+    commerce:{content_type:'club', audience:'approval', approval_required:true}}}));
+  assert.equal(club.status,200);
+  assert.equal(h.posts[0].visibility,'public');
+  assert.equal(h.purchasables[0].visibility,'public');
+  assert.equal(h.purchasables[0].audience,'approval');
+  assert.equal(h.purchasables[0].approval_required,true);
+  const invalidAddress = await h.publish(h.context({body:{post_type:'meetup', title:'Sketch walk',
+    event:{...schedule,address:'NYC',city:'New York',venue_name:'Library'}}}));
+  assert.equal(invalidAddress.status,400);
+  assert.match(invalidAddress.value.detail,/address/i);
+  assert.equal(h.posts.length,1);
+});
+
+test('a pre-update private listing retry never creates a public copy, including a failed lookup', async () => {
+  const initial = [{ id:postId(391), legacy_post_id:postId(391), app_user_id:author.id, user_id:author.supabase_user_id,
+    post_type:'club', status:'active', title:'Original', visibility:'private', metadata:{ client_request_id:'prior' } }];
+  const h = harness({initial,privateProfile:true});
+  for (const visibility of ['private','public']) {
+    const repeated = await h.publish(h.context({body:{client_request_id:'prior', post_type:'club', visibility, title:'Changed'}}));
+    assert.equal(repeated.value.idempotent_replay,true);
+    assert.equal(repeated.value.visibility,'private');
+    assert.equal(h.posts[0].title,'Original');
+  }
+  assert.equal(h.posts.length,1);
+  assert.equal(h.posts[0].visibility,'private');
+  const other = h.context({viewerId:viewer.id});
+  assert.equal((await h.read(other,viewer.id,{prefetchedRows:h.posts})).length,0);
+  const unavailable = harness({initial,replayUnavailable:true});
+  const failed = await unavailable.publish(unavailable.context({body:{client_request_id:'prior',post_type:'club',title:'Changed'}}));
+  assert.equal(failed.status,503);
+  assert.equal(failed.value.code,'POST_LOOKUP_UNAVAILABLE');
+  assert.equal(unavailable.posts.length,1);
+});
 
 test('public profile and search suppress incomplete or ended legacy meetups, with original IDs intact for repair and old links', async () => {
   const active = validateCreatorEvent(schedule);
