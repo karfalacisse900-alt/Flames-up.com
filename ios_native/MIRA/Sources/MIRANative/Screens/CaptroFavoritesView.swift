@@ -19,7 +19,9 @@ struct CaptroFavoritePicker: View {
     NavigationStack {
       List {
         Text("Only you can see your saved posts.").font(.footnote).foregroundStyle(.secondary)
-        if loading { ProgressView("Loading collections…") }
+        if loading && store.collections.isEmpty {
+          ProgressView().accessibilityLabel("Loading collections")
+        }
         if let error { Text(error).foregroundStyle(.red); Button("Retry") { Task { await load() } } }
         ForEach(store.collections) { collection in
           Button {
@@ -30,15 +32,20 @@ struct CaptroFavoritePicker: View {
               FavoriteCollectionPreview(collection: collection)
               Text(collection.name).foregroundStyle(MIRATheme.Color.textPrimary)
               Spacer()
-              Image(systemName: selected.contains(collection.id) ? "checkmark.circle.fill" : "circle")
+              if original == nil {
+                Color.clear.frame(width: 20, height: 20)
+              } else {
+                Image(systemName: selected.contains(collection.id) ? "checkmark.circle.fill" : "circle")
+              }
             }.frame(minHeight: 44)
           }
           .accessibilityLabel(collection.name)
-          .accessibilityValue(selected.contains(collection.id) ? "Selected" : "Not selected")
-          .disabled(loading || saving)
+          .accessibilityValue(original == nil ? (loading ? "Loading" : "Unavailable") : (selected.contains(collection.id) ? "Selected" : "Not selected"))
+          .disabled(loading || saving || original == nil)
         }
-        Button("New collection") { name=""; naming=true }.disabled(loading || saving)
+        Button("New collection") { name=""; naming=true }.disabled(loading || saving || original == nil)
       }
+      .listStyle(.plain)
       .scrollContentBackground(.hidden).background(MIRATheme.Color.appBackground)
       .navigationTitle("Save to collections").navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -48,7 +55,7 @@ struct CaptroFavoritePicker: View {
             guard let original else { return }; saving=true
             Task {
               if await store.organize(previous: original, collectionIDs: selected) { dismiss() }
-              else { error="Couldn’t save your choices. Cancel or reload to try again." }
+              else { error="Couldnâ€™t save your choices. Cancel or reload to try again." }
               saving=false
             }
           }.disabled(loading || saving || original == nil)
@@ -92,7 +99,7 @@ private struct FavoriteCollectionPreview: View {
   var body: some View {
     Group {
       if let url=collection.previews?.first?.favoriteThumbnailURL {
-        RemoteMediaView(url: url, isVideo: false)
+        RemoteMediaView(url: url, isVideo: false, contentMode: .fill, maxPixelSize: 160, plainBackground: true)
       } else { Image(systemName: "square.stack").foregroundStyle(.secondary) }
     }.frame(width: 40,height:40).clipped().background(MIRATheme.Color.surfaceSoft).accessibilityHidden(true)
   }
@@ -105,7 +112,12 @@ struct CaptroFavoritesView: View {
   @State private var showsCollections = false
   @State private var entries: [CaptroFavoriteEntry] = []
   @State private var entriesOwner: String?
+  @State private var loadedVersion: Int?
+  @State private var savedPosition: String?
+  @State private var collectionPosition: String?
   @State private var loading = true
+  @State private var pageError: String?
+  @State private var accessDenied = false
   @State private var nextOffset = 0
   @State private var hasMore = false
   @State private var error: String?
@@ -133,12 +145,10 @@ struct CaptroFavoritesView: View {
         .font(.footnote).foregroundStyle(.secondary)
         .padding(.horizontal, 16).padding(.vertical, 8)
       if collectionID == nil {
-        HStack(spacing: 20) {
-          tab("All saved", collections: false)
-          tab("Collections", collections: true)
-          Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+          tabs
+          ScrollView(.horizontal, showsIndicators: false) { tabs }
         }
-        .padding(.horizontal, 16)
       }
       Divider()
 
@@ -147,12 +157,16 @@ struct CaptroFavoritesView: View {
           if let error {
             VStack(alignment: .leading, spacing: 4) {
               Text(error).font(.footnote)
-              Button("Retry") { Task { await load(reset: true) } }
+              Button {
+                Task { await load(reset: true) }
+              } label: {
+                Text("Retry").frame(minHeight: 44).contentShape(Rectangle())
+              }
             }.padding(.vertical, 8)
           }
-          if showsCollections {
+          if showsCollections && !accessDenied {
             ForEach(store.collections) { collection in
-              collectionRow(collection)
+              collectionRow(collection).id(collection.id)
               Divider()
             }
             if store.collections.isEmpty {
@@ -160,19 +174,29 @@ struct CaptroFavoritesView: View {
             }
           } else if entriesOwner == store.accountID && !entries.isEmpty {
             ForEach(entries) { entry in
-              savedRow(entry)
+              savedRow(entry).id(entry.id)
               Divider()
             }
             if hasMore {
-              Button(loading ? "Loading…" : "Load more") {
+              if let pageError {
+                Text(pageError).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
+              }
+              Button {
                 Task { await load(reset: false) }
-              }.frame(minHeight: 44).disabled(loading)
+              } label: {
+                Text(pageError == nil ? "Load more" : "Retry")
+                  .frame(minHeight: 44).contentShape(Rectangle())
+              }.disabled(loading)
             }
           } else {
-            emptyRow(collectionID == nil ? "Nothing saved yet. Tap a post’s star to save it." : "No saved posts in this collection.")
+            emptyRow(collectionID == nil ? "Nothing saved yet. Tap a postâ€™s star to save it." : "No saved posts in this collection.")
           }
-        }.padding(.horizontal, 16)
+        }
+        .scrollTargetLayout()
+        .padding(.horizontal, 16)
       }
+      .scrollPosition(id: showsCollections ? $collectionPosition : $savedPosition)
+      .id(showsCollections)
       .refreshable { await load(reset: true) }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -196,10 +220,21 @@ struct CaptroFavoritesView: View {
     }
     .overlay(alignment: .top) { CaptroFavoriteNotice(store: store) }
     .disabled(managing)
-    .task(id: store.changeVersion) { await load(reset: true) }
+    .task(id: store.changeVersion) {
+      // Returning from details must not replace multiple loaded pages with page one.
+      guard entriesOwner != store.accountID || loadedVersion != store.changeVersion else { return }
+      await load(reset: true)
+    }
     .onChange(of: store.accountID) { _, _ in
       entries = []
       entriesOwner = nil
+      loadedVersion = nil
+      savedPosition = nil
+      collectionPosition = nil
+      hasMore = false
+      nextOffset = 0
+      pageError = nil
+      accessDenied = false
       naming = false
       deleting = nil
       error = nil
@@ -216,6 +251,15 @@ struct CaptroFavoritesView: View {
       Button("Delete collection", role: .destructive) { manage(id: collection.id, name: nil) }
       Button("Cancel", role: .cancel) {}
     } message: { _ in Text("The posts in this collection will stay in All saved.") }
+  }
+
+  private var tabs: some View {
+    HStack(spacing: 20) {
+      tab("All saved", collections: false)
+      tab("Collections", collections: true)
+    }
+    .fixedSize(horizontal: true, vertical: false)
+    .padding(.horizontal, 16)
   }
 
   private func tab(_ title: String, collections: Bool) -> some View {
@@ -270,7 +314,7 @@ struct CaptroFavoritesView: View {
         HStack(spacing: 12) {
           Group {
             if let url = post.favoriteThumbnailURL {
-              RemoteMediaView(url: url, isVideo: false, maxPixelSize: 200, plainBackground: true)
+              RemoteMediaView(url: url, isVideo: false, contentMode: .fill, maxPixelSize: 200, plainBackground: true)
             } else { Image(systemName: "doc.text").foregroundStyle(.secondary) }
           }.frame(width: 54, height: 54).clipped().accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 3) {
@@ -287,11 +331,13 @@ struct CaptroFavoritesView: View {
       HStack {
         Text("Post unavailable").foregroundStyle(.secondary)
         Spacer()
-        Button("Remove") {
+        Button {
           Task {
             do { await store.remove(state: try await store.loadState(postID: entry.id)) }
             catch { self.error = error.localizedDescription }
           }
+        } label: {
+          Text("Remove").frame(minHeight: 44).contentShape(Rectangle())
         }
       }.frame(minHeight: 44)
     }
@@ -313,10 +359,12 @@ struct CaptroFavoritesView: View {
   private func load(reset: Bool) async {
     if loading && !reset { return }
     let owner = store.accountID
+    let version = store.changeVersion
     let token = UUID()
     request = token
     loading = true
     error = nil
+    pageError = nil
     defer { if request == token { loading = false } }
     do {
       let page = try await store.page(collectionID: collectionID, offset: reset ? 0 : nextOffset)
@@ -328,11 +376,25 @@ struct CaptroFavoritesView: View {
         entries += page.entries.filter { !ids.contains($0.id) }
       }
       entriesOwner = owner
+      loadedVersion = version
+      accessDenied = false
       hasMore = page.hasMore
       nextOffset = page.nextOffset
     } catch is CancellationError {
     } catch {
-      if request == token, !Task.isCancelled, owner == store.accountID { self.error = error.localizedDescription }
+      guard request == token, !Task.isCancelled, owner == store.accountID else { return }
+      if CaptroRefreshFailure.deniesFeedAccess(error) {
+        entries = []
+        entriesOwner = nil
+        loadedVersion = nil
+        hasMore = false
+        accessDenied = true
+      }
+      if reset || accessDenied {
+        self.error = error.localizedDescription
+      } else {
+        pageError = CaptroRefreshFailure.message(error, content: "more saved posts", cached: false)
+      }
     }
   }
 }

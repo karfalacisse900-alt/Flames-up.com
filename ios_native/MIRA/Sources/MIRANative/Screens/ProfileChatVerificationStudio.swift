@@ -702,19 +702,23 @@ public struct ProfileNativeView: View {
   private var profileHeader: some View {
     VStack(alignment: .leading, spacing: 18) {
       CaptroProfessionalProfileHeader(user: model.user, api: model.api, selection: $professionalSelection, posts: model.posts)
-      HStack(spacing: 10) {
-      Button { showEditProfile = true } label: {
-        Text("Edit profile")
+      ProfileActionRow {
+        Button { showEditProfile = true } label: {
+          Text("Edit profile")
+        }
+        .buttonStyle(CaptroProfileActionStyle(primary: true))
+        .accessibilityIdentifier("profile.edit")
+        .disabled(model.user == nil)
+        if let id = model.user?.id, let link = CaptroProfileLink.url(userID: id) {
+          ShareLink(item: link) { Text("Share profile") }.buttonStyle(CaptroProfileActionStyle())
+        }
       }
-      .buttonStyle(CaptroProfileActionStyle(primary: true))
-      .accessibilityIdentifier("profile.edit")
-      .disabled(model.user == nil)
-      if let id = model.user?.id, let link = CaptroProfileLink.url(userID: id) {
-        ShareLink(item: link) { Text("Share profile") }.buttonStyle(CaptroProfileActionStyle())
+      NavigationLink {
+        CaptroFollowRequestsView(api: model.api)
+      } label: {
+        Text("Follow requests").font(.subheadline)
+          .frame(minHeight: MIRATheme.Layout.minimumTarget).contentShape(Rectangle())
       }
-      }
-      NavigationLink("Follow requests") { CaptroFollowRequestsView(api: model.api) }
-        .font(.subheadline).frame(minHeight: 44)
     }
     .padding(.horizontal, 20)
     .padding(.top, 12)
@@ -801,6 +805,18 @@ struct ProfileActivityNativeView: View {
     (model.commerceDashboard.map { $0.myStuff.contains { $0.entitlement != nil && $0.contentType != "creator_support" } || !$0.created.isEmpty || !$0.pendingRequests.isEmpty } ?? false)
   }
 
+}
+
+private struct ProfileActionRow<Content: View>: View {
+  @Environment(\.dynamicTypeSize) private var textSize
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    let layout = textSize >= .xxLarge
+      ? AnyLayout(VStackLayout(spacing: 10))
+      : AnyLayout(HStackLayout(spacing: 10))
+    layout { content() }
+  }
 }
 
 private struct ProfileToolbarDestinationButton<Destination: View>: View {
@@ -1334,7 +1350,7 @@ public struct UserProfileNativeView: View {
       } else if model.isBlockedBy {
         profileStatusNotice("This profile is unavailable.")
       } else {
-        HStack(spacing: MIRATheme.Space.sm) {
+        ProfileActionRow {
           Button {
             Task { await model.toggleFollow() }
           } label: {
@@ -1351,10 +1367,10 @@ public struct UserProfileNativeView: View {
           }
           .buttonStyle(CaptroProfileActionStyle())
           .disabled(isOpeningMessage || model.user == nil)
-          if let user = model.user, user.professional?.contains(where: { $0.role == "creator" }) == true {
-            CaptroSupportAction(creatorID: model.userId, name: CaptroSupportPolicy.recipientName(user.fullName, fallback: user.displayName),
-              username: user.username ?? "", avatar: user.profileImage, api: model.api, approvedCreator: true)
-          }
+        }
+        if let user = model.user, user.professional?.contains(where: { $0.role == "creator" }) == true {
+          CaptroSupportAction(creatorID: model.userId, name: CaptroSupportPolicy.recipientName(user.fullName, fallback: user.displayName),
+            username: user.username ?? "", avatar: user.profileImage, api: model.api, approvedCreator: true)
         }
       }
     }
@@ -1758,17 +1774,18 @@ struct EditProfileNativeView: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: MIRATheme.Space.xl) {
-          VStack(spacing: MIRATheme.Space.md) {
-            profilePhoto
-            Button { showPicturePicker = true } label: {
+          Button { showPicturePicker = true } label: {
+            VStack(spacing: MIRATheme.Space.xxs) {
+              profilePhoto
               Text("Change profile picture")
-                .font(.system(size: 14, weight: .semibold))
+                .miraText(.label)
                 .foregroundStyle(MIRATheme.Color.forest)
-            }
-            .disabled(isSaving)
-            .buttonStyle(.miraPress)
+                .frame(minHeight: MIRATheme.Layout.minimumTarget)
+            }.contentShape(Rectangle())
           }
-          .padding(.top, MIRATheme.Space.sm)
+          .disabled(isSaving)
+          .buttonStyle(.miraPress)
+          .accessibilityLabel("Change profile picture")
 
           VStack(spacing: MIRATheme.Space.md) {
             editField(title: "Name", text: $fullName, placeholder: "Your name")
@@ -1776,16 +1793,12 @@ struct EditProfileNativeView: View {
             editField(title: "Bio", text: $bio, placeholder: "A little about you")
             editField(title: "City", text: $city, placeholder: "Optional city, not an exact address")
             editField(title: "Open to", text: $openTo, placeholder: "Photo walks · Creative projects")
-            Text("Use 3-20 lowercase letters, numbers, underscores, or periods. Do not include @.")
-              .font(.system(size: 12, weight: .medium))
-              .foregroundStyle(MIRATheme.Color.textMuted)
-              .frame(maxWidth: .infinity, alignment: .leading)
           }
 
           if let errorMessage {
             Text(errorMessage)
-              .font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(.red)
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(MIRATheme.Color.textError)
               .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
@@ -1861,11 +1874,14 @@ struct EditProfileNativeView: View {
   private func editField(title: String, text: Binding<String>, placeholder: String) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title)
-        .font(.system(size: 13, weight: .semibold))
+        .font(.footnote.weight(.semibold))
         .foregroundStyle(MIRATheme.Color.textMuted)
-      TextField(placeholder, text: text)
+        .accessibilityHidden(true)
+      TextField(placeholder, text: text, axis: title == "Bio" ? .vertical : .horizontal)
+        .accessibilityLabel(Text(title))
+        .lineLimit(title == "Bio" ? 5 : 1)
         .font(.body)
-        .textInputAutocapitalization(title == "Username" ? .never : .words)
+        .textInputAutocapitalization(title == "Username" ? .never : title == "Bio" ? .sentences : .words)
         .autocorrectionDisabled(title == "Username")
         .padding(.horizontal, MIRATheme.Space.md)
         .padding(.vertical, 12)
@@ -1873,6 +1889,11 @@ struct EditProfileNativeView: View {
         .background(MIRATheme.Color.surface)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(MIRATheme.Color.hairline, lineWidth: 0.5))
+      if title == "Username" {
+        Text("Use 3–20 lowercase letters, numbers, underscores, or periods. Leave out @.")
+          .font(.caption).foregroundStyle(MIRATheme.Color.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
     }
   }
 

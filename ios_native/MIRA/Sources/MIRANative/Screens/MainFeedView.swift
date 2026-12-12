@@ -1451,7 +1451,7 @@ public struct MainFeedView: View {
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.miraPress)
         .accessibilityLabel("Create post")
         .accessibilityIdentifier("home.create.post")
       }
@@ -1460,12 +1460,12 @@ public struct MainFeedView: View {
       .accessibilityIdentifier("home.fixed.controls")
 
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 12) {
+        LazyHStack(spacing: 12) {
           if !isGuest {
             NavigationLink(destination: CreateStoryNativeView(api: model.api).miraHideTabBarOnAppear()) {
               homeStoryAvatar(url: homeAvatarURL, unseen: false, add: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.miraPress)
             .accessibilityLabel("Add story")
           }
           ForEach(homeStories) { group in
@@ -1474,7 +1474,7 @@ public struct MainFeedView: View {
             } label: {
               homeStoryAvatar(url: group.userProfileImage, unseen: group.hasUnviewed == true, add: false, clubName: group.ownerType == "club" ? group.displayName : nil)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.miraPress)
             .accessibilityLabel("View \(group.displayName)'s story")
           }
         }
@@ -1493,9 +1493,9 @@ public struct MainFeedView: View {
       }
     }
     .frame(height: 78)
-    .background(MIRATheme.Color.surface)
+    .background(MIRATheme.Color.appBackground)
     .overlay(alignment: .bottom) {
-      Rectangle().fill(MIRATheme.Color.hairline).frame(height: 0.5)
+      MIRAHairline(color: MIRATheme.Color.hairline)
     }
     .zIndex(10)
   }

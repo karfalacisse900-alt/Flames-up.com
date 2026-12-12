@@ -63,6 +63,7 @@ final class ConversationNativeModel: ObservableObject {
   @Published private(set) var hasThreadSnapshot = false
   @Published var isSyncing = false
   @Published var isLoadingOlder = false
+  @Published private(set) var earlierLoadFailed = false
   @Published var hasOlderMessages = false
   @Published var isSending = false
   @Published var isUploading = false
@@ -72,7 +73,8 @@ final class ConversationNativeModel: ObservableObject {
   private let scope: String
   private let cacheScope: String
   private var invalidated = false
-  private var accessRevoked = false
+  @Published private var accessRevoked = false
+  var canCompose: Bool { valid && !accessRevoked }
   private var accessGeneration = 0
   private var persistenceTask: Task<Void, Never>?
   private func accepts(_ generation: Int) -> Bool { valid && generation == accessGeneration }
@@ -295,6 +297,7 @@ final class ConversationNativeModel: ObservableObject {
     lastSyncedAt = nil
     lastServerSequence = nil
     hasOlderMessages = false
+    earlierLoadFailed = false
     // An expired login must hide this screen, not discard unsent drafts or the
     // account-scoped snapshot needed after the user signs back in.
     errorMessage = status == 401
@@ -313,6 +316,7 @@ final class ConversationNativeModel: ObservableObject {
     let generation = accessGeneration
     guard accepts(generation), !accessRevoked, hasOlderMessages, !isLoadingOlder, let before = messages.first?.createdAt else { return }
     isLoadingOlder = true
+    earlierLoadFailed = false
     defer { isLoadingOlder = false }
     do {
       let rows: [MIRAMessage]
@@ -340,7 +344,7 @@ final class ConversationNativeModel: ObservableObject {
     } catch {
       guard accepts(generation), !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
       if await clearIfAccessRevoked(error) { return }
-      errorMessage = messages.isEmpty ? "Could not load earlier messages." : nil
+      earlierLoadFailed = true
     }
   }
 
@@ -368,7 +372,7 @@ final class ConversationNativeModel: ObservableObject {
         guard accepts(generation), !accessRevoked else { return }
         try await stageAttachment(data: data, types: item.supportedContentTypes)
       } catch {
-        if accepts(generation) { attachmentError = "Couldn’t read the selected attachment. Choose it again." }
+        if accepts(generation) { attachmentError = "Couldnâ€™t read the selected attachment. Choose it again." }
       }
     }
   }
@@ -394,7 +398,7 @@ final class ConversationNativeModel: ObservableObject {
     defer { isSubmittingDraft = false }
     for attachment in attachments {
       guard let data = await loadLocalRetryData(from: attachment.file), accepts(generation), !accessRevoked else {
-        if accepts(generation) { attachmentError = "Couldn’t open this attachment. Remove it and choose it again." }
+        if accepts(generation) { attachmentError = "Couldnâ€™t open this attachment. Remove it and choose it again." }
         return
       }
       let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -439,7 +443,7 @@ final class ConversationNativeModel: ObservableObject {
       localId = replacingLocalId
     } else {
       guard let localURL = await localStore.storeOutgoingMedia(data: data, fileName: fileName) else {
-        attachmentError = "Couldn’t save this attachment for sending. Try again."
+        attachmentError = "Couldnâ€™t save this attachment for sending. Try again."
         return false
       }
       guard accepts(generation), !accessRevoked else { return false }
@@ -758,10 +762,12 @@ public struct ConversationNativeView: View {
               if model.hasOlderMessages {
                 loadEarlierControl
               }
-              ForEach(model.messages) { message in
-                messageBubble(message)
+              let rows = model.messages
+              ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
+                let startsRun = index == 0 || startsMessageRun(message, after: rows[index - 1])
+                messageBubble(message, startsRun: startsRun)
                   .background(CaptroFeedViewportMarker(owner: model.viewport, postID: message.id, feed: "chat").allowsHitTesting(false))
-                  .padding(.top, startsMessageRun(message) ? 8 : 0)
+                  .padding(.top, startsRun ? 8 : 0)
                   .id(message.id)
               }
               Color.clear
@@ -793,11 +799,17 @@ public struct ConversationNativeView: View {
             }
             return
           }
-          let isOwnNewMessage = model.messages.last?.senderId == model.currentUserId
-          let shouldStayPinnedToBottom = oldIDs.last != last && (isViewingLatestMessage || isOwnNewMessage)
-          if oldIDs.last != last && !shouldStayPinnedToBottom { hasNewMessages = true }
-          guard shouldStayPinnedToBottom else { return }
+          // Deletion, reordering and an acknowledged local send can change the
+          // final ID without adding a message. Keep the reader's position.
+          guard oldIDs.last != last, !oldIDs.contains(last) else { return }
+          let outgoing = model.messages.last?.senderId == model.currentUserId
+          if outgoing, !last.hasPrefix("local-"), oldIDs.last?.hasPrefix("local-") == true { return }
+          guard isViewingLatestMessage || outgoing else {
+            hasNewMessages = true
+            return
+          }
           DispatchQueue.main.async {
+            guard model.messages.last?.id == last else { return }
             withAnimation(CaptroMotion.feedChromeAnimation(reduceMotion: reduceMotion)) {
               proxy.scrollTo("chat-bottom", anchor: .bottom)
             }
@@ -817,7 +829,7 @@ public struct ConversationNativeView: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      composerContainer
+      if model.canCompose { composerContainer }
     }
     .background(ChatRoomPalette.background)
     .miraScreenEnter(.push)
@@ -891,18 +903,20 @@ public struct ConversationNativeView: View {
     .sheet(isPresented: $showActivityDetails) {
       if let activity = model.groupInfo?.activity {
         NavigationStack {
-          VStack(alignment: .leading, spacing: 12) {
-            Text(activity.title).font(.title2.bold())
-            if let subtitle = activity.subtitle { Text(subtitle) }
-            if let detail = activity.detail { Text(detail).foregroundStyle(.secondary) }
-            Spacer()
+          ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+              Text(activity.title).font(.title2.bold())
+              if let subtitle = activity.subtitle { Text(subtitle) }
+              if let detail = activity.detail { Text(detail).foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
           }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(24)
+          .background(MIRATheme.Color.appBackground)
           .navigationTitle("Club activity")
           .navigationBarTitleDisplayMode(.inline)
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
       }
     }
     .photosPicker(isPresented: $showMediaPicker, selection: $pickerItems, maxSelectionCount: nil,
@@ -919,12 +933,10 @@ public struct ConversationNativeView: View {
       chatHeader
       if let pinned = model.groupInfo?.pinnedMessage, !pinned.isEmpty {
         ClubPinnedMessageRow(message: pinned) { showPinnedMessage = true }
+        MIRAHairline(color: ChatRoomPalette.hairline)
       }
-      Rectangle()
-        .fill(MIRATheme.Color.hairline)
-        .frame(height: 0.5)
     }
-    .background(MIRATheme.Color.surface)
+    .background(ChatRoomPalette.background)
   }
 
   private var chatHeader: some View {
@@ -932,16 +944,18 @@ public struct ConversationNativeView: View {
       headerControls
       if let notice = model.syncNotice {
         Button { Task { await model.retryRefresh() } } label: {
-          Text(notice.hasPrefix("Offline") ? notice : "Reconnecting…")
+          Text(notice.hasPrefix("Offline") ? notice : "Reconnectingâ€¦")
             .miraText(.metadata).foregroundStyle(MIRATheme.Color.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16).padding(.bottom, 4)
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityHint("Retry message updates")
         .accessibilityIdentifier("chat.sync.status")
       }
     }
     .background(ChatRoomPalette.composer)
+    .overlay(alignment: .bottom) { MIRAHairline(color: ChatRoomPalette.hairline) }
   }
 
   private var headerControls: some View {
@@ -953,7 +967,7 @@ public struct ConversationNativeView: View {
         Image(systemName: "chevron.left")
           .font(.system(size: 19, weight: .semibold))
           .foregroundStyle(MIRATheme.Color.textPrimary)
-            .frame(width: 44, height: 44)
+          .frame(width: 44, height: 44).contentShape(Rectangle())
       }
       .buttonStyle(.miraPress)
       .accessibilityLabel("Back")
@@ -984,10 +998,6 @@ public struct ConversationNativeView: View {
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 2)
-    .background(ChatRoomPalette.composer)
-    .overlay(alignment: .bottom) {
-      MIRAHairline(color: ChatRoomPalette.hairline)
-    }
   }
 
   private var chatHeading: some View {
@@ -1070,7 +1080,7 @@ public struct ConversationNativeView: View {
           if index.isMultiple(of: 2) { Spacer(minLength: 72) }
           RoundedRectangle(cornerRadius: 20, style: .continuous)
             .fill(MIRATheme.Color.surfaceSoft)
-            .frame(width: CGFloat(index.isMultiple(of: 2) ? 190 : 245), height: 42)
+            .frame(maxWidth: index.isMultiple(of: 2) ? 190 : 245).frame(height: 42)
           if !index.isMultiple(of: 2) { Spacer(minLength: 72) }
         }
       }
@@ -1080,40 +1090,42 @@ public struct ConversationNativeView: View {
   }
 
   @ViewBuilder
-  private func messageBubble(_ message: MIRAMessage) -> some View {
+  private func messageBubble(_ message: MIRAMessage, startsRun: Bool) -> some View {
     if model.isGroup {
-      clubMessageBubble(message)
+      clubMessageBubble(message, startsRun: startsRun)
     } else {
       directMessageBubble(message)
     }
   }
 
-  private func clubMessageBubble(_ message: MIRAMessage) -> some View {
+  private func clubMessageBubble(_ message: MIRAMessage, startsRun: Bool) -> some View {
     let outgoing = isOutgoing(message)
     let sender = model.groupInfo?.members?.first { $0.id == message.senderId }
-    return HStack(alignment: .top, spacing: 10) {
-      if startsMessageRun(message) {
+    return HStack(alignment: .top, spacing: 2) {
+      if startsRun {
         NavigationLink(destination: UserProfileNativeView(userId: message.senderId ?? "", api: model.api)) {
           RemoteAvatar(url: message.profileImage ?? sender?.profileImage, size: 32)
+            .frame(width: 44, height: 44, alignment: .topLeading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(message.senderId == nil)
-      } else { Color.clear.frame(width: 32, height: 1).accessibilityHidden(true) }
+      } else { Color.clear.frame(width: 44, height: 1).accessibilityHidden(true) }
       VStack(alignment: .leading, spacing: 5) {
-        if startsMessageRun(message) {
-        HStack(spacing: 6) {
-          Text(outgoing ? "You" : (message.fullName ?? message.username ?? sender?.displayName ?? "Member"))
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(MIRATheme.Color.textPrimary)
-          if let role = sender?.role, role == "owner" || role == "admin" {
-            Text(role == "owner" ? "HOST" : "MOD")
-              .font(.system(size: 9, weight: .semibold))
+        if startsRun {
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(outgoing ? "You" : (message.fullName ?? message.username ?? sender?.displayName ?? "Member"))
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(MIRATheme.Color.textPrimary)
+            if let role = sender?.role, role == "owner" || role == "admin" {
+              Text(role == "owner" ? "HOST" : "MOD")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(MIRATheme.Color.textMuted)
+            }
+            Text(clubMessageTime(message.createdAt))
+              .font(.caption2)
               .foregroundStyle(MIRATheme.Color.textMuted)
           }
-          Text(clubMessageTime(message.createdAt))
-            .font(.system(size: 11))
-            .foregroundStyle(MIRATheme.Color.textMuted)
-        }
         }
         if let link = clubMessageLinkURL(message.content) {
           ClubChatLinkMessage(url: link, api: model.api)
@@ -1127,8 +1139,8 @@ public struct ConversationNativeView: View {
           )
         }
         if message.status == "failed" {
-          Text("Failed to send · long press to retry")
-            .font(.system(size: 11))
+          Text("Failed to send Â· long press to retry")
+            .font(.caption2)
             .foregroundStyle(MIRATheme.Color.textError)
         }
       }
@@ -1155,10 +1167,8 @@ public struct ConversationNativeView: View {
     }
   }
 
-  private func startsMessageRun(_ message: MIRAMessage) -> Bool {
-    guard let index = model.messages.firstIndex(where: { $0.id == message.id }), index > 0 else { return true }
-    let previous = model.messages[index - 1]
-    return previous.senderId != message.senderId
+  private func startsMessageRun(_ message: MIRAMessage, after previous: MIRAMessage) -> Bool {
+    previous.senderId != message.senderId
       || conversationSortDate(message).timeIntervalSince(conversationSortDate(previous)) > 300
   }
 
@@ -1246,19 +1256,21 @@ public struct ConversationNativeView: View {
           ProgressView()
             .scaleEffect(0.75)
         }
-        Text(model.isLoadingOlder ? "Loading earlier messages..." : "Load earlier messages")
-          .font(.system(size: 12, weight: .semibold))
+        Text(model.isLoadingOlder ? "Loading earlier messagesâ€¦" :
+               (model.earlierLoadFailed ? "Retry loading earlier messages" : "Load earlier messages"))
+          .font(.caption.weight(.semibold))
       }
       .foregroundStyle(MIRATheme.Color.textSecondary)
       .padding(.horizontal, 12)
       .padding(.vertical, 8)
       .background(MIRATheme.Color.surfaceSoft)
       .clipShape(Capsule())
+      .frame(minHeight: 44).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(model.isLoadingOlder)
     .onAppear {
-      guard model.messages.count >= 35 else { return }
+      guard !model.earlierLoadFailed, model.messages.count >= 35 else { return }
       Task { await model.loadOlderMessagesIfNeeded() }
     }
   }
@@ -1269,7 +1281,7 @@ public struct ConversationNativeView: View {
     case "sending":
       return message.uploadStatus == "uploading" ? "uploading" : "sending"
     case "failed":
-      return "failed · hold to retry"
+      return "failed Â· hold to retry"
     case "delivered":
       return "delivered"
     case "read":
@@ -1300,7 +1312,7 @@ public struct ConversationNativeView: View {
   private var composer: some View {
     VStack(alignment: .leading, spacing: 4) {
       if model.isPreparingAttachments || model.isUploading {
-        ProgressView(model.isPreparingAttachments ? "Preparing attachments…" : "Sending…")
+        ProgressView(model.isPreparingAttachments ? "Preparing attachmentsâ€¦" : "Sendingâ€¦")
           .font(.footnote).padding(.horizontal, 16)
       }
       if !model.attachments.isEmpty {
@@ -1355,7 +1367,7 @@ public struct ConversationNativeView: View {
         .buttonStyle(.plain).disabled(model.composerBusy)
         .accessibilityLabel("Add attachment")
 
-        TextField(model.isGroup ? "Message the club…" : "Message", text: $model.draft, axis: .vertical)
+        TextField(model.isGroup ? "Message the clubâ€¦" : "Message", text: $model.draft, axis: .vertical)
           .lineLimit(1...4).miraText(.body).foregroundStyle(MIRATheme.Color.textPrimary)
           .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
           .overlay { RoundedRectangle(cornerRadius: 22).stroke(ChatRoomPalette.hairline, lineWidth: 1) }
@@ -1465,6 +1477,8 @@ private struct MessageBubbleContent: View {
   let maxWidth: CGFloat
   let timestamp: String?
   let editorial: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
   @State private var isVideoPlaying = false
   @State private var measuredRatio: CGFloat?
 
@@ -1480,7 +1494,7 @@ private struct MessageBubbleContent: View {
         Text(timestamp)
           .miraText(.metadata)
           .foregroundStyle(outgoing && !hasLargeMedia ? ChatRoomPalette.outgoingTimestamp : ChatRoomPalette.incomingTimestamp)
-          .lineLimit(1)
+          .fixedSize(horizontal: false, vertical: true)
           .padding(.top, hasLargeMedia ? 0 : 1)
       }
     }
@@ -1543,11 +1557,12 @@ private struct MessageBubbleContent: View {
           url: url,
           isVideo: isVideo,
           placeholderURL: isVideo ? (message.posterUrl ?? message.thumbnailUrl) : (message.thumbnailUrl ?? message.posterUrl),
-          shouldPlay: isVideo && isVideoPlaying,
+          shouldPlay: isVideo && isVideoPlaying && scenePhase == .active,
           maxPixelSize: 900,
           showsVideoPlaceholderIcon: false,
           placeholderColor: .clear,
           plainBackground: true,
+          onMediaFailure: { if isVideo { isVideoPlaying = false } },
           onMeasuredRatio: { ratio in
             if ratio.isFinite, ratio > 0, measuredRatio != ratio { measuredRatio = ratio }
           }
@@ -1570,7 +1585,12 @@ private struct MessageBubbleContent: View {
           guard isVideo else { return }
           toggleVideoPlayback()
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(isVideo ? (isVideoPlaying ? "Pause video message" : "Play video message") : "Image message")
+        .accessibilityAddTraits(isVideo ? .isButton : .isImage)
+        .onChange(of: scenePhase) { _, phase in
+          if phase != .active { isVideoPlaying = false }
+        }
         .onChange(of: url) { _, _ in
           isVideoPlaying = false
           measuredRatio = nil
@@ -1584,7 +1604,7 @@ private struct MessageBubbleContent: View {
   private func toggleVideoPlayback() {
     CaptroHaptics.light()
     MIRAApplePerformanceLogger.event(isVideoPlaying ? "chat_video_pause" : "chat_video_prepare")
-    withAnimation(CaptroMotion.smallMenuAnimation(reduceMotion: false)) {
+    withAnimation(CaptroMotion.smallMenuAnimation(reduceMotion: reduceMotion)) {
       isVideoPlaying.toggle()
     }
   }

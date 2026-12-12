@@ -42,7 +42,7 @@ struct CaptroFollowRequestsView: View {
   @State private var requestGeneration = UUID()
   var body: some View {
     List {
-      if loading { ProgressView("Loading requests…") }
+      if loading && requests.isEmpty { ProgressView().accessibilityLabel("Loading requests") }
       if let error { Text(error); Button("Try again") { Task { await load() } } }
       if !loading && error == nil && requests.isEmpty { Text("No pending requests") }
       ForEach(requests) { user in
@@ -57,7 +57,13 @@ struct CaptroFollowRequestsView: View {
       if let nextSkip, nextSkip > 0 {
         Button("Load more requests") { Task { await load(reset: false) } }.disabled(loading)
       }
-    }.navigationTitle("Follow requests").task { await load() }.refreshable { await load() }
+    }
+    .listStyle(.plain)
+    .scrollContentBackground(.hidden)
+    .background(MIRATheme.Color.appBackground)
+    .navigationTitle("Follow requests").navigationBarTitleDisplayMode(.inline)
+    .miraNavigationSurface()
+    .task { await load() }.refreshable { await load() }
   }
   private struct Page: Decodable { let users: [MIRAUser]; let nextSkip: Int? }
   private func load(reset: Bool = true) async {
@@ -149,9 +155,14 @@ struct CaptroProfilePlans: View {
 struct CaptroProfileIntroduction: View {
   let user: MIRAUser?
   var professionalRole: CaptroProfessionalPublicRole? = nil
+  @Environment(\.dynamicTypeSize) private var textSize
+
   var body: some View {
+    let identity = textSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: MIRATheme.Space.sm))
+      : AnyLayout(HStackLayout(spacing: 18))
     VStack(alignment: .leading, spacing: MIRATheme.Space.sm) {
-      HStack(spacing: 18) {
+      identity {
         RemoteAvatar(url: user?.profileImage, size: 84)
         VStack(alignment: .leading, spacing: MIRATheme.Space.xxs) {
           HStack(spacing: 5) {
@@ -165,8 +176,10 @@ struct CaptroProfileIntroduction: View {
           if let city = user?.city?.nonemptyProfileText {
             Label(city, systemImage: "mappin.and.ellipse").foregroundStyle(MIRATheme.Color.textSecondary)
           }
-        }.miraText(.preview)
-        Spacer(minLength: 0)
+        }
+        .miraText(.preview)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
       if let bio = user?.bio?.nonemptyProfileText {
         Text(bio).miraText(.body).fixedSize(horizontal: false, vertical: true)
@@ -209,7 +222,12 @@ struct CaptroProfileActionStyle: ButtonStyle {
   var primary = false
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.font(.subheadline.weight(.semibold))
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.horizontal, 8)
+      .padding(.vertical, 6)
       .frame(maxWidth: .infinity, minHeight: 46)
+      .contentShape(Rectangle())
       .foregroundStyle(primary ? Color.white : Color.primary)
       .background(primary ? Color(white: 0.10) : Color(uiColor: .secondarySystemBackground),
                   in: RoundedRectangle(cornerRadius: 7))

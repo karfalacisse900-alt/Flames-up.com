@@ -359,6 +359,7 @@ private struct PrivacySettingsNativeView: View {
 
 private struct BlockedAccountsNativeView: View {
   let api: MIRAAPIClient
+  @Environment(\.dynamicTypeSize) private var textSize
   @State private var rows: [SettingsBlockedAccount] = []
   @State private var isLoading = false
   @State private var errorMessage: String?
@@ -383,10 +384,10 @@ private struct BlockedAccountsNativeView: View {
               .font(.system(size: 24, weight: .semibold))
               .foregroundStyle(MIRATheme.Color.forest)
             Text("No blocked accounts")
-              .font(.system(size: 16, weight: .semibold))
+              .font(.callout.weight(.semibold))
               .foregroundStyle(MIRATheme.Color.textPrimary)
             Text("People you block will show here so you can manage them later.")
-              .font(.system(size: 13, weight: .medium))
+              .font(.footnote)
               .foregroundStyle(MIRATheme.Color.textSecondary)
           }
           .padding(MIRATheme.Space.md)
@@ -417,32 +418,36 @@ private struct BlockedAccountsNativeView: View {
   }
 
   private func blockedRow(_ row: SettingsBlockedAccount) -> some View {
-    HStack(spacing: MIRATheme.Space.sm) {
-      RemoteAvatar(url: row.user?.profileImage, size: 38)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(row.user?.displayName ?? "Captro user")
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(MIRATheme.Color.textPrimary)
-          .lineLimit(1)
-        Text(row.user?.username.map { "@\(MIRAUsernameRules.normalized($0))" } ?? "Blocked account")
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(MIRATheme.Color.textSecondary)
-          .lineLimit(1)
+    let layout = textSize >= .xxLarge
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(spacing: 8))
+    return layout {
+      HStack(spacing: MIRATheme.Space.sm) {
+        RemoteAvatar(url: row.user?.profileImage, size: 38)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(row.user?.displayName ?? "Captro user")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(MIRATheme.Color.textPrimary)
+          Text(row.user?.username.map { "@\(MIRAUsernameRules.normalized($0))" } ?? "Blocked account")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(MIRATheme.Color.textSecondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
       }
-      Spacer()
+      .frame(maxWidth: .infinity, alignment: .leading)
       Button {
         pendingUnblock = row
       } label: {
         Text("Unblock")
           .font(.subheadline.weight(.medium))
           .foregroundStyle(MIRATheme.Color.forest)
-          .padding(.horizontal, 12)
           .frame(minHeight: 44)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.borderless)
+      .layoutPriority(1)
       .disabled(isUnblocking)
     }
-    .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .frame(minHeight: 58)
     .contentShape(Rectangle())
@@ -824,9 +829,8 @@ private struct DeleteAccountNativeView: View {
 
       SettingsCard(title: "Confirm") {
         Text("Type DELETE to continue.")
-          .font(.system(size: 13, weight: .semibold))
+          .font(.footnote.weight(.semibold))
           .foregroundStyle(MIRATheme.Color.textSecondary)
-          .padding(.horizontal, 8)
         TextField("DELETE", text: $confirmation)
           .textInputAutocapitalization(.characters)
           .autocorrectionDisabled()
@@ -835,9 +839,8 @@ private struct DeleteAccountNativeView: View {
       if needsOAuthReauth {
         SettingsCard(title: "Recent sign in") {
           Text(provider.contains("apple") ? "Confirm with Sign in with Apple before deletion." : "Confirm with Google before deletion.")
-            .font(.system(size: 13, weight: .semibold))
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(MIRATheme.Color.textSecondary)
-            .padding(.horizontal, 8)
 
           if provider.contains("apple") {
             appleReauthButton
@@ -847,18 +850,16 @@ private struct DeleteAccountNativeView: View {
 
           if !oauthIdToken.isEmpty {
             Label("Recent sign in confirmed", systemImage: "checkmark.circle.fill")
-              .font(.system(size: 13, weight: .bold))
+              .font(.footnote.weight(.semibold))
               .foregroundStyle(.green)
-              .padding(.horizontal, 8)
           }
         }
       } else {
         SettingsCard(title: "Password") {
           SecureField("Current password", text: $password).textContentType(.password)
           Text("Recent authentication is required before Captro can schedule deletion.")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(MIRATheme.Color.textMuted)
-            .padding(.horizontal, 8)
+            .font(.footnote)
+            .foregroundStyle(MIRATheme.Color.textSecondary)
         }
       }
 
@@ -898,8 +899,9 @@ private struct DeleteAccountNativeView: View {
         .font(.system(size: 15, weight: .semibold))
         .foregroundStyle(.red)
         .frame(width: 20)
+        .accessibilityHidden(true)
       Text(text)
-        .font(.system(size: 13.5, weight: .semibold))
+        .font(.footnote.weight(.medium))
         .foregroundStyle(MIRATheme.Color.textPrimary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -939,11 +941,12 @@ private struct DeleteAccountNativeView: View {
         Image(systemName: "g.circle.fill")
           .font(.system(size: 18, weight: .semibold))
         Text(oauthIdToken.isEmpty ? "Confirm with Google" : "Google confirmed")
-          .font(.system(size: 15, weight: .bold))
+          .font(.subheadline.weight(.semibold))
+          .fixedSize(horizontal: false, vertical: true)
       }
       .foregroundStyle(MIRATheme.Color.textPrimary)
       .frame(maxWidth: .infinity)
-      .frame(height: 52)
+      .frame(minHeight: 52)
       .background(MIRATheme.Color.surface)
       .clipShape(RoundedRectangle(cornerRadius: 8))
     }
@@ -1250,7 +1253,7 @@ private struct SettingsRowContent<Trailing: View>: View {
   var body: some View {
     HStack(spacing: MIRATheme.Space.sm) {
       Image(systemName: systemImage)
-        .font(.subheadline.weight(.regular))
+        .font(.system(size: 17))
         .foregroundStyle(tint)
         .frame(width: 24, height: 24)
         .accessibilityHidden(true)
@@ -1268,7 +1271,7 @@ private struct SettingsRowContent<Trailing: View>: View {
         }
       }
 
-      Spacer(minLength: MIRATheme.Space.sm)
+      .frame(maxWidth: .infinity, alignment: .leading)
       trailing
     }
     .padding(.vertical, 4)
