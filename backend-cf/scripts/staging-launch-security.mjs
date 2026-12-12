@@ -100,6 +100,68 @@ try {
    await optIn(reader,null);
    assert.equal((await call('/meet',owner.token)).profiles.length,0);
   });
+  if(isolated) await check('public listing creation and private Interested sends across two real sessions',async()=>{
+   // Only disposable logins and rows on the loopback Supabase instance. Exercise
+   // production handlers and the remote screening binding, never bypass moderation.
+   const publish=(body,statuses)=>call('/posts',owner.token,'POST',body,statuses);
+   const send=(body,statuses,token=reader.token)=>call('/tea/interest',token,'POST',body,statuses);
+   const club={post_type:'club',title:'Saturday sketch circle',content:'Bring a pencil and sketchbook.',
+    visibility:'public',client_request_id:randomUUID()};
+   const rejected=await publish({...club,visibility:'followers'},[400]);
+   assert.equal(rejected.code,'LISTING_PUBLIC_REQUIRED');
+   const starts=new Date(Date.now()+86400000).toISOString();
+   const ends=new Date(Date.now()+90000000).toISOString();
+   const meetup={post_type:'meetup',title:'Library sketch hour',content:'Meet outside the library.',
+    visibility:'public',client_request_id:randomUUID(),event:{starts_at:starts,ends_at:ends,time_zone:'America/New_York',
+     venue_name:'New York Public Library',city:'New York',address:'476 Fifth Avenue, New York, NY'}};
+   await publish({...meetup,event:{...meetup.event,address:'NYC'}},[400]);
+   const deal={post_type:'deal',title:'Free sketch pads',content:'Pick up one pad while supplies last.',
+    visibility:'public',client_request_id:randomUUID(),commerce:{content_type:'deal',payment_model:'free',
+     audience:'anyone',ends_at:ends,timezone:'America/New_York'}};
+   await publish({...deal,commerce:{...deal.commerce,audience:'friends'}},[400]);
+   for(const draft of [club,meetup,deal]){
+    const created=await publish(draft);
+    assert.ok(created.id);
+    assert.equal((await publish(draft)).id,created.id);
+   }
+   const page=await call('/tea?include_posts=1',reader.token);
+   const expected=new Map();
+   for(const [draft,source] of [[club,'post'],[meetup,'post'],[deal,'activity']]){
+    const matches=page.items.filter(row=>row.name===draft.title&&row.creatorID===owner.id);
+    assert.equal(matches.length,1);
+    const {destination}=matches[0];
+    assert.equal(destination.source,source);
+    const body={source,id:destination.id,message:'Can a friend come too?',client_request_id:randomUUID()};
+    await send({...body,receiver_id:reader.id},[400]);
+    await send(body,[404],owner.token);
+    const sent=await send(body);
+    assert.ok(sent.sent&&sent.message_id&&sent.receiver_id===owner.id);
+    assert.equal((await send(body)).message_id,sent.message_id);
+    await send({...body,message:'Changed after sending'},[409]);
+    expected.set(sent.message_id,'Re: '+draft.title+'\n'+body.message);
+   }
+   const messages=await call('/messages/'+reader.id,owner.token);
+   assert.equal(messages.length,3);
+   for(const message of messages){
+    assert.ok(message.sender_id===reader.id&&message.receiver_id===owner.id);
+    assert.ok(expected.has(message.id)&&expected.get(message.id)===message.content);
+    expected.delete(message.id);
+   }
+   assert.equal(expected.size,0);
+   const found=page.items.find(row=>row.name===deal.title&&row.creatorID===owner.id);
+   const reply={...found.destination,message:'Is this still available?',client_request_id:randomUUID()};
+   await send({...reply,id:randomUUID()},[404]);
+   const blockId=randomUUID();
+   await insert('app_blocks',{id:blockId,blocker_id:owner.id,blocked_id:reader.id});
+   try { await send(reply,[403,404]); }
+   finally { await req(base+'/rest/v1/app_blocks?id=eq.'+blockId,{method:'DELETE',headers:admin()},[200,204]); }
+   const scoped=base+'/rest/v1/app_purchasables?id=eq.'+found.destination.id+'&creator_id=eq.'+owner.id;
+   const expired=await req(scoped,{method:'PATCH',headers:admin(),
+    body:JSON.stringify({ends_at:new Date(Date.now()-60000).toISOString()})});
+   assert.equal(expired.length,1);
+   await send(reply,[404]);
+   assert.equal((await call('/messages/'+reader.id,owner.token)).length,3);
+  });
   return;
  }
  if (badgeOnly) {

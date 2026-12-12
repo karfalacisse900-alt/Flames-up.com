@@ -66,7 +66,7 @@ jobs:
             exit 1
           }
           supabase status --workdir "$RUNNER_TEMP/captro-sandbox" -o json > "$RUNNER_TEMP/supabase-status.json"
-      - name: Verify Notes publishing and Meet with disposable staging accounts
+      - name: Verify Notes, private interest replies and existing Meet with disposable staging accounts
         working-directory: backend-cf
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -75,7 +75,7 @@ jobs:
       - name: Compile candidate
         working-directory: backend-cf
         run: npx wrangler deploy --env production --dry-run --outdir "$RUNNER_TEMP/notes-build" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
-      - name: Deploy verified Story and Meet API
+      - name: Deploy verified Notes activity and interest API
         if: inputs.deploy
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -85,6 +85,6 @@ jobs:
           test -n "$EXPECTED_VERSION"
           node backend-cf/scripts/notes-release.mjs
           cd backend-cf
-          npx wrangler deploy --env production --keep-vars --message "Story soundtracks, listing lifecycle and Meet $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
+          npx wrangler deploy --env production --keep-vars --message "Public activity creation and private interest replies $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
           cd ..
           node backend-cf/scripts/notes-release.mjs --after
