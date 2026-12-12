@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { PGlite } from '@electric-sql/pglite';
+import { chatOperationID, persistChatOperation, sameChatOperation } from '../src/chat-idempotency.ts';
+import { compositionCharacterCount } from '../src/creation-intent.ts';
+import { teaInterestTarget, TeaUnavailable, TeaInputError } from '../src/tea.ts';
 
 // Execute the actual production functions/handlers with isolated storage. No
 // network calls, real user records, credentials or production mutations.
@@ -223,11 +226,96 @@ test('database failures never echo private message rows into error output', asyn
     });
   }
 });
+test('Interested reuses private DM gates, sends the edited message once, and never joins, claims or buys', async () => {
+  const route = ast.statements.find(n => ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) &&
+    n.expression.expression.getText(ast) === 'api.post' && n.expression.arguments[0]?.text === '/tea/interest');
+  assert.equal(route.expression.arguments[1].getText(ast), 'authMiddleware');
+  const listing = {id:'00000000-0000-4000-8000-000000000001', content_type:'deal', title:'Sketchbooks',
+    post_id:'p', creator_id:'user-auth', status:'active', visibility:'public', audience:'anyone',
+    payment_model:'paid', expires_at:'2098-01-01T00:00:00Z'};
+  const owner = {id:'creator',supabase_user_id:'user-auth',is_private:false};
+  const post = {id:'p', app_user_id:owner.id, user_id:owner.supabase_user_id, status:'active', visibility:'public'};
+  const blocked = new Set(), stored = new Map(), notices = [], tasks = [];
+  let restricted = false, rateLimited = false, peerBlocked = false, crossEndTime = false;
+  const body = {source:'activity',id:listing.id,message:'Can I bring my friend?',client_request_id:'req-1'};
+  const deps = {
+    query: async(table,query) => {
+      assert.equal(table,'app_purchasables');
+      assert.equal(query.filters.id,'eq.'+listing.id);
+      return [listing];
+    },
+    access: async() => ({owners:new Map([[listing.creator_id,owner]]),posts:new Map([[post.id,post]]),blocked}),
+    isActiveUser: () => true,
+  };
+  const send = run([fn('rejectUnknownFields'),fn('sendDirectMessage'),handler('post','/tea/interest')].join('\n'), {
+    chatOperationID, sameChatOperation, persistChatOperation, compositionCharacterCount,
+    teaInterestTarget, TeaUnavailable, TeaInputError, teaDependencies:()=>deps,
+    Date: class extends Date {
+      static now() { return crossEndTime ? Date.parse(listing.expires_at) : Date.now(); }
+    },
+    getUserId:()=> 'reader', requireSupabasePrimaryDatabase:()=>null, rejectLargeRequest:()=>null,
+    enforceRateLimit:async(_,name)=>{ assert.ok(['message_send','message_send_daily'].includes(name)); return rateLimited?{status:429}:null; },
+    enforceUserRestriction:async(_,user,scope)=>{ assert.equal(scope,'messaging'); return restricted?{status:403}:null; },
+    validateDirectMessagePeer:async(_,sender,recipient)=>{
+      assert.equal(sender,'reader'); assert.equal(recipient,'creator'); return peerBlocked?{status:403}:null;
+    },
+    safeMediaReference:()=>'', normalizedMediaReferenceForStorage:()=>'', messageMediaOwnedBy:()=>true,
+    supabaseAdminQueryRows:async(_,table,query)=>{
+      assert.equal(table,'app_messages');
+      assert.ok(!JSON.stringify(query).includes(body.message));
+      if (!query.filters.id) return [...stored.values()];
+      return [stored.get(query.filters.id.slice(3))].filter(Boolean);
+    },
+    supabaseAdminInsertRows:async(_,table,[row])=>{
+      assert.equal(table,'app_messages');
+      assert.equal(stored.has(row.id),false);
+      stored.set(row.id,row);
+    },
+    now:()=>new Date().toISOString(), setSupabasePrimaryTyping:async()=>{}, logSecurityEvent:async()=>{},
+    runBackgroundTask:(_,name,task)=>tasks.push(task()), supabaseUserByAnyId:async()=>({username:'Reader'}),
+    insertNotificationOnce:async(_,data)=>notices.push(data),
+  });
+  const request = (patch = {}) => send({ req:{json:async()=>({...body,...patch})},
+    json:(data,status=200)=>({status,data}), header:(key,value)=>assert.match(value,/no-store/) });
+  for (const patch of [{message:''},{message:' '.repeat(30)}, {message:'a'.repeat(501)}, {message:7}, {client_request_id:''},
+    {receiver_id:'forged'}, {content:'forged'}, {title:'forged'}, {media_url:'forged'}, {source:'business'}]) {
+    assert.equal((await request(patch)).status,400);
+  }
+  assert.equal(stored.size,0);
+  crossEndTime=true;
+  assert.equal((await request()).status,404);
+  assert.equal(stored.size,0);
+  crossEndTime=false;
+  const result = await request();
+  assert.equal(result.status,200);
+  assert.equal(result.data.sent,true);
+  assert.equal(result.data.receiver_id,owner.id);
+  assert.equal((await request()).data.message_id,result.data.message_id);
+  assert.equal((await request({message:'Edited after send'})).status,409);
+  assert.equal((await request({client_request_id:'req-2'})).status,429);
+  await Promise.all(tasks);
+  assert.equal(notices.length,1);
+  assert.equal(notices[0].userId,owner.id);
+  assert.ok(!JSON.stringify(notices).includes(body.message));
+  const saved=stored.get(result.data.message_id);
+  assert.equal(saved.body,'Re: '+listing.title+'\n'+body.message);
+  assert.equal(saved.sender_id,'reader');
+  assert.equal(saved.receiver_id,owner.id);
+  assert.equal(saved.media_url,null);
+  restricted=true;assert.equal((await request()).status,403);restricted=false;
+  rateLimited=true;assert.equal((await request()).status,429);rateLimited=false;
+  peerBlocked=true;assert.equal((await request()).status,403);peerBlocked=false;
+  blocked.add(owner.id);assert.equal((await request()).status,404);blocked.clear();
+  listing.expires_at='2020-01-01T00:00:00Z';
+  assert.equal((await request()).status,404);
+  assert.equal(stored.size,1);
+});
+
 test('duplicate detection works without putting private text into a PostgREST URL', async () => {
   for (const path of ['/messages', '/group-chats/:groupId/messages']) {
     const secretText = 'Private text that must not enter the query URL';
     let queries = 0;
-    const route = run(handler('post', path), {
+    const route = run(fn('sendDirectMessage') + handler('post', path), {
       getClientRequestId: () => '', uuid: () => 'legacy-new-message',
       getUserId: () => 'alice', requireSupabasePrimaryDatabase: () => null,
       enforceRateLimit: async () => null, enforceUserRestriction: async () => null,

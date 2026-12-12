@@ -4,7 +4,7 @@ import { teaAuthorPhotos } from './tea-authors';
 import { mountAccountBadges } from './account-badges';
 import { makeBusinessOrdering } from './business-ordering';
 import { mountProfessionalAccounts, professionalHash, ProfessionalError, studioOrigin, studioPathAllowed } from './professional-accounts';
-import { teaPage, teaDetail, teaNoteListings, TeaInputError, TeaUnavailable } from './tea';
+import { teaPage, teaDetail, teaNoteListings, teaInterestTarget, TeaInputError, TeaUnavailable } from './tea';
 import { mountTeaConversations } from './tea-conversations';
 import { mountTeaClubs } from './tea-clubs';
 import { runAccountCleanup } from './account-cleanup';
@@ -39,7 +39,7 @@ import { createCaptroScanRoutes, receiptReviewPayload, signedPrivateObjectUrl } 
 import { attachPublicPostObjects, privateTicketPayload, creatorEventDetails, validateCreatorEvent, isEventPostType } from './post-objects';
 import { DIRECT_VIDEO_MAX_BYTES, uploadVideoLimit, postSoundtrackLimit, orderPostMediaAssets, streamProcessingState, streamUID } from './post-media';
 import { attachPublicCommerce, publicCommercePayload, validateCommerceInput, receiptTimestamp, commerceAvailability } from './commerce';
-import { discoverableListing, isRetiredGathering, listingType, privateMeetingPlace, validateListingSchedule } from './listing-lifecycle';
+import { discoverableListing, isRetiredGathering, listingType, privateMeetingPlace, publicListingCreation, publicListingAudience, validateListingSchedule } from './listing-lifecycle';
 import { cents, stripeMode, saleAmounts, eligibleDebitCard, payoutCardMetadata, instantBalance, payoutQuote, proportionalAmount } from './stripe-money';
 import { supabaseRuntimeURL } from './runtime-urls';
 import { decodeStripeResponse, stripeFailureCode } from './stripe-response';
@@ -13531,7 +13531,7 @@ function supabasePrimaryPostCreatePayload(input: any) {
   };
 }
 
-async function supabaseExistingPostByClientRequest(c: any, userId: string, clientRequestId: string, authorRow: any): Promise<any | null> {
+async function supabaseExistingPostByClientRequest(c: any, userId: string, clientRequestId: string, authorRow: any, requireLookup = false): Promise<any | null> {
   const cleanRequestId = cleanText(clientRequestId, 120);
   if (!cleanRequestId) return null;
   const rows = await supabaseAdminQueryRows(c, 'app_posts', {
@@ -13544,6 +13544,7 @@ async function supabaseExistingPostByClientRequest(c: any, userId: string, clien
     limit: 1,
   }).catch((error: any) => {
     console.warn(JSON.stringify({ event: 'supabase_post_idempotency_lookup_failed', code: getErrorCode(error).slice(0, 180) }));
+    if (requireLookup) throw error;
     return [];
   });
   if (!rows[0]) return null;
@@ -17117,16 +17118,33 @@ api.post('/posts', authMiddleware, async (c) => {
   const supabaseAuthorRow = await getSupabaseAppUserRowByAnyId(c, userId);
   const user: any = supabaseAuthorRow ? supabaseAppUserToLegacyUser(supabaseAuthorRow) : null;
   if (!user) return c.json({ detail: 'User not found.' }, 404);
+  let postType = cleanText(b.post_type || b.postType || b.type || b.category || 'general', 50).toLowerCase() || 'general';
+  if (postType === 'media') postType = 'general';
+  const publicListing = publicListingCreation(postType, b.commerce);
   const clientRequestId = getClientRequestId(c, b);
+  const replay = async (requestId: string) => {
+    try {
+      const existing = await supabaseExistingPostByClientRequest(c, userId, requestId, supabaseAuthorRow, publicListing);
+      return existing ? c.json({ ...postPayload(existing, [], c.env), idempotent_replay: true }) : null;
+    } catch {
+      return c.json({ detail: 'Unable to confirm your previous post. Please retry.', code: 'POST_LOOKUP_UNAVAILABLE' }, 503);
+    }
+  };
+  // Return the owner's original post and its original audience on retries. Never
+  // turn a pre-update private listing into a new public one.
   if (clientRequestId) {
-    const existing = await supabaseExistingPostByClientRequest(c, userId, clientRequestId, supabaseAuthorRow);
-    if (existing) return c.json({ ...postPayload(existing, [], c.env), idempotent_replay: true });
+    const previous = await replay(clientRequestId);
+    if (previous) return previous;
+  }
+  if (publicListing && !publicListingAudience(b)) {
+    return c.json({ detail: 'New Clubs, Deals and Meetups must be public. Review the audience before posting.', code: 'LISTING_PUBLIC_REQUIRED' }, 400);
+  }
+  if (publicListing && supabaseAuthorRow?.is_private !== false) {
+    return c.json({ detail: 'Clubs, Deals and Meetups require a public profile. Your account privacy has not changed.', code: 'LISTING_PUBLIC_PROFILE_REQUIRED' }, 403);
   }
   const retiredInput = retiredPostInputError(b, sanitizeMediaReferences(b.images, b.image).length);
   if (retiredInput) return c.json(retiredInput, 400);
   const id = uuid();
-  let postType = cleanText(b.post_type || b.postType || b.type || b.category || 'general', 50).toLowerCase() || 'general';
-  if (postType === 'media') postType = 'general';
   if (isRetiredGathering(postType)) return c.json({ detail: 'Use Meetup for scheduled gatherings.', code: 'USE_MEETUP' }, 400);
   if (postType === 'note') {
     return c.json({ detail: 'Notes are no longer supported.', code: 'NOTES_RETIRED' }, 410);
@@ -17475,8 +17493,8 @@ api.post('/posts', authMiddleware, async (c) => {
   } catch (error: any) {
     const code = getErrorCode(error).slice(0, 180);
     if (clientRequestId && code.includes('23505')) {
-      const existing = await supabaseExistingPostByClientRequest(c, userId, clientRequestId, supabaseAuthorRow);
-      if (existing) return c.json({ ...postPayload(existing, [], c.env), idempotent_replay: true });
+      const previous = await replay(clientRequestId);
+      if (previous) return previous;
     }
     if (commerceConfig && insertedPostRow?.id) {
       await supabaseAdminDeleteRows(c, 'app_posts', { id: postgrestEqFilter(insertedPostRow.id) }).catch(() => undefined);
@@ -19116,7 +19134,25 @@ api.post('/presence/touch', authMiddleware, async (c) => {
   return c.json({ ok: true, touched_at: touchedAt });
 });
 
-api.post('/messages', authMiddleware, async (c) => {
+api.post('/messages', authMiddleware, c => sendDirectMessage(c));
+api.post('/tea/interest', authMiddleware, async c => {
+  c.header('Cache-Control', 'private, no-store');
+  try {
+    return await sendDirectMessage(c, true);
+  } catch (error) {
+    if (error instanceof TeaInputError) return c.json({ detail: 'Choose a valid listing.' }, 400);
+    if (error instanceof TeaUnavailable) return c.json({ detail: 'This listing is unavailable for private replies.', code: 'TEA_UNAVAILABLE' }, 404);
+    if (error instanceof Error && error.message === 'CHAT_REQUEST_ID_CONFLICT') {
+      return c.json({ detail: 'This request belongs to a different message.', code: 'CHAT_REQUEST_ID_CONFLICT' }, 409);
+    }
+    // A connection loss can happen after the insert. Never log the private message.
+    return c.json({ detail: 'Could not confirm your private message. Please retry.', code: 'INTEREST_UNCONFIRMED' }, 503);
+  }
+});
+
+// Both entry points use the same messaging restrictions, rate limits, deduplication,
+// private storage and generic notifications. Interest never changes participation.
+async function sendDirectMessage(c: any, interest = false) {
   const userId = getUserId(c);
   const supabaseRequired = requireSupabasePrimaryDatabase(c, 'message_send');
   if (supabaseRequired) return supabaseRequired;
@@ -19126,11 +19162,35 @@ api.post('/messages', authMiddleware, async (c) => {
   if (dailyLimited) return dailyLimited;
   const restricted = await enforceUserRestriction(c, userId, 'messaging');
   if (restricted) return restricted;
-  const bodyTooLarge = rejectLargeRequest(c, 120_000);
+  const bodyTooLarge = rejectLargeRequest(c, interest ? 16_000 : 120_000);
   if (bodyTooLarge) return bodyTooLarge;
-  const b = await c.req.json().catch(() => ({}));
-  const unknown = rejectUnknownFields(c, b, ['receiver_id', 'receiverId', 'content', 'media_url', 'mediaUrl', 'media_type', 'mediaType', 'client_request_id', 'clientRequestId', 'idempotency_key', 'request_id']);
-  if (unknown) return unknown;
+  let b = await c.req.json().catch(() => ({}));
+  let listingId = '';
+  let deadline = Infinity;
+  if (interest) {
+    const unknown = rejectUnknownFields(c, b, ['source', 'id', 'message', 'client_request_id']);
+    if (unknown) return unknown;
+    if (typeof b?.client_request_id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,120}$/.test(b.client_request_id)) {
+      return c.json({ detail: 'Invalid send request ID.' }, 400);
+    }
+    const message = typeof b.message === 'string' ? cleanMultilineText(b.message, 2001) : '';
+    if (!message || message.length > 2000 || compositionCharacterCount(message) > 500) {
+      return c.json({ detail: 'Enter a private message of up to 500 characters.' }, 400);
+    }
+    const target = await teaInterestTarget(teaDependencies(c, userId, true), userId, b.source, b.id);
+    deadline = target.deadline;
+    const title = cleanText(target.title, 180);
+    if (!title || publicId(target.creatorID, 120) !== target.creatorID) {
+      return c.json({ detail: 'This listing is unavailable for private replies.', code: 'TEA_UNAVAILABLE' }, 404);
+    }
+    const content = 'Re: ' + title + '\n' + message;
+    if (content.length > 2000) return c.json({ detail: 'Please shorten your message.' }, 400);
+    listingId = b.source + ':' + target.id;
+    b = { content, receiver_id: target.creatorID, client_request_id: b.client_request_id };
+  } else {
+    const unknown = rejectUnknownFields(c, b, ['receiver_id', 'receiverId', 'content', 'media_url', 'mediaUrl', 'media_type', 'mediaType', 'client_request_id', 'clientRequestId', 'idempotency_key', 'request_id']);
+    if (unknown) return unknown;
+  }
   const receiverId = publicId(b.receiver_id || b.receiverId, 120);
   const content = cleanMultilineText(b.content, 2000);
   const mediaUrl = normalizedMediaReferenceForStorage(c, safeMediaReference(b.media_url || b.mediaUrl));
@@ -19147,16 +19207,19 @@ api.post('/messages', authMiddleware, async (c) => {
   const invalidPeer = await validateDirectMessagePeer(c, userId, receiverId);
   if (invalidPeer) return invalidPeer;
   if (!content && !mediaUrl) return c.json({ detail: 'Message is empty.' }, 400);
-  const requestKey = getClientRequestId(c, b);
+  const requestKey = interest ? b.client_request_id : getClientRequestId(c, b);
   if (requestKey && !/^[a-zA-Z0-9_.:-]{1,120}$/.test(requestKey)) return c.json({detail:'Invalid send request ID.'},400);
-  const id = requestKey ? await chatOperationID(userId, 'direct', receiverId, requestKey) : uuid();
+  const id = requestKey ? await chatOperationID(userId, interest ? 'interest' : 'direct', listingId || receiverId, requestKey) : uuid();
+  const sent = async (row: any) => interest
+    ? c.json({ sent: true, message_id: id, receiver_id: receiverId })
+    : c.json(await messagePayload(c, supabaseMessageToLegacy(row)));
   const expectedMessage = { sender_id:userId, receiver_id:receiverId, body:content, media_url:mediaUrl||null, media_type:mediaType };
   if (requestKey) {
     const previous = await supabaseAdminQueryRows(c,'app_messages',{filters:{id:postgrestEqFilter(id)},limit:1});
     if (previous[0]) {
       try { sameChatOperation(previous[0],expectedMessage); }
       catch { return c.json({detail:'This send request already belongs to a different message.',code:'CHAT_REQUEST_ID_CONFLICT'},409); }
-      return c.json(await messagePayload(c,supabaseMessageToLegacy(previous[0])));
+      return sent(previous[0]);
     }
   }
   if (content && !mediaUrl) {
@@ -19195,8 +19258,12 @@ api.post('/messages', authMiddleware, async (c) => {
   };
   const persisted = await persistChatOperation(intended,
     async () => (await supabaseAdminQueryRows(c,'app_messages',{filters:{id:postgrestEqFilter(id)},limit:1}))[0],
-    async () => { await supabaseAdminInsertRows(c,'app_messages',[intended]); });
-  if (!persisted.created) return c.json(await messagePayload(c,supabaseMessageToLegacy(persisted.row)));
+    async () => {
+      // A slow block or duplicate check may have crossed the listing's end time.
+      if (interest && Date.now() >= deadline) throw new TeaUnavailable();
+      await supabaseAdminInsertRows(c,'app_messages',[intended]);
+    });
+  if (!persisted.created) return sent(persisted.row);
 
   await setSupabasePrimaryTyping(c, userId, receiverId, false);
   runBackgroundTask(c, 'message_notification_failed', async () => {
@@ -19221,8 +19288,8 @@ api.post('/messages', authMiddleware, async (c) => {
       dedupeSeconds: 86400,
     });
   });
-  return c.json(await messagePayload(c, supabaseMessageToLegacy({ id, sender_id: userId, receiver_id: receiverId, body: content, media_url: mediaUrl || null, media_type: mediaType, media, created_at: ts, updated_at: ts, status: 'sent' })));
-});
+  return sent({ id, sender_id: userId, receiver_id: receiverId, body: content, media_url: mediaUrl || null, media_type: mediaType, media, created_at: ts, updated_at: ts, status: 'sent' });
+}
 
 api.get('/messages/presence/:userId', authMiddleware, async (c) => {
   const myId = getUserId(c);
@@ -20473,7 +20540,7 @@ registerCreatorSupportRoutes(api, authMiddleware, {
   },
 });
 
-function teaDependencies(c: any, viewerId: string) {
+function teaDependencies(c: any, viewerId: string, forInterest = false) {
   return {
     query: (table: string, input: Parameters<typeof supabaseAdminQueryRows>[2]) => supabaseAdminQueryRows(c, table, input),
     async access(postIds: string[], ownerIds: string[]) {
@@ -20483,7 +20550,7 @@ function teaDependencies(c: any, viewerId: string) {
         : { id: postgrestInFilter(ownerIds) };
       const [posts, owners, aliases] = await Promise.all([
         postIds.length ? supabaseAdminQueryRows(c, 'app_posts', {
-          select: 'id,legacy_post_id,app_user_id,user_id,content,status,visibility,metadata',
+          select: 'id,legacy_post_id,app_user_id,user_id,content,status,visibility,metadata' + (forInterest ? ',editor_data' : ''),
           filters: { id: postgrestInFilter(postIds) }, limit: postIds.length,
         }) : Promise.resolve([]),
         ownerIds.length ? supabaseAdminQueryRows(c, 'app_users', {

@@ -159,6 +159,40 @@ function eligibility(candidate: Candidate, access: Access, deps: Dependencies, s
   return { kind, status: status === 'active' && row.capacity != null && row.quantity_committed >= row.capacity ? 'sold_out' : status, name: row.title };
 }
 
+// Resolve a fresh, public listing and the canonical recipient. A fallback post
+// cannot be used to bypass a private or expired commerce listing on that post.
+export async function teaInterestTarget(deps: Dependencies, viewer: string, source: unknown, id: unknown, now?: number) {
+  if (!viewer || (source !== 'activity' && source !== 'post') || typeof id !== 'string'
+      || !/^[a-zA-Z0-9_.:-]{1,120}$/.test(id)) throw new TeaInputError();
+  const canonical = uuid.test(id.toLowerCase());
+  if (!canonical && source !== 'post') throw new TeaInputError();
+  const filters: Record<string, string> = canonical ? { id: 'eq.' + id.toLowerCase() } : { legacy_post_id: 'eq.' + id };
+  if (source === 'post') {
+    filters.listing = 'is.null';
+    filters['activity_object.kind'] = 'eq.event';
+  }
+  const [row] = await deps.query(tableBySource[source], {
+    select: source === 'post' ? postListing : listing, filters, limit: 1,
+  });
+  if (!row || (canonical ? row.id !== id.toLowerCase() : row.legacy_post_id !== id)) throw new TeaUnavailable();
+  const candidate: Candidate = { source, row, timestamp: row.created_at };
+  const access = await loadAccess([candidate], deps);
+  const visible = eligibility(candidate, access, deps, scope({}), now ?? Date.now());
+  const owner = access.owners.get(source === 'activity' ? row.creator_id : row.user_id || row.app_user_id);
+  const post = access.posts.get(source === 'activity' ? row.post_id : row.id);
+  if (!visible || !['club', 'offer', 'meetup'].includes(visible.kind)
+      || typeof visible.name !== 'string' || !visible.name.trim()
+      || !owner?.id || owner.id === viewer || owner.supabase_user_id === viewer
+      || (source === 'activity' && row.creator_app_user_id && row.creator_app_user_id !== owner.id)
+      || (post?.editor_data?.moderation?.status && post.editor_data.moderation.status !== 'approved')) {
+    throw new TeaUnavailable();
+  }
+  const schedule = listingSchedule(source === 'post' && 'schedule' in visible ? visible.schedule : row);
+  const deadline = Math.min(...[schedule.expiresAt, visible.kind === 'club' ? null : schedule.endsAt]
+    .filter(Boolean).map(value => Date.parse(value)).filter(Number.isFinite));
+  return { id: row.id as string, creatorID: owner.id as string, title: visible.name as string, deadline };
+}
+
 // One bounded lookup per Note page; never infer a borough from a profile/city.
 // Ended public listings may be described, but cannot be activated from a Note.
 export async function teaNoteListings(deps: Dependencies, ids: string[], now = Date.now()) {
