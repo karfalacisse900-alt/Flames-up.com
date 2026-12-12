@@ -34,6 +34,37 @@ function run(code, bindings = {}, name = 'handler') {
     ...bindings,
   });
 }
+test('Meet gallery creates distinct unapproved upload assets scoped to the authenticated account', async () => {
+  const records = [];
+  const upload = run(fn('supabaseInsertMediaAsset') + handler('post', '/media/upload-intent'), {
+    FormData, now: () => new Date().toISOString(), uuid: () => crypto.randomUUID(),
+    rejectLargeRequest: () => null, requireSupabasePrimaryDatabase: () => null, enforceRateLimit: () => null,
+    getUserId: () => 'owner', cloudflareAccountId: () => 'fixture', cloudflareImagesToken: () => 'fixture',
+    cloudflareStreamToken: () => 'fixture', cloudflareStreamRequireSignedUrls: () => false,
+    cloudflareImagesRequireSignedUrls: () => false, allowedCloudflareDirectUploadUrl: () => true,
+    validatePrePublishUploadInput: (_, body) => ({ ok: true, mediaType: body.media_type, fileSize: 120 }),
+    uploadVideoLimit: () => 60, supabaseInsertModerationEvent: () => {},
+    fetch: async () => Response.json({ success: true, result: {
+      uploadURL: 'https://example.invalid/upload', id: 'photo-key', uid: 'video-key',
+    }}),
+    supabaseAdminUpsert: (_, table, data) => { assert.equal(table, 'app_media_assets'); records.push(...data); },
+  });
+  for (const media_type of ['image','video']) {
+    const body = { media_type, upload_context: 'meet', user_id: 'other', moderation_status: 'approved' };
+    const result = await upload({ env: {}, req: { json: async () => body }, json: (data,status) => ({data,status}) });
+    const asset = records.at(-1);
+    assert.equal(result.status,201);
+    assert.equal(result.data.media_id,asset.id);
+    assert.equal(asset.user_id,'owner');
+    assert.equal(asset.media_type,media_type);
+    assert.equal(asset.metadata.upload_context,'meet');
+    assert.equal(asset.moderation_status,'uploading');
+    assert.equal(asset.public_url,null);
+    assert.equal(asset.legacy_post_id,null);
+  }
+  assert.notEqual(records[0].id,records[1].id);
+});
+
 test('Story create and read preserve selected audio for eligible viewers only', async () => {
   // Use the real handlers and serializers with disposable in-memory rows. No provider calls.
   const rows = [];
@@ -41,6 +72,7 @@ test('Story create and read preserve selected audio for eligible viewers only', 
     { user_id: 'author', media_type: 'image', public_url: 'https://example.invalid/still.jpg' },
     { user_id: 'author', media_type: 'video', public_url: 'cfstream:abc', storage_provider: 'stream', storage_key: 'abc' },
   ];
+  let authorFilter;
   const bindings = {
     getUserId: c => c.user, requirePhoneVerified: () => null, requireSupabasePrimaryDatabase: () => null,
     enforceRateLimit: () => null, now: () => new Date().toISOString(), uuid: () => 'story-' + rows.length,
@@ -49,7 +81,10 @@ test('Story create and read preserve selected audio for eligible viewers only', 
     supabaseUsersByAnyIds: () => new Map([['author', { username: 'author', is_private: false }]]),
     supabaseUserIsActive: () => true, supabaseFollowingUserIds: () => new Set(),
     supabaseBlockedUserIds: (_, viewer) => viewer === 'blocked' ? new Set(['author']) : new Set(),
-    supabaseAdminQueryRows: (_, table) => ({ app_stories: rows, app_media_assets: assets })[table] ?? [],
+    supabaseAdminQueryRows: (_, table, query) => {
+      if (table === 'app_stories') authorFilter = query.filters;
+      return ({ app_stories: rows, app_media_assets: assets })[table] ?? [];
+    },
     supabaseAdminUpsert: (_, table, data) => { assert.equal(table, 'app_stories'); rows.push(...data); },
     isVideoMediaUrl: value => value.startsWith('cfstream:') || value.endsWith('.m3u8'),
     mediaAssetPublicUrl: (_, asset) => asset.public_url, storyStreamCredentials: () => ({}),
@@ -61,7 +96,10 @@ test('Story create and read preserve selected audio for eligible viewers only', 
     'supabaseReadVisibleStories', 'supabaseStoryToStatusRow', 'groupStatusRows', 'visibleStoryResponse'].map(fn).join('\n');
   const create = run(helpers + handler('post', '/statuses'), bindings);
   const read = run(helpers + handler('get', '/statuses'), bindings);
-  const context = (user, body) => ({ user, env: {}, req: { json: async () => body }, header() {},
+  const context = (user, body, author) => ({ user, env: {}, req: { json: async () => body,
+    query: key => key === 'author_id' ? author : undefined }, header(key, value) {
+      if (key === 'Cache-Control') assert.equal(value, 'private, no-store');
+    },
     json: (data, status = 200) => ({ data, status }) });
   const photo = { image: assets[0].public_url, media_type: 'image', visibility: 'public',
     audio_provider: 'audius', audio_track_id: 'sample', audio_start_time: 7, audio_duration: 2,
@@ -91,6 +129,27 @@ test('Story create and read preserve selected audio for eligible viewers only', 
     assert.equal(received.media_type, body.media_type);
   }
   assert.equal((await read(context('blocked'))).data.length, 0);
+  assert.equal(authorFilter.user_id, undefined);
+  rows.push(
+    { ...rows[0], metadata: { club_id: 'club1' } },
+    { ...rows[0], expires_at: new Date(Date.now() - 30_000).toISOString() },
+    { ...rows[0], visibility: 'followers' },
+    { ...rows[0], status: 'deleted' },
+  );
+  const profileStories = (await read(context('reader', null, 'author'))).data;
+  assert.equal(authorFilter.user_id, 'eq.author');
+  assert.equal(authorFilter['metadata->>club_id'], 'is.null');
+  assert.equal(profileStories.length, 1);
+  assert.equal(profileStories[0].statuses.length, 2);
+  assert.equal(profileStories[0].statuses[1].audio_start_time, 45);
+  assert.equal((await read(context('reader', null, 'other'))).data.length, 0);
+  assert.equal((await read(context('blocked', null, 'author'))).data.length, 0);
+  assert.equal((await read(context('reader', null, '../author'))).status, 400);
+  rows[0].status = 'removed';
+  rows[1].expires_at = new Date(0).toISOString();
+  assert.equal((await read(context('reader', null, 'author'))).data.length, 0);
+  assets[0].metadata = { upload_context: 'meet' };
+  assert.equal((await create(context('author', photo))).status, 400);
 });
 
 const roles = ['viewer', 'support', 'moderator', 'admin', 'owner'];

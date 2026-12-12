@@ -3305,7 +3305,7 @@ async function enforceRateLimit(c: any, bucket: string, identity: string, limit:
   const updatedAt = now();
   // KV read/modify/write loses concurrent increments. Content writes use the
   // existing transactional D1 counter; read/presence traffic keeps its cache.
-  const atomicWrite = /^(post_create|post_response_write|comment_create|story_create|story_reply|story_thought_create|message_send|group_message_send|group_chat_create|tea_discussion_write|tea_club_write|media_upload_|upload_)/.test(bucket);
+  const atomicWrite = /^(post_create|post_response_write|comment_create|story_create|story_reply|story_thought_create|message_send|group_message_send|group_chat_create|tea_discussion_write|tea_club_write|meet_write|meet_invite_daily|media_upload_|upload_)/.test(bucket);
   if (c.env.KV && !atomicWrite) {
     try {
       const cached: any = await c.env.KV.get(key, 'json');
@@ -14572,6 +14572,9 @@ async function approvedMediaAssetsForPost(c: any, userId: string, requestedMedia
       return { ok: true, status: 200, detail: '', code: '', assets: [] as any[] };
     }
 
+    if (assets.some(asset => asset.metadata?.upload_context === 'meet')) {
+      return { ok: false, status: 409, detail: 'Select this media in Create post to share it on Home.', code: 'MEDIA_WRONG_CONTEXT', assets: [] as any[] };
+    }
     const blocking = assets.find((asset) => normalizeMediaModerationStatus(asset.moderation_status) !== 'approved' || cleanText(asset.upload_status, 40) !== 'uploaded');
     if (blocking) {
       const status = normalizeMediaModerationStatus(blocking.moderation_status);
@@ -18277,10 +18280,13 @@ function supabaseStoryIsVisibleToViewer(row: any, user: any, viewerId: string, b
   return user.is_private === false || followsAuthor;
 }
 
-async function supabaseReadVisibleStories(c: any, viewerId: string, friendsOnly = false): Promise<any[]> {
+async function supabaseReadVisibleStories(c: any, viewerId: string, friendsOnly = false, authorId?: string): Promise<any[]> {
   const rows = await supabaseAdminQueryRows(c, 'app_stories', {
     select: '*',
     filters: {
+      // Apply the author restriction before the global tray limit. Profile
+      // avatars never represent a club Story authored by its administrator.
+      ...(authorId ? { user_id: postgrestEqFilter(authorId), 'metadata->>club_id': 'is.null' } : {}),
       status: postgrestEqFilter('active'),
       expires_at: `gt.${now()}`,
       created_at: `gt.${new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString()}`,
@@ -18296,7 +18302,9 @@ async function supabaseReadVisibleStories(c: any, viewerId: string, friendsOnly 
     supabaseBlockedUserIds(c, viewerId),
     supabaseFollowingUserIds(c, viewerId, authorIds),
   ]);
-  const visible = rows.filter((row) => supabaseStoryIsVisibleToViewer(row, users.get(publicId(row?.user_id, 120)), viewerId, blockedIds, followingIds, friendsOnly));
+  const visible = rows.filter((row) =>
+    (!authorId || (row.user_id === authorId && !(parseJsonObject(row.metadata) as any).club_id && Date.parse(row.expires_at) > Date.now())) &&
+    supabaseStoryIsVisibleToViewer(row, users.get(publicId(row?.user_id, 120)), viewerId, blockedIds, followingIds, friendsOnly));
   if (!visible.length) return [];
 
   const storyIds = visible.map((row) => publicId(row?.id, 120)).filter(Boolean);
@@ -18502,7 +18510,7 @@ api.post('/statuses', authMiddleware, async (c) => {
   if (storyIsVideo && !submittedMediaUrl) return c.json({ detail: 'Choose a video first.' }, 400);
   if (submittedMediaUrl) {
     const ownedAssets = await supabaseAdminQueryRows(c, 'app_media_assets', {
-      select: 'id,media_type,moderation_status,public_url,storage_provider,storage_key',
+      select: 'id,media_type,moderation_status,public_url,storage_provider,storage_key,metadata',
       filters: { user_id: postgrestEqFilter(userId), moderation_status: postgrestEqFilter('approved') },
       order: 'created_at.desc', limit: 300,
     });
@@ -18510,7 +18518,7 @@ api.post('/statuses', authMiddleware, async (c) => {
       submittedMediaUrl === safeMediaReference(asset.public_url)
       || submittedMediaUrl === mediaAssetPublicUrl(c.env, asset)
     );
-    if (!approvedAsset || (storyIsVideo ? approvedAsset.media_type !== 'video' : approvedAsset.media_type !== 'image')) {
+    if (!approvedAsset || approvedAsset.metadata?.upload_context === 'meet' || (storyIsVideo ? approvedAsset.media_type !== 'video' : approvedAsset.media_type !== 'image')) {
       return c.json({ detail: 'Upload and approve your own photo or video before posting this status.' }, 400);
     }
     if (storyIsVideo) {
@@ -18608,7 +18616,9 @@ api.get('/statuses', authMiddleware, async (c) => {
   const userId = getUserId(c);
   const supabaseRequired = requireSupabasePrimaryDatabase(c, 'stories_read');
   if (supabaseRequired) return supabaseRequired;
-  const rows = await supabaseReadVisibleStories(c, userId);
+  const author = c.req.query('author_id');
+  if (author !== undefined && !/^[a-zA-Z0-9_.:-]{1,120}$/.test(author)) return c.json({ detail: 'Invalid Story author.' }, 400);
+  const rows = await supabaseReadVisibleStories(c, userId, false, author);
   return visibleStoryResponse(c, rows, userId);
 });
 
@@ -18952,7 +18962,10 @@ mountMeet(api, {
       (invite ? await enforceRateLimit(c, 'meet_invite_daily', actor, 20, 86400) : null);
   },
   restriction: (c, type) => enforceUserRestriction(c, getUserId(c), type),
-  screen: (c, text) => screenTeaWrite(c, text, 'meet_invitation', async (value, surface) => {
+  streamOrigin: async (c, key) => cloudflareStreamRequireSignedUrls(c.env)
+    ? signStoryPlayback(storyStreamCredentials(c.env), key, Date.now() + 600_000)
+    : 'https://videodelivery.net/' + key,
+  screen: (c, text, context) => screenTeaWrite(c, text, context, async (value, surface) => {
     const result = await screenCaptroText(c.env, value, { surface });
     if (result !== 'unavailable') return result;
     return screenStoryWithWorkersAI(c.env.AI, value, c.env.AI_TEXT_MODERATION_MODEL || '@cf/meta/llama-guard-3-8b', () => {});
@@ -20092,7 +20105,7 @@ api.post('/media/upload-intent', authMiddleware, async (c) => {
     width: body.width == null ? null : clampNumber(body.width, 1, 10000, 0),
     height: body.height == null ? null : clampNumber(body.height, 1, 10000, 0),
     durationSeconds: body.duration_seconds == null && body.durationSeconds == null ? null : clampFloat(body.duration_seconds ?? body.durationSeconds, 0, 3600, 0),
-    metadata: { source: 'media_upload_intent', ...(['home_post', 'story'].includes(body.upload_context ?? body.uploadContext) ? { upload_context: body.upload_context ?? body.uploadContext } : {}) },
+    metadata: { source: 'media_upload_intent', ...(['home_post', 'story', 'meet'].includes(body.upload_context ?? body.uploadContext) ? { upload_context: body.upload_context ?? body.uploadContext } : {}) },
   };
   await supabaseInsertMediaAsset(c, assetInput);
   await supabaseInsertModerationEvent(c, mediaId, 'upload_intent_created', {
