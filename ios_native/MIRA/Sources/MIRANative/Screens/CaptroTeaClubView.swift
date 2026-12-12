@@ -19,7 +19,7 @@ import UIKit
   var body: some View {
     Group {
       if membershipConfirmed, model.valid, !model.denied, model.club != nil {
-        CaptroTeaClubView(model: model, api: api)
+        CaptroTeaClubView(model: model, api: api, listing: entry)
       } else {
         CaptroTeaDetailView(entry: entry, api: api, viewerID: viewerID, signIn: signIn)
           .safeAreaInset(edge: .bottom) {
@@ -50,6 +50,7 @@ import UIKit
 @MainActor struct CaptroTeaClubView: View {
   @ObservedObject var model: CaptroTeaClubModel
   let api: MIRAAPIClient
+  var listing: CaptroTeaEntry? = nil
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @State private var reportTarget: MIRAReportTarget?
@@ -314,6 +315,9 @@ import UIKit
   private func info(_ club: CaptroTeaClub) -> some View {
     List {
       if let description = club.description, !description.isEmpty { Section("About") { Text(description) } }
+      if let listing, club.role != "owner" {
+        CaptroInterestButton(entry: listing, api: api, viewerID: club.viewerId, signIn: {})
+      }
       if !club.rules.isEmpty { Section("Rules") { Text(club.rules) } }
       if !club.officialLinks.isEmpty { Section("Official links") { ForEach(club.officialLinks, id: \.self) { raw in if let link = CaptroTeaLink(raw) { quietLink(link) } } } }
       Button("Members · \(club.memberCount)") { sheet = .members }.frame(minHeight: 44)

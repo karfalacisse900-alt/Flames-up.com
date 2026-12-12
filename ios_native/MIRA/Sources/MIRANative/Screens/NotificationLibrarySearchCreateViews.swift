@@ -845,67 +845,7 @@ private struct MIRABroadLocationSearchResult: Decodable, Identifiable, Hashable 
   }
 }
 
-struct MIRAExactPostPlace: Identifiable, Hashable {
-  var timeZoneID: String?
-  let provider: String
-  let providerPlaceId: String?
-  let name: String
-  let formattedAddress: String?
-  let latitude: Double?
-  let longitude: Double?
-  let category: String?
-  let city: String?
-  let region: String?
-  let country: String?
-
-  var id: String {
-    providerPlaceId ?? [displayName, addressText].compactMap { $0 }.joined(separator: "-")
-  }
-
-  var displayName: String {
-    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    return clean.isEmpty ? "Place" : clean
-  }
-
-  var addressText: String? {
-    for value in [formattedAddress, cityCountryText] {
-      let clean = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      if !clean.isEmpty { return clean }
-    }
-    return nil
-  }
-
-  private var cityCountryText: String? {
-    let parts = [city, region, country]
-      .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-    return parts.isEmpty ? nil : parts.joined(separator: ", ")
-  }
-
-  init(
-    provider: String = "apple_mapkit",
-    providerPlaceId: String?,
-    name: String,
-    formattedAddress: String?,
-    latitude: Double?,
-    longitude: Double?,
-    category: String?,
-    city: String?,
-    region: String?,
-    country: String?
-  ) {
-    self.provider = provider
-    self.providerPlaceId = providerPlaceId
-    self.name = name
-    self.formattedAddress = formattedAddress
-    self.latitude = latitude
-    self.longitude = longitude
-    self.category = category
-    self.city = city
-    self.region = region
-    self.country = country
-  }
-
+extension MIRAExactPostPlace {
   init(mapItem: MKMapItem) {
     let placemark = mapItem.placemark
     let coordinate = placemark.coordinate
@@ -940,7 +880,7 @@ struct MIRAExactPostPlace: Identifiable, Hashable {
       region: placemark.administrativeArea,
       country: placemark.country
     )
-    timeZoneID = mapItem.timeZone?.identifier
+    timeZoneID = (mapItem.timeZone ?? placemark.timeZone)?.identifier
   }
 
   init(snapshot: MIRADraftPlaceSnapshot) {
@@ -956,6 +896,7 @@ struct MIRAExactPostPlace: Identifiable, Hashable {
       region: snapshot.region,
       country: snapshot.country
     )
+    timeZoneID = snapshot.timeZoneID
   }
 }
 
@@ -1274,15 +1215,7 @@ public struct CreatePostNativeView: View {
       guard !hasVideo || limit != nil else { return }
       if let track = selectedAudioTrack { selectedAudioTrack = track.adjustedForPost(videoSeconds: limit) }
     }
-    .onChange(of: selectedPlace) { _, place in
-      if let zone = place?.timeZoneID { eventDraft.timeZone = zone }
-      if isEventStamp {
-        eventDraft.venueName = place?.displayName ?? ""
-        eventDraft.address = place?.addressText ?? ""
-        eventDraft.city = place?.city ?? ""
-      }
-      cacheComposerDraft()
-    }
+    .onChange(of: selectedPlace) { _, _ in cacheComposerDraft() }
     .onChange(of: selectedStampKind) { _, kind in
       if kind.commerceContentType != nil {
         commerceDraft.enabled = true
@@ -1348,7 +1281,11 @@ public struct CreatePostNativeView: View {
       switch selection {
       case .time: timePicker
       case .detail(.location):
-        PostLocationPickerSheet(api: api, selectedPlace: $draft.selectedPlace, onClose: closeSheet)
+        PostLocationPickerSheet(
+          meetingSpot: draft.requiresMeetingSpot,
+          selectedPlace: Binding(get: { draft.selectedPlace }, set: { draft.selectActivityPlace($0) }),
+          onClose: closeSheet
+        )
       case .detail(.city):
         PostBroadLocationPickerSheet(api: api, broadLocation: $broadLocation, showBroadLocation: $showBroadLocation, onClose: closeSheet)
       case .detail(.people):
@@ -1474,12 +1411,11 @@ public struct CreatePostNativeView: View {
       HStack(spacing: 6) {
         Image(systemName: draft.audience.icon)
         Text(draft.audience.title)
-        if activityType != nil { Image(systemName: "chevron.down").font(.caption) }
       }.font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
     }
     .buttonStyle(.plain).foregroundStyle(MIRATheme.Color.forest)
     .accessibilityLabel("Audience, \(draft.audience.title)").accessibilityIdentifier("composer.audience")
-    .popover(isPresented: presentationBinding(.audience), attachmentAnchor: .rect(.bounds), arrowEdge: activityType == nil ? .bottom : .top) { audiencePicker }
+    .popover(isPresented: presentationBinding(.audience), attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { audiencePicker }
   }
 
   @ViewBuilder private var homePostFields: some View {
@@ -1563,7 +1499,21 @@ public struct CreatePostNativeView: View {
       RemoteAvatar(url: composerUser?.profileImage, size: 42)
       Text(composerUser?.fullName ?? composerUser?.displayName ?? "You").font(.headline)
       Divider().frame(height: 24)
-      audienceControl
+      if draft.requiresPublicConfirmation {
+        Label("Restricted draft", systemImage: "lock").font(.subheadline).foregroundStyle(.secondary)
+      } else {
+        HStack(spacing: 5) {
+          Image(systemName: "globe").accessibilityHidden(true)
+          Text("Public").accessibilityIdentifier("activity.public")
+        }.font(.subheadline.weight(.medium)).foregroundStyle(MIRATheme.Color.forest)
+          .fixedSize(horizontal: true, vertical: false)
+      }
+    }
+    if draft.requiresPublicConfirmation {
+      Text("This draft has a limited audience. New activities are public. Review the details before changing who can see them.")
+        .font(.footnote).foregroundStyle(.secondary)
+      Button("Make draft public") { draft.confirmPublicActivity() }
+        .frame(minHeight: 44)
     }
     VStack(alignment: .leading, spacing: 5) {
       Text(nameLabel).font(.subheadline).foregroundStyle(.secondary)
@@ -1581,6 +1531,7 @@ public struct CreatePostNativeView: View {
     if isEventStamp {
       Group {
         DatePicker("Starts", selection: $draft.eventDraft.startsAt)
+        Divider()
         DatePicker("Ends", selection: $draft.eventDraft.endsAt)
       }.environment(\.timeZone, TimeZone(identifier: eventDraft.timeZone) ?? .current)
       Divider()
@@ -1590,35 +1541,27 @@ public struct CreatePostNativeView: View {
       Divider()
     }
     if selectedStampKind == .club { activityAccess }
-    Button { activePostDetailSheet = .location } label: {
-      HStack {
-        Text(selectedStampKind == .club ? "Location (optional)" : selectedStampKind == .meetup ? "Meeting spot" : selectedStampKind == .deal ? "Redemption location" : "Venue")
-        Spacer()
-        Text(selectedPlace?.displayName ?? (eventDraft.venueName.isEmpty ? "Add location" : eventDraft.venueName)).foregroundStyle(.secondary)
-        Image(systemName: "chevron.right").font(.caption)
-      }.frame(minHeight: 44)
-    }.buttonStyle(.plain)
-    Divider()
-    if isEventStamp || selectedStampKind == .deal {
-      if let address = selectedPlace?.formattedAddress {
-        Text(address).font(.subheadline).foregroundStyle(.secondary)
-      } else if isEventStamp {
-        TextField("Venue name (optional)", text: $draft.eventDraft.venueName)
-        TextField("Street number and street", text: $draft.eventDraft.address).textContentType(.streetAddressLine1)
-        TextField("City", text: $draft.eventDraft.city).textContentType(.addressCity)
-      }
-      if isEventStamp, let issue = eventDraft.meetupValidationError { fieldError(issue) }
-      if selectedPlace?.timeZoneID != nil {
-        Text(eventDraft.timeZone.replacingOccurrences(of: "_", with: " ")).font(.footnote).foregroundStyle(.secondary)
-      } else {
+    activityLocation
+    if isEventStamp {
+      if !draft.hasSelectedMeetingSpot {
+        if selectedPlace != nil || !eventDraft.address.isEmpty || !eventDraft.venueName.isEmpty {
+          fieldError("Choose this spot again in Maps to confirm its street address.")
+        }
+      } else if let issue = eventDraft.meetupValidationError { fieldError(issue) }
+    }
+    if selectedStampKind == .deal || (isEventStamp && draft.hasSelectedMeetingSpot) {
+      if selectedPlace?.timeZoneID == nil {
         Picker("Time zone", selection: $draft.eventDraft.timeZone) {
           ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { zone in
             Text(zone.replacingOccurrences(of: "_", with: " ")).tag(zone)
           }
         }.pickerStyle(.menu)
+      } else if eventDraft.timeZone != TimeZone.current.identifier {
+        Text("Times in \(eventDraft.timeZone.replacingOccurrences(of: "_", with: " "))")
+          .font(.footnote).foregroundStyle(.secondary)
       }
-      Divider()
     }
+    Divider()
     if selectedStampKind == .deal { activityAccess }
     DisclosureGroup("More options", isExpanded: $showingMore) {
       VStack(alignment: .leading, spacing: 12) {
@@ -1627,13 +1570,16 @@ public struct CreatePostNativeView: View {
           TextField("Redemption instructions", text: $draft.commerceDraft.redemptionRules, axis: .vertical)
         }
         if selectedStampKind == .club { optionalScheduleSection(label: "Add date (optional)") }
-        Button("Add photos or videos") { openPresentation(.media) }.disabled(!canAddMedia)
-        if !mediaItems.isEmpty {
-          composerPreview
-          Button("Edit media") { pendingFramingItems = mediaItems; openPresentation(.framing) }
-        }
       }.padding(.top, 10)
     }.frame(minHeight: 44)
+    Divider()
+    Button { openPresentation(.media) } label: {
+      Label("Add photos or videos", systemImage: "photo.on.rectangle").frame(minHeight: 44)
+    }.disabled(!canAddMedia)
+    if !mediaItems.isEmpty {
+      composerPreview
+      Button("Edit media") { pendingFramingItems = mediaItems; openPresentation(.framing) }
+    }
     if let validation = commerceDraft.validationError { fieldError(validation) }
     Divider()
     if let capabilities = creationCapabilities, !capabilities.structuredTypes.contains(selectedStampKind.backendPostType) {
@@ -1643,6 +1589,27 @@ public struct CreatePostNativeView: View {
       fieldError(capabilitiesError)
       Button("Retry creation access") { Task { await loadCreationCapabilities() } }
     }
+  }
+
+  private var activityLocation: some View {
+    let meeting = draft.requiresMeetingSpot
+    let name = selectedPlace?.displayName ?? (meeting ? eventDraft.venueName : "")
+    let address = selectedPlace?.formattedAddress ?? (meeting ? eventDraft.address : "")
+    return Button { activePostDetailSheet = .location } label: {
+      HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(meeting ? "Meeting spot" : selectedStampKind == .club ? "Location (optional)" : "Redemption location")
+          if !name.isEmpty { Text(name).foregroundStyle(MIRATheme.Color.textPrimary) }
+          if !address.isEmpty { Text(address).font(.subheadline).foregroundStyle(.secondary) }
+        }.fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        if name.isEmpty && address.isEmpty {
+          Text("Add location").foregroundStyle(.secondary)
+        }
+        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+      }.frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityIdentifier(meeting ? "activity.meetingSpot" : "activity.location")
   }
 
   private var activityAccess: some View {
@@ -1863,6 +1830,8 @@ public struct CreatePostNativeView: View {
 
   private var canPost: Bool {
     guard draft.structured == (activityType != nil) else { return false }
+    guard draft.publishVisibility != nil else { return false }
+    guard !draft.requiresMeetingSpot || draft.hasSelectedMeetingSpot else { return false }
     guard missingDraftMediaCount == 0 else { return false }
     guard pendingInitialCapture.isEmpty, mediaItems.count <= CaptroComposerMediaHandoff.maximumItems else { return false }
     guard mediaItems.allSatisfy({ $0.postFraming?.isValid == true }) else { return false }
@@ -1973,7 +1942,7 @@ public struct CreatePostNativeView: View {
   }
 
   private func submit() async {
-    guard !isPosting, !isLoadingMedia, canPost else { return }
+    guard !isPosting, !isLoadingMedia, canPost, let visibility = draft.publishVisibility else { return }
     if isEventStamp, let error = eventDraft.meetupValidationError {
       errorMessage = error
       return
@@ -2138,7 +2107,7 @@ public struct CreatePostNativeView: View {
         audioStartTime: music?.clipStart,
         audioDuration: music?.clipDuration,
         voiceAudioId: nil,
-        visibility: draft.audience.rawValue,
+        visibility: visibility,
         clientRequestId: postRequestID,
         creationIntent: draft.submittedIntent,
         creationTime: draft.submittedTime
@@ -2333,7 +2302,8 @@ public struct CreatePostNativeView: View {
       bodyText = [draft.title, draft.bodyText].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
     self.draft.intent = draft.creationIntent == CaptroWritingIntent.cover.rawValue ? .cover : .free
-    self.draft.audience = CaptroCompositionAudience(rawValue: draft.audience ?? "") ?? .everyone
+    self.draft.audience = CaptroCompositionAudience(rawValue: draft.audience ?? "")
+      ?? (activityType == nil ? .everyone : .onlyMe)
     self.draft.time = draft.compositionTime
     self.draft.requestID = draft.clientRequestID ?? UUID().uuidString
     initialAudience = self.draft.audience
@@ -2502,7 +2472,8 @@ public struct CreatePostNativeView: View {
       category: selectedPlace.category,
       city: selectedPlace.city,
       region: selectedPlace.region,
-      country: selectedPlace.country
+      country: selectedPlace.country,
+      timeZoneID: selectedPlace.timeZoneID
     )
   }
 
@@ -2525,7 +2496,7 @@ public struct CreatePostNativeView: View {
     do {
       let user: MIRAUser = try await api.get("/auth/me")
       composerUser = user
-      if !restoredComposition, !editedAudience,
+      if activityType == nil, !restoredComposition, !editedAudience,
          let saved = UserDefaults.standard.string(forKey: "captro.composer.audience.\(user.id)"),
          let audience = CaptroCompositionAudience(rawValue: saved) {
         draft.audience = audience
@@ -3887,8 +3858,7 @@ private struct PostBroadLocationPickerSheet: View {
 }
 
 struct PostLocationPickerSheet: View {
-  var publicVenuesOnly = false
-  let api: MIRAAPIClient
+  let meetingSpot: Bool
   @Binding var selectedPlace: MIRAExactPostPlace?
   let onClose: (() -> Void)?
   @Environment(\.dismiss) private var dismiss
@@ -3904,7 +3874,7 @@ struct PostLocationPickerSheet: View {
       VStack(spacing: 0) {
         HStack(spacing: 10) {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("Search places or addresses", text: $query)
+          TextField("Search for a place or address", text: $query)
             .textInputAutocapitalization(.words).autocorrectionDisabled()
             .submitLabel(.search).focused($isSearchFocused)
             .accessibilityIdentifier("composer.location.search")
@@ -3925,15 +3895,14 @@ struct PostLocationPickerSheet: View {
             } else if let errorMessage {
               Text(errorMessage).font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12)
               Button("Try again") { Task { await searchPlaces(for: cleanQuery) } }.frame(minHeight: 44)
-            } else if cleanQuery.isEmpty {
-              Text("Search for a place or address.").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12)
-            } else if cleanQuery.count < 2 {
+            } else if cleanQuery.count == 1 {
               Text("Keep typing to search.").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12)
-            } else if places.isEmpty {
-              Text("No places found. Try adding a city.").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12)
+            } else if !cleanQuery.isEmpty && places.isEmpty {
+              Text(meetingSpot ? "Try a public place with a building number, street and city." : "No places found. Try adding a city.")
+                .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12)
             }
             ForEach(places) { place in
-              CaptroSelectionRow(title: place.displayName, subtitle: place.addressText) {
+              CaptroSelectionRow(title: place.displayName, subtitle: place.addressText, symbol: "mappin") {
                 selectedPlace = place
                 close()
               }
@@ -3944,16 +3913,17 @@ struct PostLocationPickerSheet: View {
         }.scrollDismissesKeyboard(.interactively)
       }
       .background(MIRATheme.Color.surface)
-      .navigationTitle("Location").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(meetingSpot ? "Meeting spot" : "Location").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
-        if selectedPlace != nil {
+        if !meetingSpot && selectedPlace != nil {
           ToolbarItem(placement: .confirmationAction) { Button("Remove", role: .destructive) { selectedPlace = nil; close() } }
         }
       }
       .task { isSearchFocused = true }
-      .onChange(of: query) { _, _ in
+      .onChange(of: cleanQuery) { _, _ in
         activeSearch?.cancel()
+        activeSearch = nil
         places = []; errorMessage = nil; isLoading = cleanQuery.count >= 2
       }
       .task(id: cleanQuery) {
@@ -3962,7 +3932,7 @@ struct PostLocationPickerSheet: View {
         guard !Task.isCancelled else { return }
         await searchPlaces(for: snapshot)
       }
-      .onDisappear { activeSearch?.cancel() }
+      .onDisappear { activeSearch?.cancel(); activeSearch = nil }
     }
     .tint(MIRATheme.Color.forest)
     .presentationDetents([.large]).presentationDragIndicator(.visible)
@@ -3975,7 +3945,7 @@ struct PostLocationPickerSheet: View {
     activeSearch?.cancel()
     let request = MKLocalSearch.Request()
     request.naturalLanguageQuery = clean
-    request.resultTypes = publicVenuesOnly ? .pointOfInterest : [.pointOfInterest, .address]
+    request.resultTypes = [.pointOfInterest, .address]
     let operation = MKLocalSearch(request: request)
     activeSearch = operation
     isLoading = true
@@ -3985,15 +3955,28 @@ struct PostLocationPickerSheet: View {
       } onCancel: {
         Task { @MainActor in operation.cancel() }
       }
-      guard !Task.isCancelled, clean == cleanQuery else { return }
-      places = response.mapItems.map(MIRAExactPostPlace.init(mapItem:)).filter { place in
-        !publicVenuesOnly || CaptroEventDraft.hasStreet(place.formattedAddress ?? "", city: place.city)
+      guard !Task.isCancelled, clean == cleanQuery, activeSearch === operation else { return }
+      var seen = Set<String>()
+      places = response.mapItems.compactMap { item in
+        if meetingSpot {
+          guard item.placemark.subThoroughfare?.isEmpty == false,
+                item.placemark.thoroughfare?.isEmpty == false else { return nil }
+        }
+        let place = MIRAExactPostPlace(mapItem: item)
+        guard !meetingSpot || place.isMeetingSpot, seen.insert(place.id).inserted else { return nil }
+        return place
       }
+      activeSearch = nil
       errorMessage = nil; isLoading = false
     } catch {
-      guard !Task.isCancelled, clean == cleanQuery else { return }
+      guard !Task.isCancelled, clean == cleanQuery, activeSearch === operation else { return }
+      activeSearch = nil
       places = []; isLoading = false
-      errorMessage = "Places couldn’t load. Check your connection and try again."
+      if (error as? MKError)?.code != .placemarkNotFound {
+        errorMessage = "Places couldn’t load. Check your connection and try again."
+      } else {
+        errorMessage = nil
+      }
     }
   }
 }

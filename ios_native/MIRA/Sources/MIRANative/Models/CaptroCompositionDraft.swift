@@ -56,6 +56,42 @@ struct CaptroCompositionDraft {
   var selectedPlace: MIRAExactPostPlace?
   var requestID = UUID().uuidString
   var structured: Bool { [.club, .event, .meetup, .deal].contains(selectedStampKind) }
+  var requiresMeetingSpot: Bool { selectedStampKind == .meetup || selectedStampKind == .event }
+
+  // Earlier drafts can carry a restricted post audience, listing audience, or both.
+  // Never widen either until the author explicitly chooses to make the draft public.
+  var requiresPublicConfirmation: Bool {
+    structured && !CaptroActivityCreation.allowsPublicListing(visibility: audience.rawValue, listingAudience: commerceDraft.audience)
+  }
+
+  mutating func confirmPublicActivity() {
+    guard structured else { return }
+    audience = .everyone
+    if commerceDraft.audience != "approval" { commerceDraft.audience = "anyone" }
+  }
+
+  var publishVisibility: String? {
+    guard !requiresPublicConfirmation else { return nil }
+    return structured ? CaptroCompositionAudience.everyone.rawValue : audience.rawValue
+  }
+
+  mutating func selectActivityPlace(_ place: MIRAExactPostPlace?) {
+    guard !requiresMeetingSpot || place?.isMeetingSpot == true else { return }
+    selectedPlace = place
+    if let zone = place?.timeZoneID { eventDraft.timeZone = zone }
+    if requiresMeetingSpot {
+      eventDraft.venueName = place?.displayName ?? ""
+      eventDraft.address = place?.formattedAddress ?? ""
+      eventDraft.city = place?.city ?? ""
+    }
+  }
+
+  var hasSelectedMeetingSpot: Bool {
+    guard let place = selectedPlace, place.isMeetingSpot else { return false }
+    return eventDraft.venueName == place.displayName && eventDraft.address == place.formattedAddress
+      && eventDraft.city == place.city
+  }
+
   var isCover: Bool { intent == .cover }
   var submittedIntent: String? { isCover ? CaptroWritingIntent.cover.rawValue : nil }
   var submittedTime: String? {

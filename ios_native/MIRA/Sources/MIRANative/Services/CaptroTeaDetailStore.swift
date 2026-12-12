@@ -1,4 +1,10 @@
 import Foundation
+import Combine
+
+@MainActor final class CaptroInterestReceipts: ObservableObject {
+  @Published private(set) var sent: Set<CaptroTeaDestination> = []
+  func confirm(_ destination: CaptroTeaDestination) { sent.insert(destination) }
+}
 
 /// A bounded presentation cache on the existing API client, never an authority
 /// for access, payment, capacity or price. No private snapshots persist to disk.
@@ -31,6 +37,12 @@ final class CaptroTeaDetailStore {
   init(scope: @escaping () -> String, now: @escaping () -> Date = Date.init,
        fetch: @escaping (String) async throws -> CaptroTeaDetails) {
     self.scope = scope; self.now = now; self.fetch = fetch
+  }
+
+  private var receipts = CaptroInterestReceipts()
+  var interestReceipts: CaptroInterestReceipts {
+    synchronizeScope()
+    return receipts
   }
 
   func wasUnavailable(_ entry: CaptroTeaEntry) -> Bool {
@@ -123,7 +135,7 @@ final class CaptroTeaDetailStore {
   func invalidate(discard: Bool = false) {
     synchronizeScope()
     listing = nil
-    if discard { snapshots.removeAll(); viewports.removeAll() }
+    if discard { snapshots.removeAll(); viewports.removeAll(); receipts = CaptroInterestReceipts() }
     for key in snapshots.keys { snapshots[key]?.invalidated = true }
     for value in flights.values { value.task.cancel() }
     flights.removeAll()
@@ -148,6 +160,7 @@ final class CaptroTeaDetailStore {
     for value in flights.values { value.task.cancel() }
     flights.removeAll(); latest.removeAll(); snapshots.removeAll(); unavailable.removeAll(); viewports.removeAll(); listing = nil
     listViewport.select("tea-list:" + current); listViewport.updateOrder([]); listViewport.setActive(false)
+    receipts = CaptroInterestReceipts()
     activeScope = current
   }
 }

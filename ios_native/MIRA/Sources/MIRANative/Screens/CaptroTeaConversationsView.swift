@@ -146,14 +146,13 @@ struct CaptroTeaConversationsList: View {
             .listRowBackground(MIRATheme.Color.appBackground)
             .accessibilityIdentifier("tea.conversations.loading")
         }
-        else if model.error == nil, model.loaded && activitiesLoaded && model.nextCursor == nil && activityCursor == nil && activityError == nil { Text("No Notes yet. Tap Post to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
+        else if model.error == nil, model.loaded && activitiesLoaded && model.nextCursor == nil && activityCursor == nil && activityError == nil { Text("No Notes yet. Tap the compose icon to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
       }
       ForEach(visibleRows) { row in
         switch row {
         case .listing(let activity):
-          Button { openActivity(activity) } label: {
-            CaptroTeaRow(entry: activity, showsChevron: false)
-          }.buttonStyle(.plain).accessibilityIdentifier("tea.listing." + activity.id)
+          CaptroTeaRow(entry: activity, api: api, viewerID: viewerID, signIn: signIn,
+                       showsChevron: false, open: { openActivity(activity) })
             .background(CaptroFeedViewportMarker(owner: api.teaConversations.listViewport, postID: row.id, feed: "tea-list").allowsHitTesting(false))
             .listRowInsets(EdgeInsets(top: 0, leading: MIRATheme.Layout.listInset, bottom: 0, trailing: MIRATheme.Layout.listInset))
             .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)

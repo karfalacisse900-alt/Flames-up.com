@@ -14,8 +14,9 @@ let package = Package(name: "NotesChecks", platforms: [.macOS(.v13)], targets: [
   .target(name: "MIRANative"), .testTarget(name: "MIRANativeTests", dependencies: ["MIRANative"])
 ])
 EOF
+cp "$app/Models/CaptroActivityCreation.swift" "$app/Models/CaptroListingInterest.swift" "$target/"
 cp "$app/Models/CaptroNotesFilter.swift" "$app/Services/CaptroStoryExpiry.swift" "$target/"
-cp "$root/Tests/MIRANativeTests/CaptroNotesNavigationTests.swift" "$work/Tests/MIRANativeTests/"
+cp "$root/Tests/MIRANativeTests/CaptroActivityCreationTests.swift" "$root/Tests/MIRANativeTests/CaptroNotesNavigationTests.swift" "$work/Tests/MIRANativeTests/"
 # Compile the shipping Story declarations without the unrelated iOS model dependencies.
 {
   echo 'import Foundation'
@@ -23,4 +24,4 @@ cp "$root/Tests/MIRANativeTests/CaptroNotesNavigationTests.swift" "$work/Tests/M
     sed -n -E "/^public (struct|enum) $name[ :]/,/^}/p" "$app/Models/MIRAModels.swift"
   done
 } > "$target/Stories.swift"
-swift test --package-path "$work" --filter CaptroNotesNavigationTests
+swift test --package-path "$work" --filter 'CaptroNotesNavigationTests|CaptroActivityCreationTests'

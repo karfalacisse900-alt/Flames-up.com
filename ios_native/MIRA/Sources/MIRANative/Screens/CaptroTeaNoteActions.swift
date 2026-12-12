@@ -15,7 +15,7 @@ struct CaptroTeaNoteDestinationView: View {
     switch destination {
     case .profile(let id): UserProfileNativeView(userId: id, api: api).toolbar(.visible, for: .navigationBar)
     case .listing(let entry):
-      if entry.destination.source == "post", let post = entry.post { DiscoverPostDetailNativeView(post: post, api: api) }
+      if entry.destination.source == "post", let post = entry.post { CaptroListingPostDetail(post: post, entry: entry, api: api, viewerID: viewerID, signIn: signIn) }
       else if entry.kind == "club" { CaptroTeaClubDestination(entry: entry, api: api, viewerID: viewerID, signIn: signIn) }
       else { CaptroTeaDetailView(entry: entry, api: api, viewerID: viewerID, signIn: signIn) }
     }

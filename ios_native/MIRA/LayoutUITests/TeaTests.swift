@@ -32,8 +32,11 @@ final class TeaTests: XCTestCase {
     assertActivityForm("Club", field: "Club name")
   }
 
-  func testEventCreationUsesExistingForm() {
-    assertActivityForm("Event", field: "Event name")
+  func testMeetupIsTheOnlyScheduledCreationChoice() {
+    let app = launch()
+    app.buttons["tea.createActivity"].tap()
+    XCTAssertTrue(app.buttons["Meetup"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Event"].exists)
   }
 
   func testMeetupCreationUsesExistingForm() {
@@ -56,16 +59,36 @@ final class TeaTests: XCTestCase {
       XCTFail("Existing \(name) form did not open: " + app.debugDescription); return
     }
     XCTAssertFalse(app.buttons["Photos & videos"].exists, "No regular post prerequisite")
-    let titles = ["Club": "The City Walkers", "Deal": "$4 Iced Matcha", "Event": "Open Studio Night", "Meetup": "Saturday Sketch Walk"]
-    let descriptions = ["Club": "A club for people who like exploring NYC.", "Deal": "Pick up at the counter. One per person.", "Event": "Meet local artists and see their work.", "Meetup": "Bring a sketchbook. All levels welcome."]
+    XCTAssertTrue(app.staticTexts["activity.public"].exists)
+    XCTAssertFalse(app.buttons["composer.audience"].exists)
+    let titles = ["Club": "The City Walkers", "Deal": "$4 Iced Matcha", "Meetup": "Saturday Sketch Walk"]
+    let descriptions = ["Club": "A club for people who like exploring NYC.", "Deal": "Pick up at the counter. One per person.", "Meetup": "Bring a sketchbook. All levels welcome."]
     app.textFields[field].tap()
     app.textFields[field].typeText(titles[name]!)
     let description = app.descendants(matching: .any).matching(identifier: "activity.description").firstMatch
     description.tap()
     description.typeText(descriptions[name]!)
-    app.buttons["composer.audience"].tap()
-    app.buttons["Public"].tap()
-    if name == "Deal" { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Add expiration")).firstMatch.tap() }
+    if name == "Meetup" {
+      let spot = app.buttons["activity.meetingSpot"]
+      if !spot.isHittable { app.swipeUp() }
+      XCTAssertFalse(app.buttons["composer.create"].isEnabled)
+      XCTAssertFalse(app.textFields["Street number and street"].exists)
+      spot.tap()
+      let query = app.textFields["composer.location.search"]
+      XCTAssertTrue(query.waitForExistence(timeout: 5))
+      query.typeText("New York")
+      app.navigationBars["Meeting spot"].buttons["Cancel"].tap()
+      XCTAssertFalse(app.buttons["composer.create"].isEnabled)
+      XCTAssertEqual(app.textFields[field].value as? String, titles[name])
+      spot.tap()
+      XCTAssertTrue(query.waitForExistence(timeout: 5))
+      query.typeText("476 Fifth Avenue, New York, NY")
+      let library = app.buttons.matching(NSPredicate(format: "label CONTAINS '476' AND label CONTAINS 'New York'")).firstMatch
+      guard library.waitForExistence(timeout: 15) else { XCTFail("Maps did not return the library address."); return }
+      library.tap()
+      XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(spot.label.contains("476"))
+    }
     attach("tea-create-" + name.lowercased(), from: app)
     if name == "Club" {
       app.buttons["activity.access"].tap()

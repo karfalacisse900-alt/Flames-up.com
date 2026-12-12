@@ -247,7 +247,7 @@ enum CaptroTeaPalette: String {
 
       .navigationDestination(for: CaptroTeaEntry.self) { entry in
         if entry.destination.source == "post", let post = entry.post {
-          DiscoverPostDetailNativeView(post: post, api: api)
+          CaptroListingPostDetail(post: post, entry: entry, api: api, viewerID: viewerID, signIn: signIn)
         } else if entry.kind == "club", entry.destination.source == "activity" {
           CaptroTeaClubDestination(entry: entry, api: api, viewerID: viewerID, signIn: signIn).tint(MIRATheme.Color.accent)
         } else { CaptroTeaDetailView(entry: entry, api: api, viewerID: viewerID, signIn: signIn).tint(MIRATheme.Color.accent) }
@@ -362,12 +362,10 @@ enum CaptroTeaPalette: String {
         }
         ForEach(visible) { entry in
           listRow {
-            Button { if path.isEmpty { path.append(entry) } } label: { CaptroTeaRow(entry: entry) }
+            CaptroTeaRow(entry: entry, api: api, viewerID: viewerID, signIn: signIn,
+                         open: { if path.isEmpty { path.append(entry) } })
               .background(CaptroFeedViewportMarker(owner: api.teaDetails.listViewport,
                 postID: entry.id, feed: activityViewportKey).allowsHitTesting(false))
-              .buttonStyle(.plain)
-              .accessibilityHint("Opens \(entry.typeLabel.lowercased()) details")
-              .accessibilityIdentifier("tea.row." + entry.id)
           }
         }
         if let cursor, error == nil {
@@ -407,11 +405,11 @@ enum CaptroTeaPalette: String {
       if viewerID == nil { signIn() }
       else { choosingActivity = true }
     } label: {
-      Text(filter == .all ? "Post" : "Create").font(.subheadline.weight(.semibold))
-        .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
+      Image(systemName: "square.and.pencil").font(.system(size: 20, weight: .medium))
+        .frame(width: 44, height: 44)
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
-      .accessibilityLabel(filter == .all ? "Post to Notes" : "Create activity")
+      .accessibilityLabel("Create a note")
       .accessibilityIdentifier(filter == .all ? "tea.compose" : "tea.createActivity")
       .foregroundStyle(CaptroTeaStyle.accent)
   }
@@ -599,11 +597,34 @@ private struct CaptroActivityTypePicker: View {
   }
 }
 
-struct CaptroTeaRow: View {
+@MainActor struct CaptroTeaRow: View {
   let entry: CaptroTeaEntry
+  let api: MIRAAPIClient
+  let viewerID: String?
+  let signIn: () -> Void
   var showsChevron = true
+  var open: (() -> Void)? = nil
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if let open {
+        Button(action: open) { summary }
+          .buttonStyle(.plain)
+          .accessibilityHint("Opens \(entry.typeLabel.lowercased()) details")
+          .accessibilityIdentifier((showsChevron ? "tea.row." : "tea.listing.") + entry.id)
+      } else {
+        NavigationLink(value: entry) { summary }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("tea.linked." + entry.id)
+      }
+      CaptroInterestButton(entry: entry, api: api, viewerID: viewerID, signIn: signIn)
+        .padding(.leading, MIRATheme.Layout.rowAvatar + MIRATheme.Layout.avatarGap)
+    }
+    .padding(.top, 12).padding(.bottom, 6)
+    .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
+  }
+
+  private var summary: some View {
     HStack(alignment: .top, spacing: MIRATheme.Layout.avatarGap) {
       CaptroTeaIdentity(name: entry.creatorName ?? entry.name, photo: entry.creatorPhoto, size: MIRATheme.Layout.rowAvatar)
       VStack(alignment: .leading, spacing: MIRATheme.Space.textGap) {
@@ -625,9 +646,7 @@ struct CaptroTeaRow: View {
       }
     }
     .foregroundStyle(MIRATheme.Color.textPrimary)
-    .padding(.top, 12).padding(.bottom, 10)
     .contentShape(Rectangle())
-    .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
   }
 }
 
@@ -683,6 +702,7 @@ struct CaptroTeaDetailView: View {
   private var displayedEntry: CaptroTeaEntry {
     guard let detail else { return entry }
     var item = detail.item
+    item.creatorID = item.creatorID ?? entry.creatorID ?? detail.post?.userId
     item.creatorName = item.creatorName ?? entry.creatorName
     item.creatorPhoto = item.creatorPhoto ?? entry.creatorPhoto
     item.startsAt = detail.commerce?.startsAt ?? item.startsAt ?? entry.startsAt
@@ -734,14 +754,14 @@ struct CaptroTeaDetailView: View {
           }.buttonStyle(.plain).disabled(!verified)
         } else if let commerceModel {
           TeaActivityContent(entry: displayedEntry, model: commerceModel, verified: verified, viewerID: viewerID, signIn: signIn)
+          CaptroInterestButton(entry: displayedEntry, api: api, viewerID: viewerID, signIn: signIn)
+            .disabled(!verified)
           if verified, let events = detail?.linkedEvents, !events.isEmpty {
             TimelineView(.explicit([Date()] + events.compactMap(\.discoveryDeadline).filter { $0 > Date() }.sorted())) { _ in
               let current = events.filter { $0.discoverable(at: Date()) }
               if !current.isEmpty { Text("Club meetups").font(.headline).accessibilityAddTraits(.isHeader) }
               ForEach(current) { event in
-              NavigationLink(value: event) { CaptroTeaRow(entry: event) }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("tea.linked." + event.id)
+                CaptroTeaRow(entry: event, api: api, viewerID: viewerID, signIn: signIn)
               }
             }
           }
@@ -755,6 +775,7 @@ struct CaptroTeaDetailView: View {
           if let location = info.address ?? info.locationName {
             TeaFact(symbol: "location", value: location, palette: .sky)
           }
+          CaptroInterestButton(entry: info, api: api, viewerID: viewerID, signIn: signIn).disabled(true)
         }
         if let error {
           Text(error).font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary)

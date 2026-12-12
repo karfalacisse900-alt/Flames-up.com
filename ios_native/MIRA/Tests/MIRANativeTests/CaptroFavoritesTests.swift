@@ -124,17 +124,21 @@ import XCTest
     }
     await store.toggle(post)
     XCTAssertFalse(store.isSaved(post)); XCTAssertTrue(store.busy.isEmpty)
-    XCTAssertEqual(store.notice, "Couldn’t update Favorites. Try again.")
+    XCTAssertEqual(store.notice, "Couldnâ€™t update Favorites. Try again.")
     await store.runNoticeAction()
     XCTAssertTrue(store.isSaved(post)); XCTAssertEqual(requests.count, 2)
     XCTAssertEqual(requests[0], requests[1])
   }
-  func testBlankMediaHasNoHomeStampButKeepsDetailsCreator() throws {
+  func testBlankCaptionShowsOnlyCreatorOnHomeAndDetails() throws {
     for caption in ["", "  \n "] {
       let data = try JSONSerialization.data(withJSONObject: ["id": "bare", "postType": "general",
         "caption": caption, "title": "", "userUsername": "creator", "image": "https://example.com/photo.jpg"])
       let post = try JSONDecoder().decode(MIRAPost.self, from: data)
-      XCTAssertFalse(post.captroMediaFeedCardContent.hasHomeStampContent)
+      let stamp = CaptroHomeStamp(post: post, mediaSize: CGSize(width: 390, height: 390), clearance: 20,
+        minimumTop: 0, accessibility: false, captionSize: 14, creatorSize: 12.5, soundSize: 12)
+      XCTAssertNil(stamp.caption)
+      XCTAssertEqual(stamp.username, "@creator")
+      XCTAssertEqual(stamp.placement, .overlay)
       XCTAssertTrue(post.detailCreatorHandle.contains("creator"))
     }
   }

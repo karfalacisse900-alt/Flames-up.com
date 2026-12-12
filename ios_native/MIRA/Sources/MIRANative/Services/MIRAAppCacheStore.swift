@@ -18,6 +18,7 @@ struct MIRADraftPlaceSnapshot: Codable, Hashable {
   let city: String?
   let region: String?
   let country: String?
+  var timeZoneID: String?
 }
 
 struct MIRADraftBroadLocationSnapshot: Codable, Hashable {

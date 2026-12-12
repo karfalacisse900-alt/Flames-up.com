@@ -50,9 +50,7 @@ final class CaptroStampTests: XCTestCase {
     let post = try JSONDecoder().decode(MIRAPost.self, from: JSONSerialization.data(withJSONObject: json))
     XCTAssertEqual(post.captroMediaFeedCardContent.description, text.trimmingCharacters(in: .whitespacesAndNewlines))
     XCTAssertEqual(post.captroMediaFeedCardContent.title, json["title"] as? String)
-    let y = CaptroFeedStampGeometry.originY(mediaHeight: 490, stampHeight: 250, clearance: 20)
-    XCTAssertEqual(y, 220)
-    XCTAssertGreaterThan(y + 650, 490, "Accessibility overflow never changes the image ratio")
+    XCTAssertEqual(post.detailCaption, text.trimmingCharacters(in: .whitespacesAndNewlines))
   }
   func testHomeContextHidesBroadGeographyWithoutInventingNeighborhoods() {
     for generic in ["New York, United States", "NYC, United States", "New York, NY, United States", "United States"] {
@@ -76,20 +74,66 @@ final class CaptroStampTests: XCTestCase {
     XCTAssertEqual(intent.captroMediaFeedCardContent.description, "A generated headline")
     XCTAssertEqual(intent.updating(liked: true).creationIntent, "want_to")
   }
-  func testMeasuredBudgetShowsNormalCopyAndBoundsExceptionalCopyAtRealWidths() {
-    func lines(_ text: String, title: String? = nil, metadata: String = "", width: CGFloat = 251) -> Int? {
-      CaptroHomeStampTextBudget.captionLines(title: title, metadata: metadata, caption: text, creator: true,
-        width: width, height: 250, titleSize: 21, bodySize: 14, metadataSize: 11.5, creatorSize: 12.5)
-    }
-    XCTAssertNil(lines("A short caption."))
-    XCTAssertNil(lines(String(repeating: "A quiet neighborhood walk. ", count: 4)))
-    XCTAssertNil(lines(String(String(repeating: "Good food and company. ", count: 11).prefix(220))))
-    let legacy = String(repeating: "Complete original writing remains in Details. ", count: 20)
-    XCTAssertNotNil(lines(legacy))
-    let narrow = lines(legacy, title: "Two line title around NYC", metadata: "West Village · 721 SAVES", width: 200)!
-    XCTAssertGreaterThan(narrow, 2, "Do not reintroduce a blanket two-line caption limit")
-    XCTAssertLessThan(narrow, lines(legacy)!)
+  private func homeStamp(_ post: MIRAPost, height: CGFloat = 490, top: CGFloat = 0,
+                         accessibility: Bool = false) -> CaptroHomeStamp {
+    CaptroHomeStamp(post: post, mediaSize: CGSize(width: 390, height: height), clearance: 36,
+      minimumTop: top, accessibility: accessibility, captionSize: 14, creatorSize: 12.5, soundSize: 12)
   }
+
+  func testCaptionAndAuthorFitContentWithoutDuplicatingLegacyTitleOrChangingDetails() throws {
+    let short = try JSONDecoder().decode(MIRAPost.self, from: Data(
+      #"{"id":"short","title":"Legacy title","userUsername":"author","caption":"Hi"}"#.utf8))
+    let stamp = homeStamp(short)
+    XCTAssertEqual(stamp.caption, "Hi")
+    XCTAssertEqual(stamp.username, "@author")
+    XCTAssertEqual(stamp.placement, .overlay)
+    XCTAssertLessThan(stamp.width, 390 * 0.70)
+    let long = try JSONDecoder().decode(MIRAPost.self, from: Data(
+      #"{"id":"long","userUsername":"author","caption":"First line\nThen a much longer second line that exceeds the width of this phone."}"#.utf8))
+    let compact = homeStamp(long)
+    XCTAssertFalse(try XCTUnwrap(compact.caption).contains("\n"))
+    XCTAssertEqual(compact.width, 390 * 0.70, accuracy: 0.01)
+    XCTAssertEqual(long.detailCaption, "First line\nThen a much longer second line that exceeds the width of this phone.")
+  }
+
+  func testOverflowMusicMovesBelowWithoutInflatingStampAndCoverKeepsItsOptOut() throws {
+    func sample(_ title: String?, cover: Bool = false) throws -> MIRAPost {
+      var values = ["id": "clip", "userUsername": "author", "caption": "Hi"]
+      if cover { values["creationIntent"] = "cover" }
+      if let title {
+        values["audioProvider"] = "audius"
+        values["audioTrackId"] = "track"
+        values["audioTitle"] = title
+      }
+      return try JSONDecoder().decode(MIRAPost.self, from: JSONSerialization.data(withJSONObject: values))
+    }
+    let song = try sample("Orbit")
+    XCTAssertEqual(homeStamp(song).inlineSound, "Orbit")
+    XCTAssertNil(homeStamp(song).belowSound)
+    let title = String(repeating: "A long track title ", count: 4) + "end"
+    let overflow = homeStamp(try sample(title))
+    XCTAssertNil(overflow.inlineSound)
+    XCTAssertEqual(overflow.belowSound, title)
+    XCTAssertEqual(overflow.width, homeStamp(try sample(nil)).width)
+    let cover = homeStamp(try sample("Orbit", cover: true))
+    XCTAssertEqual(cover.placement, .hidden)
+    XCTAssertEqual(cover.belowSound, "Orbit")
+    let accessible = homeStamp(song, accessibility: true)
+    XCTAssertEqual(accessible.placement, .below)
+    XCTAssertEqual(accessible.belowSound, "Orbit")
+  }
+
+  func testStampFitsSquareButMovesBelowCrowdedLandscapeOrLowWriting() throws {
+    let post = try JSONDecoder().decode(MIRAPost.self, from: Data(
+      #"{"id":"post","userUsername":"author","caption":"A day out"}"#.utf8))
+    XCTAssertEqual(homeStamp(post, height: 390).placement, .overlay)
+    XCTAssertEqual(homeStamp(post, height: 390 * 9 / 16).placement, .below)
+    XCTAssertEqual(homeStamp(post, top: 440).placement, .below)
+    XCTAssertEqual(homeStamp(post, top: 120).placement, .overlay)
+    XCTAssertTrue(CaptroFeedStampGeometry.fitsOverlay(mediaSize: CGSize(width: 390, height: 220),
+      stampHeight: 44, clearance: 36, minimumTop: 64), "A short author-only label still fits.")
+  }
+
   func testNativeCatalogAndFontMeasurements() throws {
     XCTAssertEqual(CaptroStampTemplate.catalog.count, 15)
     for template in CaptroStampTemplate.catalog.values {
@@ -133,7 +177,7 @@ final class CaptroStampTests: XCTestCase {
   }
   func testMomentDoesNotRepeatAuthorOrDateAndFeedSizingStaysResponsive() {
     let moment = CaptroStampContent(kind: .social, title: "NYC Ferry", metadata: nil,
-      description: nil, footer: "@captro · Sep 20", actionTitle: nil, contributors: [])
+      description: nil, footer: "@captro Â· Sep 20", actionTitle: nil, contributors: [])
     XCTAssertEqual(moment.displayFields["compactText"], "")
     XCTAssertFalse(moment.displayFields.values.contains(where: { $0.contains("@captro") }))
     XCTAssertEqual(CaptroStampLayout.feedWidth(for: 320), 184)
@@ -146,7 +190,7 @@ final class CaptroStampTests: XCTestCase {
     let lines = try XCTUnwrap(title.fittedLines("Bronx Run Club", maximumLines: 2))
     XCTAssertEqual(lines.map(\.0).joined(separator: " "), "Bronx Run Club")
     XCTAssertEqual(lines.count, 2)
-    XCTAssertFalse(lines.contains(where: { $0.0.contains("…") }))
+    XCTAssertFalse(lines.contains(where: { $0.0.contains("â€¦") }))
     let club = try XCTUnwrap(CaptroStampTemplate.catalog["club-oval"]?.compact.fields.first(where: { $0.key == "title" }))
     XCTAssertTrue(club.fits("Yoga NYC", size: club.size))
   }
@@ -202,7 +246,7 @@ final class CaptroStampTests: XCTestCase {
     XCTAssertEqual(event.title, "Rooftop Movie Night")
     XCTAssertNotNil(event.scheduleText)
     XCTAssertTrue(event.priceText?.contains("$12") == true)
-    XCTAssertEqual(event.locationText, "Rooftop Cinema · Brooklyn")
+    XCTAssertEqual(event.locationText, "Rooftop Cinema Â· Brooklyn")
     XCTAssertEqual(event.summaryText, "Outdoor movie night with limited seating.")
 
     let meetupJSON = #"""
@@ -210,18 +254,18 @@ final class CaptroStampTests: XCTestCase {
     """#
     let meetup = try decoder.decode(MIRAPost.self, from: Data(meetupJSON.utf8)).captroEditorialCardContent
     XCTAssertEqual(meetup.type, .meetup)
-    XCTAssertEqual(meetup.priceText, "Free · 8 SPOTS LEFT")
+    XCTAssertEqual(meetup.priceText, "Free Â· 8 SPOTS LEFT")
     XCTAssertEqual(meetup.locationText, "Washington Square Park")
     XCTAssertNotNil(meetup.scheduleText)
 
     let dealJSON = #"""
-    {"id":"deal-post","post_type":"deal","detail":{"commerce":{"id":"deal-1","content_type":"deal","fulfillment_type":"redemption","payment_model":"free","commerce_class":"commerce","title":"Café Luna","description":"A neighborhood café offer.","city":"SoHo","expires_at":"2099-09-30T23:00:00Z","joined_count":0,"refund_policy":"none","approval_required":false,"pass_required":false,"status":"active","audience":"public","public_data":{"benefits":["20% off"],"redemption_rules":"Spend $20+"},"prices":[]}}}
+    {"id":"deal-post","post_type":"deal","detail":{"commerce":{"id":"deal-1","content_type":"deal","fulfillment_type":"redemption","payment_model":"free","commerce_class":"commerce","title":"CafÃ© Luna","description":"A neighborhood cafÃ© offer.","city":"SoHo","expires_at":"2099-09-30T23:00:00Z","joined_count":0,"refund_policy":"none","approval_required":false,"pass_required":false,"status":"active","audience":"public","public_data":{"benefits":["20% off"],"redemption_rules":"Spend $20+"},"prices":[]}}}
     """#
     let deal = try decoder.decode(MIRAPost.self, from: Data(dealJSON.utf8)).captroEditorialCardContent
     XCTAssertEqual(deal.type, .deal)
     XCTAssertEqual(deal.headline, "20% off")
     XCTAssertEqual(deal.priceText, "Claim free")
-    XCTAssertEqual(deal.locationText, "Café Luna · SoHo")
+    XCTAssertEqual(deal.locationText, "CafÃ© Luna Â· SoHo")
     XCTAssertEqual(deal.summaryText, "Spend $20+")
     XCTAssertNotNil(deal.scheduleText)
     let longRules = String(repeating: "Minimum spend and eligibility apply. ", count: 4)

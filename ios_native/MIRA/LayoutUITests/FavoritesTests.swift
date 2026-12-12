@@ -73,11 +73,15 @@ final class FavoritesTests: XCTestCase {
     expectLabel("Remove from Favorites", on: star)
     capture(app, "favorite-retry-no-navigation")
   }
+  // Keep the selector used by additional-review-validation. Home now shows
+  // an author-only label on a post with no caption.
   func testBareVideoCreatorOnlyInDetailsAndTopLeftControlsDoNotNavigate() {
     let app = launch(["--review-video", "--review-empty"])
     XCTAssertFalse(app.descendants(matching: .any)["home.post.attribution"].exists)
-    XCTAssertFalse(app.descendants(matching: .any)["home.post.stamp"].exists)
-    XCTAssertFalse(app.staticTexts["@captro_test"].exists)
+    let stamp = app.descendants(matching: .any)["home.post.stamp"].firstMatch
+    XCTAssertTrue(stamp.waitForExistence(timeout: 5))
+    XCTAssertEqual(stamp.buttons["captro.editorialCard"].firstMatch.label, "@captro_test")
+    XCTAssertLessThanOrEqual(stamp.frame.height, 46)
     let media = app.descendants(matching: .any)["home.post.media"].firstMatch
     checkControls(app, surface: "home", media: media)
     let star = app.buttons["favorite.star.review-post"]

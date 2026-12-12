@@ -24,7 +24,9 @@ struct CaptroMediaPager: View {
     return systemReduceMotion
   }
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @ScaledMetric(relativeTo: .body) private var normalReadingBudget: CGFloat = 250
+  @ScaledMetric(relativeTo: .subheadline) private var stampCaptionSize = MIRATheme.TextStyle.preview.pointSize
+  @ScaledMetric(relativeTo: .caption) private var stampCreatorSize: CGFloat = 12.5
+  @ScaledMetric(relativeTo: .caption) private var stampSoundSize: CGFloat = 12
   @Environment(\.scenePhase) private var scenePhase
   @State private var decodedSlides: Set<String> = []
   @State private var automaticPageTurns = 0
@@ -71,9 +73,6 @@ struct CaptroMediaPager: View {
     mediaURLs.enumerated().map { Slide(id: MIRAPost.mediaIdentity($0.element), index: $0.offset, url: $0.element) }
   }
   private var mediaHeightToWidthRatio: CGFloat { post.feedFrameHeightToWidthRatio }
-  private var showsStampOnCurrentSlide: Bool {
-    showsCoverMediaOnly || selectedMediaIndex == 0 || post.hasAudio
-  }
 
   var body: some View {
 #if CAPTRO_PERFORMANCE_REVIEW
@@ -194,43 +193,32 @@ struct CaptroMediaPager: View {
 
   @ViewBuilder
   private var sizedMedia: some View {
-    if let frameSize, post.isCoverPost || post.mediaWriting(at: 0)?.showsStamp == false {
-      mediaLayers.frame(width: frameSize.width, height: frameSize.height).clipped()
-        .overlay(alignment: .bottomLeading) {
-          if post.hasAudio {
-            CaptroSoundLabel(title: post.audioDisplayTitle ?? "Music", open: openSound)
-              .padding(.horizontal, 8).background(MIRATheme.Color.surface).padding(.leading, 20).padding(.bottom, 64)
-          }
+    if let frameSize {
+      let stamp = stampLayout(in: frameSize)
+      VStack(alignment: .leading, spacing: 0) {
+        mediaLayers(stamp: stamp).frame(width: frameSize.width, height: frameSize.height).clipped()
+        if stamp.placement == .below {
+          feedStamp(stamp)
+            .padding(.leading, stamp.inset)
+            .padding(.top, 8)
+            .padding(.bottom, stamp.belowSound == nil ? 8 : 0)
         }
-    } else if let frameSize, post.captroMediaFeedCardContent.hasHomeStampContent == false, !post.hasAudio {
-      // A media-only post has no creator-only label. Its creator remains in Details.
-      mediaLayers.frame(width: frameSize.width, height: frameSize.height).clipped()
-    } else if let frameSize {
-      let visible = fittedMediaRect(in: frameSize)
-      CaptroMediaStampLayout(mediaSize: frameSize,
-        stampWidth: CaptroFeedStampGeometry.stampWidth(mediaWidth: visible.width,
-          accessibility: dynamicTypeSize.isAccessibilitySize),
-        clearance: mediaURLs.contains(where: \.isVideoURL) || (mediaURLs.count > 1 && !showsCoverMediaOnly) ? 64 : 20,
-        reading: stampReading, minimumStampTop: writingClearance(in: frameSize), visibleMediaRect: visible) {
-        mediaLayers.frame(width: frameSize.width, height: frameSize.height).clipped()
-        feedStamp(readingBudget: dynamicTypeSize.isAccessibilitySize ? normalReadingBudget
-          : min(normalReadingBudget, frameSize.height * 0.55),
-          stampWidth: CaptroFeedStampGeometry.stampWidth(mediaWidth: visible.width,
-            accessibility: dynamicTypeSize.isAccessibilitySize))
+        if let title = stamp.belowSound {
+          CaptroSoundLabel(title: title, size: stamp.soundSize, belowMedia: true, open: openSound)
+            .padding(.horizontal, stamp.inset)
+        }
       }
     } else {
-      mediaLayers.aspectRatio(CGSize(width: 1, height: mediaHeightToWidthRatio), contentMode: .fit)
+      mediaLayers(stamp: nil).aspectRatio(CGSize(width: 1, height: mediaHeightToWidthRatio), contentMode: .fit)
     }
   }
 
-  private var mediaLayers: some View {
+  private func mediaLayers(stamp: CaptroHomeStamp?) -> some View {
     GeometryReader { proxy in
       ZStack {
         MIRATheme.Color.mediaPlaceholder
-        mediaContent
+        mediaContent(stamp: stamp)
           .frame(width: proxy.size.width, height: proxy.size.height)
-          .contentShape(Rectangle())
-          .onTapGesture(perform: handleMediaTap)
           .accessibilityElement(children: .contain)
           .accessibilityIdentifier("home.post.media")
           .accessibilityLabel(mediaAccessibilityLabel)
@@ -276,9 +264,9 @@ struct CaptroMediaPager: View {
   }
 
   @ViewBuilder
-  private var mediaContent: some View {
+  private func mediaContent(stamp: CaptroHomeStamp?) -> some View {
     if let url = mediaURLs.first, showsCoverMediaOnly || mediaURLs.count == 1 {
-      mediaView(url: url, index: 0)
+      mediaView(url: url, index: 0, stamp: stamp)
     } else {
       // Manual pans and automatic turns move the same native scroll offset.
       // Keep image and player updates outside the scroll animation.
@@ -286,7 +274,7 @@ struct CaptroMediaPager: View {
         ScrollView(.horizontal) {
           LazyHStack(spacing: 0) {
             ForEach(slides) { slide in
-              mediaView(url: slide.url, index: slide.index)
+              mediaView(url: slide.url, index: slide.index, stamp: stamp)
                 .transaction { $0.animation = nil }
                 .frame(width: page.size.width, height: page.size.height)
                 .id(slide.index)
@@ -310,7 +298,7 @@ struct CaptroMediaPager: View {
     }
   }
 
-  private func mediaView(url: String, index: Int) -> some View {
+  private func mediaView(url: String, index: Int, stamp: CaptroHomeStamp?) -> some View {
     GeometryReader { geometry in
     let isVideo = post.homeSlideIsVideo(at: index)
     // Render the prepared frame throughout the swipe. Activating AVPlayer and
@@ -342,6 +330,17 @@ struct CaptroMediaPager: View {
         if schedule.enabled && selectedMediaIndex == index { dueSlide = MIRAPost.mediaIdentity(url) }
       }
     )
+    .contentShape(Rectangle())
+    .onTapGesture(perform: handleMediaTap)
+    // Keep the caption inside the native horizontal ScrollView's hit region.
+    // Its buttons cancel on pan without stealing the swipe or the media tap.
+    .overlay(alignment: .bottomLeading) {
+      if let stamp, stamp.placement == .overlay, index == 0 || post.hasAudio {
+        feedStamp(stamp)
+          .padding(.leading, stamp.inset)
+          .padding(.bottom, stamp.clearance)
+      }
+    }
 #if DEBUG
     .background {
       if CaptroCarouselTraceRecorder.isEnabled {
@@ -353,37 +352,36 @@ struct CaptroMediaPager: View {
     }
   }
 
-  private func writingClearance(in size: CGSize) -> CGFloat {
-    let floor: CGFloat = mediaURLs.contains(where: \.isVideoURL) ? 64 : 0
-    // Keep published writing fixed. Move only the stamp/real continuation, not
-    // the image or artwork, if the creator deliberately chose a low position.
-    let bottom = post.mediaWriting(at: 0).map { post.homeMediaGeometry(at: 0).applying(to: $0).textRect(in: size, fill: true).maxY } ?? 0
-    return max(floor, bottom > 0 ? bottom + (mediaURLs.contains(where: { $0.isVideoURL }) ? 64 : 12) : 0)
+  private func stampLayout(in size: CGSize) -> CaptroHomeStamp {
+    // Sound stays accessible on all slides. Check every visible overlay once
+    // so a later slide's writing cannot bump the whole feed up or down.
+    var minimumTop: CGFloat = post.containsVideoMedia || post.hasAudio ? 64 : 0
+    if post.editorOverlays?.isEmpty == false {
+      for index in mediaURLs.indices where index == 0 || post.hasAudio {
+        if let writing = post.mediaWriting(at: index) {
+          let artwork = post.homeMediaGeometry(at: index).applying(to: writing)
+          minimumTop = max(minimumTop, artwork.textRect(in: size, fill: true).maxY + 12)
+        }
+      }
+    }
+    return CaptroHomeStamp(post: post, mediaSize: size,
+      clearance: mediaURLs.count > 1 && !showsCoverMediaOnly ? 36 : 20,
+      minimumTop: minimumTop, accessibility: dynamicTypeSize.isAccessibilitySize,
+      captionSize: stampCaptionSize, creatorSize: stampCreatorSize, soundSize: stampSoundSize)
   }
 
-  private func feedStamp(readingBudget: CGFloat, stampWidth: CGFloat) -> some View {
-    VStack(spacing: 0) {
-      CaptroFeedMediaStamp(content: post.captroMediaFeedCardContent,
-        readingBudget: readingBudget, stampWidth: stampWidth,
-        maxCaptionLines: [.club, .event, .meetup, .deal].contains(post.captroMediaFeedCardContent.type) ? 3 : 5,
-        soundTitle: post.hasAudio ? post.audioDisplayTitle ?? "Music" : nil,
-        onSound: openSound, onOpen: openPostUnlessPeeking)
-    }
-    .background(MIRATheme.Color.surface)
-    .overlay(Rectangle().strokeBorder(MIRATheme.Color.textPrimary, lineWidth: 1))
-    .opacity(showsStampOnCurrentSlide && !isHoldingStamp ? 1 : 0)
-    .allowsHitTesting(showsStampOnCurrentSlide)
-    .accessibilityHidden(!showsStampOnCurrentSlide)
-    .animation(stampPeekAnimation, value: isHoldingStamp)
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("home.post.stamp")
-    .contentShape(Rectangle())
-    .background {
-      if showsStampOnCurrentSlide { CaptroStampPeekGesture(isHolding: $isHoldingStamp) }
-    }
+  private func feedStamp(_ stamp: CaptroHomeStamp) -> some View {
+    CaptroFeedMediaStamp(stamp: stamp, avatarURL: post.userProfileImage,
+      onSound: openSound, onOpen: openPostUnlessPeeking)
+      .opacity(isHoldingStamp ? 0 : 1)
+      .animation(stampPeekAnimation, value: isHoldingStamp)
+      .background {
+        if stamp.placement == .overlay { CaptroStampPeekGesture(isHolding: $isHoldingStamp) }
+      }
   }
 
   private func openSound() {
+    guard !suppressTapAfterStampPeek else { return }
     CaptroStampMusicPlayback.stopActive()
     showsSound = true
   }
@@ -403,12 +401,6 @@ struct CaptroMediaPager: View {
   private var currentMediaIsVideo: Bool {
     let index = showsCoverMediaOnly ? 0 : selectedMediaIndex
     return post.homeSlideIsVideo(at: index)
-  }
-
-  private func fittedMediaRect(in frame: CGSize) -> CGRect {
-    // The feed stamp is only visible on the cover slide, so its placement
-    // must not depend on a different carousel item's dimensions.
-    CGRect(origin: .zero, size: frame)
   }
 
   private func handleMediaTap() {

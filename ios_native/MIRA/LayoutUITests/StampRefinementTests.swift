@@ -20,12 +20,14 @@ final class StampRefinementTests: XCTestCase {
         let stamp = page.otherElements["home.post.stamp"].firstMatch
         let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
         XCTAssertTrue(stamp.exists)
-        XCTAssertEqual(stamp.frame.width / media.frame.width, 0.70, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(stamp.frame.width / media.frame.width, stamp.frame.minY >= media.frame.maxY ? 0.91 : 0.71)
         XCTAssertEqual(stamp.frame.minX, min(22, media.frame.width * 0.054), accuracy: 1)
-        XCTAssertGreaterThan(media.frame.maxX - stamp.frame.maxX, media.frame.width * 0.20)
+        if stamp.frame.minY < media.frame.maxY {
+          XCTAssertGreaterThan(media.frame.maxX - stamp.frame.maxX, media.frame.width * 0.20)
+        }
         XCTAssertFalse(page.buttons["home.post.stamp.expand"].exists)
         XCTAssertFalse(page.staticTexts["New York, United States"].exists)
-        XCTAssertLessThanOrEqual(stamp.frame.height, 252, "Home summaries have a compact measured budget")
+        XCTAssertLessThanOrEqual(stamp.frame.height, 72, "Home summaries have a compact measured budget")
       }
       capture(app, "\(baseline ? "before" : "after")-stamp-\(index)")
       if !baseline && index == 2 {
@@ -50,7 +52,7 @@ final class StampRefinementTests: XCTestCase {
     XCTAssertTrue(stamp.waitForExistence(timeout: 10))
     let beforeMedia = media.frame
     let beforeHeight = page.frame.height
-    XCTAssertLessThanOrEqual(stamp.frame.height, 252)
+    XCTAssertLessThanOrEqual(stamp.frame.height, 72)
     XCTAssertFalse(page.buttons["home.post.stamp.expand"].exists)
     XCTAssertFalse(page.buttons["home.post.stamp.collapse"].exists)
     for label in ["More", "Read more", "See more", "Moment", "Place"] {
@@ -71,7 +73,7 @@ final class StampRefinementTests: XCTestCase {
     stream.swipeDown(velocity: .slow)
     reveal(page, stream: stream, app: app)
     XCTAssertEqual(page.frame.height, beforeHeight, accuracy: 2)
-    // A separate title action still opens Details.
+    // The compact post label still opens Details.
     reveal(page, stream: stream, app: app)
     page.buttons["captro.editorialCard"].firstMatch.tap()
     XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5))
@@ -88,16 +90,17 @@ final class StampRefinementTests: XCTestCase {
       let stamp = page.otherElements["home.post.stamp"].firstMatch
       let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
       XCTAssertTrue(stamp.exists)
-      XCTAssertEqual(stamp.frame.width / media.frame.width, 0.70, accuracy: 0.01)
-      XCTAssertLessThanOrEqual(stamp.frame.height, 252)
-      XCTAssertTrue(page.staticTexts["@test_creator"].exists)
+      XCTAssertLessThanOrEqual(stamp.frame.width / media.frame.width, 0.71)
+      XCTAssertLessThanOrEqual(stamp.frame.height, 72)
+      let open = stamp.buttons["captro.editorialCard"].firstMatch
+      XCTAssertTrue(open.label.contains("@test_creator"))
       XCTAssertFalse(page.staticTexts["New York, United States"].exists)
       XCTAssertFalse(page.buttons["home.post.stamp.expand"].exists)
       if index == 0 { shortHeight = stamp.frame.height }
-      if index == 2 { XCTAssertGreaterThan(stamp.frame.height, shortHeight + 30) }
-      if index == 5 { XCTAssertTrue(page.staticTexts.containing(NSPredicate(format: "label CONTAINS 'West Village' AND label CONTAINS '721 SAVES'")).firstMatch.exists) }
-      if index == 6 { XCTAssertTrue(page.staticTexts.containing(NSPredicate(format: "label CONTAINS '0 MEMBERS' AND label CONTAINS 'one time'")).firstMatch.exists) }
-      if index == 9 { XCTAssertFalse(page.buttons["captro.editorialCard"].exists) }
+      if index == 2 { XCTAssertEqual(stamp.frame.height, shortHeight, accuracy: 1) }
+      if index == 5 { XCTAssertFalse(open.label.contains("721 SAVES")) }
+      if index == 6 { XCTAssertFalse(open.label.contains("0 MEMBERS")) }
+      if index == 9 { XCTAssertTrue(open.label.contains("Only a caption and its creator.")) }
       capture(app, "stamp-budget-\(index)")
     }
   }
@@ -107,7 +110,8 @@ final class StampRefinementTests: XCTestCase {
     let media = app.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
     XCTAssertTrue(media.waitForExistence(timeout: 15))
     let stamp = app.otherElements["home.post.stamp"].firstMatch
-    XCTAssertGreaterThan(stamp.frame.width / media.frame.width, 0.85)
+    XCTAssertLessThanOrEqual(stamp.frame.width / media.frame.width, 0.91)
+    XCTAssertGreaterThanOrEqual(stamp.frame.minY, media.frame.maxY)
     XCTAssertGreaterThanOrEqual(stamp.frame.minX, 16)
     XCTAssertLessThanOrEqual(stamp.frame.maxX, media.frame.maxX - 15)
     capture(app, "stamp-accessibility-dark")
