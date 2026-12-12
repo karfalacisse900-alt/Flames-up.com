@@ -2065,7 +2065,7 @@ final class ChatNativeModel: ObservableObject {
     await hydrateCachedConversationsIfNeeded()
     guard accountId == currentUserId else { return }
     do {
-      let fresh: [MIRAConversation] = try await api.get("/conversations")
+      let fresh: [MIRAConversation] = try await api.getFresh("/conversations")
       guard accountId == currentUserId else { return }
       consecutiveFailures = 0
       loadError = nil
@@ -2102,7 +2102,8 @@ final class ChatNativeModel: ObservableObject {
       )
     }
     defer { realtimeTask.cancel() }
-    await load()
+    // Reconcile unread counts and new private replies when the inbox becomes visible.
+    await load(forceRefresh: true)
     while !Task.isCancelled {
       let delay = min(60, 15 * (1 << consecutiveFailures))
       do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000) }

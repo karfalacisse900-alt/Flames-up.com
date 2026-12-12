@@ -3,7 +3,25 @@ import Combine
 
 @MainActor final class CaptroInterestReceipts: ObservableObject {
   @Published private(set) var sent: Set<CaptroTeaDestination> = []
-  func confirm(_ destination: CaptroTeaDestination) { sent.insert(destination) }
+  // A lost acknowledgement must not produce a new send key if the sheet is
+  // dismissed and reopened. These private drafts live only in this account scope.
+  private var attempts: [CaptroTeaDestination: CaptroListingInterest] = [:]
+
+  func remember(_ draft: CaptroListingInterest, for destination: CaptroTeaDestination) {
+    attempts[destination] = draft
+  }
+
+  func restoring(_ draft: CaptroListingInterest, for destination: CaptroTeaDestination) -> CaptroListingInterest {
+    guard let prior = attempts[destination] else { return draft }
+    var current = draft
+    current.restore(prior.pending, from: prior.scope)
+    return current
+  }
+
+  func confirm(_ destination: CaptroTeaDestination) {
+    attempts[destination] = nil
+    sent.insert(destination)
+  }
 }
 
 /// A bounded presentation cache on the existing API client, never an authority

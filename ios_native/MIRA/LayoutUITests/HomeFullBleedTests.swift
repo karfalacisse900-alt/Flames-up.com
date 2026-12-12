@@ -448,14 +448,8 @@ final class HomeFullBleedTests: XCTestCase {
       if index < 6 {
         let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
         XCTAssertTrue(media.exists)
-        if index == 2 {
-          let stamp = page.otherElements["home.post.stamp"].firstMatch
-          XCTAssertEqual(stamp.frame.minY, media.frame.maxY + 8, accuracy: 1)
-          XCTAssertEqual(page.frame.maxY, stamp.frame.maxY + 8, accuracy: 1)
-        } else {
-          XCTAssertEqual(page.frame.height, media.frame.height, accuracy: 1,
-            "No per-post bottom filler or separate caption region")
-        }
+        XCTAssertEqual(page.frame.height, media.frame.height, accuracy: 1,
+          "No per-post bottom filler or separate caption region")
         let next = app.otherElements["home.post.page.stream-\(index + 1)"]
         if next.exists {
           // Page frames include their own content padding. Only the stream's
@@ -576,12 +570,9 @@ final class HomeFullBleedTests: XCTestCase {
     let stamp = regular.exists ? regular : app.buttons["captro.editorialCard.compact"].firstMatch
     XCTAssertTrue(stamp.exists)
     XCTAssertLessThanOrEqual(stamp.frame.height, 72)
-    if stamp.frame.height > media.frame.height * 0.25 {
-      XCTAssertEqual(stamp.frame.minY, media.frame.maxY + 8, accuracy: 1)
-    } else {
-      XCTAssertGreaterThanOrEqual(stamp.frame.minY, media.frame.minY)
-      XCTAssertLessThanOrEqual(stamp.frame.maxY, media.frame.maxY)
-    }
+    XCTAssertGreaterThanOrEqual(stamp.frame.minY, media.frame.minY)
+    XCTAssertLessThan(stamp.frame.maxY, media.frame.maxY)
+    XCTAssertLessThanOrEqual(stamp.frame.maxX, media.frame.maxX - 65)
   }
 
   private func capture(_ app: XCUIApplication, _ name: String) {

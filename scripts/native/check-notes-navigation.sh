@@ -14,13 +14,14 @@ let package = Package(name: "NotesChecks", platforms: [.macOS(.v13)], targets: [
   .target(name: "MIRANative"), .testTarget(name: "MIRANativeTests", dependencies: ["MIRANative"])
 ])
 EOF
-cp "$app/Models/CaptroActivityCreation.swift" "$app/Models/CaptroListingInterest.swift" "$target/"
+cp "$app/Models/CaptroNotificationTarget.swift" "$app/Models/CaptroActivityCreation.swift" "$app/Models/CaptroListingInterest.swift" "$target/"
 cp "$app/Models/CaptroNotesFilter.swift" "$app/Services/CaptroStoryExpiry.swift" "$target/"
 cp "$root/Tests/MIRANativeTests/CaptroActivityCreationTests.swift" "$root/Tests/MIRANativeTests/CaptroNotesNavigationTests.swift" "$work/Tests/MIRANativeTests/"
 # Compile the shipping Story declarations without the unrelated iOS model dependencies.
 {
   echo 'import Foundation'
-  for name in MIRAUsernameRules FlexibleBool MIRAStoryLinkedItem MIRAStatusPreview MIRAStoryGroup; do
+  sed -n -E '/^private indirect enum CaptroJSONValue[ :]/,/^}/p' "$app/Models/MIRAModels.swift"
+  for name in MIRANotification MIRAMessage FlexibleJSONText MIRAUsernameRules FlexibleBool MIRAStoryLinkedItem MIRAStatusPreview MIRAStoryGroup; do
     sed -n -E "/^public (struct|enum) $name[ :]/,/^}/p" "$app/Models/MIRAModels.swift"
   done
 } > "$target/Stories.swift"

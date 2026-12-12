@@ -457,7 +457,7 @@ enum CaptroNextSound {
         guard item.status == .failed else { return }
         Task { @MainActor in
           guard self?.generation == current else { return }
-          self?.stop(); self?.error = "Music couldnâ€™t play. Try again."
+          self?.stop(); self?.error = "Music couldn’t play. Try again."
         }
       }
       observation = next.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
@@ -483,7 +483,7 @@ enum CaptroNextSound {
       loading = false
     } catch {
       guard current == generation else { return }
-      stop(keepForReturn: false); self.error = "Music couldnâ€™t play. Try again."
+      stop(keepForReturn: false); self.error = "Music couldn’t play. Try again."
     }
   }
   func stop(keepForReturn: Bool = true) {
@@ -504,23 +504,23 @@ enum CaptroNextSound {
 struct CaptroSoundLabel: View {
   let title: String
   let size: CGFloat
-  var belowMedia = false
+  let width: CGFloat
   let open: () -> Void
   var body: some View {
     Button(action: open) {
       HStack(spacing: 5) {
         Image(systemName: "opticaldisc").frame(width: 1.25 * size)
-        Text(title).lineLimit(belowMedia ? nil : 1)
-          .multilineTextAlignment(.leading)
-          .fixedSize(horizontal: false, vertical: true)
+        Text(title).lineLimit(1).truncationMode(.tail)
       }
       .font(.system(size: size, weight: .medium))
-      .foregroundStyle(MIRATheme.Color.textPrimary)
-      .frame(minWidth: 44, minHeight: 24)
-      .padding(.vertical, 10)
+      .frame(width: width, alignment: .leading)
+      .frame(minHeight: 44)
       .contentShape(Rectangle())
-      .padding(.vertical, belowMedia ? 0 : -10)
-    }.buttonStyle(.plain).accessibilityLabel("Sound, \(title)")
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Sound, \(title)")
+    .accessibilityIdentifier("home.post.stamp.sound")
+    .padding(.vertical, -10)
   }
 }
 
@@ -559,7 +559,7 @@ struct CaptroSoundSheet: View {
       let start = max(0, post.audioStartTime ?? 0)
       let track = CaptroPostSoundtrack(post)
       let length = max(1, track?.duration ?? 30)
-      Text("\(Self.time(start)) â€“ \(Self.time(start + (track?.loops == false ? length : min(30, length))))")
+      Text("\(Self.time(start)) – \(Self.time(start + (track?.loops == false ? length : min(30, length))))")
         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary).frame(maxWidth: .infinity)
       if let error = preview.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
     }

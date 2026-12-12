@@ -13,13 +13,10 @@ enum CaptroFeedStampGeometry {
   static func leadingInset(width: CGFloat) -> CGFloat { min(22, max(16, width * 0.054)) }
 
   static func stampWidth(mediaWidth: CGFloat, accessibility: Bool) -> CGFloat {
-    min(mediaWidth - leadingInset(width: mediaWidth) * 2, mediaWidth * (accessibility ? 0.90 : 0.70))
-  }
-
-  static func fitsOverlay(mediaSize: CGSize, stampHeight: CGFloat, clearance: CGFloat, minimumTop: CGFloat) -> Bool {
-    // Keep at least three quarters of a short frame unobstructed. Never slide a
-    // stamp down over the page dots to make room for authored cover writing.
-    stampHeight <= mediaSize.height * 0.25 && mediaSize.height - clearance - stampHeight >= minimumTop
+    // Match the existing 14pt trailing margin and 44pt save target, with
+    // another 8pt between the stamp and the star even at larger text sizes.
+    let available = mediaWidth - leadingInset(width: mediaWidth) - 14 - 44 - 8
+    return max(0, min(available, mediaWidth * (accessibility ? 0.90 : 0.70)))
   }
 }
 
@@ -32,55 +29,55 @@ struct CaptroHomeStamp {
   let creatorSize: CGFloat
   let soundSize: CGFloat
   let inlineSound: String?
-  let belowSound: String?
+  let authorWidth: CGFloat
+  let soundWidth: CGFloat
   let width: CGFloat
   let inset: CGFloat
   let clearance: CGFloat
   let placement: Placement
 
-  enum Placement: Equatable { case overlay, below, hidden }
+  enum Placement: Equatable { case overlay, hidden }
 
-  init(post: MIRAPost, mediaSize: CGSize, clearance: CGFloat, minimumTop: CGFloat, accessibility: Bool,
+  init(post: MIRAPost, mediaSize: CGSize, clearance: CGFloat, accessibility: Bool,
        captionSize: CGFloat, creatorSize: CGFloat, soundSize: CGFloat) {
-    self.captionSize = captionSize
-    self.creatorSize = creatorSize
-    self.soundSize = soundSize
+    // Keep the two visible lines clear of playback controls even in a short
+    // 16:9 frame. VoiceOver and Details still expose the complete text.
+    self.captionSize = min(20, captionSize)
+    self.creatorSize = min(17, creatorSize)
+    self.soundSize = min(17, soundSize)
     self.clearance = clearance
     inset = CaptroFeedStampGeometry.leadingInset(width: mediaSize.width)
     username = post.detailCreatorHandle
-    // Retain the original text and line breaks in Details. Never promote a
-    // generated title, place, activity metadata or cover writing to the caption.
+    let coverOnly = post.isCoverPost || post.mediaWriting(at: 0)?.showsStamp == false
     let text = post.detailCaption.components(separatedBy: .newlines).joined(separator: " ")
-    caption = text.isEmpty ? nil : text
-    let title = post.hasAudio ? post.audioDisplayTitle ?? "Music" : nil
-    guard !post.isCoverPost, post.mediaWriting(at: 0)?.showsStamp != false else {
-      placement = .hidden
-      width = 0
-      inlineSound = nil
-      belowSound = title
-      return
+    caption = coverOnly || text.isEmpty ? nil : text
+    inlineSound = post.hasAudio ? post.audioDisplayTitle ?? "Music" : nil
+
+    // An intentional cover without music stays untouched. With music show
+    // just the author and song, never a second copy of the cover writing.
+    placement = coverOnly && inlineSound == nil ? .hidden : .overlay
+    let limit = CaptroFeedStampGeometry.stampWidth(mediaWidth: mediaSize.width, accessibility: accessibility)
+    let contentLimit = max(0, limit - 20)
+    let textWidth = CaptroHomeStampTextBudget.textWidth(caption ?? "", font: .systemFont(ofSize: self.captionSize))
+    let creatorFont = UIFont.systemFont(ofSize: self.creatorSize, weight: .semibold)
+    let author = 24 + 6 + CaptroHomeStampTextBudget.textWidth(username, font: creatorFont)
+    let footer: CGFloat
+    if let title = inlineSound {
+      let soundFont = UIFont.systemFont(ofSize: self.soundSize, weight: .medium)
+      let song = max(44, 1.25 * self.soundSize + 5 + CaptroHomeStampTextBudget.textWidth(title, font: soundFont))
+      // Give each label a readable share, then reuse any width the shorter
+      // one doesn't need. The avatar and disc always keep their own space.
+      let available = max(0, contentLimit - 10)
+      let reservedSound = min(song, max(44, floor(available * 0.44)))
+      authorWidth = min(author, max(0, available - reservedSound))
+      soundWidth = min(song, available - authorWidth)
+      footer = authorWidth + 10 + soundWidth
+    } else {
+      authorWidth = min(author, contentLimit)
+      soundWidth = 0
+      footer = authorWidth
     }
-
-    let captionFont = UIFont.systemFont(ofSize: captionSize)
-    let creatorFont = UIFont.systemFont(ofSize: creatorSize, weight: .semibold)
-    let soundFont = UIFont.systemFont(ofSize: soundSize, weight: .medium)
-    let captionHeight = caption == nil ? 0 : ceil(captionFont.lineHeight) + 4
-    let stampHeight = 20 + captionHeight + max(24, ceil(creatorFont.lineHeight))
-    let canOverlay = !accessibility && CaptroFeedStampGeometry.fitsOverlay(mediaSize: mediaSize,
-      stampHeight: stampHeight, clearance: clearance, minimumTop: minimumTop)
-    placement = canOverlay ? .overlay : .below
-
-    let limit = CaptroFeedStampGeometry.stampWidth(mediaWidth: mediaSize.width, accessibility: !canOverlay)
-    let textWidth = CaptroHomeStampTextBudget.textWidth(text, font: captionFont)
-    let authorWidth = 24 + 6 + CaptroHomeStampTextBudget.textWidth(username, font: creatorFont)
-    // Keep the complete song name beside its disc or give it a separate row.
-    // A song that spills out of the stamp must not make the stamp wider.
-    let soundWidth = title.map { max(44, 1.25 * soundSize + 5 + CaptroHomeStampTextBudget.textWidth($0, font: soundFont)) } ?? 0
-    let footer = authorWidth + 10 + soundWidth
-    let fitsSound = !accessibility && title != nil && footer + 20 <= limit
-    inlineSound = fitsSound ? title : nil
-    belowSound = fitsSound ? nil : title
-    width = CaptroHomeStampTextBudget.compactWidth(contentWidth: max(textWidth, fitsSound ? footer : authorWidth), limit: limit)
+    width = CaptroHomeStampTextBudget.compactWidth(contentWidth: max(textWidth, footer), limit: limit)
   }
 }
 
@@ -115,27 +112,28 @@ struct CaptroFeedMediaStamp: View {
             .font(.system(size: stamp.creatorSize, weight: .semibold))
             .lineLimit(1)
             .truncationMode(.tail)
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .frame(width: stamp.authorWidth, alignment: .leading)
+        .allowsHitTesting(false).accessibilityHidden(true)
         if let title = stamp.inlineSound {
-          CaptroSoundLabel(title: title, size: stamp.soundSize, open: onSound)
-            .layoutPriority(1)
+          CaptroSoundLabel(title: title, size: stamp.soundSize, width: stamp.soundWidth, open: onSound)
         }
       }
     }
     .frame(width: max(0, stamp.width - 20), alignment: .leading)
     .padding(10)
-    .foregroundStyle(MIRATheme.Color.textPrimary)
+    .foregroundStyle(.black)
     .background {
       // This is a sibling of Sound, not a gesture wrapping the Sound button.
       Button(action: onOpen) {
-        Rectangle().fill(MIRATheme.Color.surface).contentShape(Rectangle())
+        Rectangle().fill(.white).contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel([stamp.caption, stamp.username].compactMap { $0 }.joined(separator: ", "))
       .accessibilityHint("Opens post details")
       .accessibilityIdentifier("captro.editorialCard")
     }
-    .overlay(Rectangle().strokeBorder(MIRATheme.Color.textPrimary, lineWidth: 1).allowsHitTesting(false))
+    .overlay(Rectangle().strokeBorder(.black, lineWidth: 1).allowsHitTesting(false))
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("home.post.stamp")
   }

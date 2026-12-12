@@ -47,7 +47,8 @@ import SwiftUI
       .accessibilityIdentifier("tea.interest." + entry.id)
     }
     .sheet(isPresented: $showing) {
-      InterestSheet(draft: draft, api: api, entry: entry) {
+      InterestSheet(draft: receipts.restoring(draft, for: entry.destination), api: api, entry: entry,
+                    onAttempt: { receipts.remember($0, for: entry.destination) }) {
         receipts.confirm(entry.destination)
         showing = false
       }
@@ -59,6 +60,7 @@ import SwiftUI
   @State var draft: CaptroListingInterest
   let api: MIRAAPIClient
   let entry: CaptroTeaEntry
+  let onAttempt: (CaptroListingInterest) -> Void
   let onSent: () -> Void
   @State private var message: String
   @State private var sending = false
@@ -66,9 +68,11 @@ import SwiftUI
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
 
-  init(draft: CaptroListingInterest, api: MIRAAPIClient, entry: CaptroTeaEntry, onSent: @escaping () -> Void) {
+  init(draft: CaptroListingInterest, api: MIRAAPIClient, entry: CaptroTeaEntry,
+       onAttempt: @escaping (CaptroListingInterest) -> Void, onSent: @escaping () -> Void) {
     _draft = State(initialValue: draft)
-    _message = State(initialValue: draft.suggestion)
+    _message = State(initialValue: draft.pending?.message ?? draft.suggestion)
+    self.onAttempt = onAttempt
     self.api = api
     self.entry = entry
     self.onSent = onSent
@@ -122,6 +126,7 @@ import SwiftUI
   private func send() {
     guard !sending, entry.discoverable(at: Date()),
           let body = draft.request(message, scope: api.presentationScope, at: Date()) else { return }
+    onAttempt(draft)
     sending = true
     error = nil
     Task {
@@ -130,7 +135,7 @@ import SwiftUI
       do {
         let response: CaptroListingInterest.Confirmation = try await api.post("/tea/interest", body: body)
         guard draft.scope == api.presentationScope else { dismiss(); return }
-        guard response.sent, !response.messageId.isEmpty, !response.receiverId.isEmpty else {
+        guard response.verifies(creator: entry.creatorID ?? entry.post?.userId) else {
           throw MIRAAPIError.decodingFailed
         }
         onSent()
@@ -139,8 +144,12 @@ import SwiftUI
         switch error {
         case MIRAAPIError.server(401, _, _): self.error = "Sign in again to send your note."
         case MIRAAPIError.server(403, _, _): self.error = "You can’t send this creator a private note."
-        case MIRAAPIError.server(404, _, _), MIRAAPIError.server(410, _, _):
+        case MIRAAPIError.server(404, "TEA_UNAVAILABLE", _), MIRAAPIError.server(410, _, _):
           self.error = "This listing is no longer available."
+        case MIRAAPIError.badStatus(404), MIRAAPIError.server(404, _, _):
+          self.error = "Private replies are unavailable right now. Your note is saved here."
+        case MIRAAPIError.server(409, _, _):
+          self.error = "Check Messages before trying again. This request already belongs to another note."
         case MIRAAPIError.server(429, _, _): self.error = "Please wait a moment before sending again."
         case MIRAAPIError.server(400, _, _): self.error = "Please check your note and try again."
         default: self.error = "Sending wasn’t confirmed. Tap Send to retry the same note."

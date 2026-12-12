@@ -195,19 +195,7 @@ struct CaptroMediaPager: View {
   private var sizedMedia: some View {
     if let frameSize {
       let stamp = stampLayout(in: frameSize)
-      VStack(alignment: .leading, spacing: 0) {
-        mediaLayers(stamp: stamp).frame(width: frameSize.width, height: frameSize.height).clipped()
-        if stamp.placement == .below {
-          feedStamp(stamp)
-            .padding(.leading, stamp.inset)
-            .padding(.top, 8)
-            .padding(.bottom, stamp.belowSound == nil ? 8 : 0)
-        }
-        if let title = stamp.belowSound {
-          CaptroSoundLabel(title: title, size: stamp.soundSize, belowMedia: true, open: openSound)
-            .padding(.horizontal, stamp.inset)
-        }
-      }
+      mediaLayers(stamp: stamp).frame(width: frameSize.width, height: frameSize.height).clipped()
     } else {
       mediaLayers(stamp: nil).aspectRatio(CGSize(width: 1, height: mediaHeightToWidthRatio), contentMode: .fit)
     }
@@ -353,20 +341,9 @@ struct CaptroMediaPager: View {
   }
 
   private func stampLayout(in size: CGSize) -> CaptroHomeStamp {
-    // Sound stays accessible on all slides. Check every visible overlay once
-    // so a later slide's writing cannot bump the whole feed up or down.
-    var minimumTop: CGFloat = post.containsVideoMedia || post.hasAudio ? 64 : 0
-    if post.editorOverlays?.isEmpty == false {
-      for index in mediaURLs.indices where index == 0 || post.hasAudio {
-        if let writing = post.mediaWriting(at: index) {
-          let artwork = post.homeMediaGeometry(at: index).applying(to: writing)
-          minimumTop = max(minimumTop, artwork.textRect(in: size, fill: true).maxY + 12)
-        }
-      }
-    }
-    return CaptroHomeStamp(post: post, mediaSize: size,
+    CaptroHomeStamp(post: post, mediaSize: size,
       clearance: mediaURLs.count > 1 && !showsCoverMediaOnly ? 36 : 20,
-      minimumTop: minimumTop, accessibility: dynamicTypeSize.isAccessibilitySize,
+      accessibility: dynamicTypeSize.isAccessibilitySize,
       captionSize: stampCaptionSize, creatorSize: stampCreatorSize, soundSize: stampSoundSize)
   }
 
@@ -375,9 +352,7 @@ struct CaptroMediaPager: View {
       onSound: openSound, onOpen: openPostUnlessPeeking)
       .opacity(isHoldingStamp ? 0 : 1)
       .animation(stampPeekAnimation, value: isHoldingStamp)
-      .background {
-        if stamp.placement == .overlay { CaptroStampPeekGesture(isHolding: $isHoldingStamp) }
-      }
+      .background { CaptroStampPeekGesture(isHolding: $isHoldingStamp) }
   }
 
   private func openSound() {

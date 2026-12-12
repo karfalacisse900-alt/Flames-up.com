@@ -76,7 +76,18 @@ final class TeaTests: XCTestCase {
       spot.tap()
       let query = app.textFields["composer.location.search"]
       XCTAssertTrue(query.waitForExistence(timeout: 5))
-      query.typeText("New York")
+      query.typeText("3525")
+      let addresses = app.buttons.matching(identifier: "composer.location.suggestion")
+      XCTAssertTrue(addresses.firstMatch.waitForExistence(timeout: 15))
+      query.typeText(" Grac")
+      let narrowed = addresses.matching(NSPredicate(format: "label CONTAINS '3525' AND label CONTAINS[cd] 'Grac'")).firstMatch
+      XCTAssertTrue(narrowed.waitForExistence(timeout: 15))
+      XCTAssertTrue(narrowed.isHittable)
+      app.buttons["Clear search"].tap()
+      query.typeText("New York Public Libr")
+      let libraryName = addresses.matching(NSPredicate(format: "label CONTAINS[cd] 'Public Libr'")).firstMatch
+      XCTAssertTrue(libraryName.waitForExistence(timeout: 15))
+      XCTAssertFalse(narrowed.exists)
       app.navigationBars["Meeting spot"].buttons["Cancel"].tap()
       XCTAssertFalse(app.buttons["composer.create"].isEnabled)
       XCTAssertEqual(app.textFields[field].value as? String, titles[name])
@@ -88,6 +99,7 @@ final class TeaTests: XCTestCase {
       library.tap()
       XCTAssertTrue(query.waitForNonExistence(timeout: 5))
       XCTAssertTrue(spot.label.contains("476"))
+      XCTAssertEqual(app.textFields[field].value as? String, titles[name])
     }
     attach("tea-create-" + name.lowercased(), from: app)
     if name == "Club" {

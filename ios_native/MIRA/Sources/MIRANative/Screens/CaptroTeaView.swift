@@ -362,10 +362,12 @@ enum CaptroTeaPalette: String {
         }
         ForEach(visible) { entry in
           listRow {
-            CaptroTeaRow(entry: entry, api: api, viewerID: viewerID, signIn: signIn,
-                         open: { if path.isEmpty { path.append(entry) } })
+            Button { if path.isEmpty { path.append(entry) } } label: { CaptroTeaRow(entry: entry) }
               .background(CaptroFeedViewportMarker(owner: api.teaDetails.listViewport,
                 postID: entry.id, feed: activityViewportKey).allowsHitTesting(false))
+              .buttonStyle(.plain)
+              .accessibilityHint("Opens \(entry.typeLabel.lowercased()) details")
+              .accessibilityIdentifier("tea.row." + entry.id)
           }
         }
         if let cursor, error == nil {
@@ -597,34 +599,11 @@ private struct CaptroActivityTypePicker: View {
   }
 }
 
-@MainActor struct CaptroTeaRow: View {
+struct CaptroTeaRow: View {
   let entry: CaptroTeaEntry
-  let api: MIRAAPIClient
-  let viewerID: String?
-  let signIn: () -> Void
   var showsChevron = true
-  var open: (() -> Void)? = nil
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      if let open {
-        Button(action: open) { summary }
-          .buttonStyle(.plain)
-          .accessibilityHint("Opens \(entry.typeLabel.lowercased()) details")
-          .accessibilityIdentifier((showsChevron ? "tea.row." : "tea.listing.") + entry.id)
-      } else {
-        NavigationLink(value: entry) { summary }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("tea.linked." + entry.id)
-      }
-      CaptroInterestButton(entry: entry, api: api, viewerID: viewerID, signIn: signIn)
-        .padding(.leading, MIRATheme.Layout.rowAvatar + MIRATheme.Layout.avatarGap)
-    }
-    .padding(.top, 12).padding(.bottom, 6)
-    .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
-  }
-
-  private var summary: some View {
     HStack(alignment: .top, spacing: MIRATheme.Layout.avatarGap) {
       CaptroTeaIdentity(name: entry.creatorName ?? entry.name, photo: entry.creatorPhoto, size: MIRATheme.Layout.rowAvatar)
       VStack(alignment: .leading, spacing: MIRATheme.Space.textGap) {
@@ -646,7 +625,9 @@ private struct CaptroActivityTypePicker: View {
       }
     }
     .foregroundStyle(MIRATheme.Color.textPrimary)
+    .padding(.top, 12).padding(.bottom, 10)
     .contentShape(Rectangle())
+    .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
   }
 }
 
@@ -761,7 +742,9 @@ struct CaptroTeaDetailView: View {
               let current = events.filter { $0.discoverable(at: Date()) }
               if !current.isEmpty { Text("Club meetups").font(.headline).accessibilityAddTraits(.isHeader) }
               ForEach(current) { event in
-                CaptroTeaRow(entry: event, api: api, viewerID: viewerID, signIn: signIn)
+              NavigationLink(value: event) { CaptroTeaRow(entry: event) }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tea.linked." + event.id)
               }
             }
           }

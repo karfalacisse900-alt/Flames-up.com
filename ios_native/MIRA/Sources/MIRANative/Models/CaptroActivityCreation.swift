@@ -4,6 +4,19 @@ enum CaptroActivityCreation {
   static func allowsPublicListing(visibility: String, listingAudience: String) -> Bool {
     visibility == "public" && (listingAudience == "anyone" || listingAudience == "approval")
   }
+
+  // MapKit gives us text fragments until a result is selected. Keep the original
+  // completion for lookup, shortening only familiar city/state subtitles.
+  static func suggestionLocation(_ subtitle: String) -> String {
+    var parts = subtitle.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    if let country = parts.last, ["United States", "United States of America", "USA", "US"].contains(country) {
+      parts.removeLast()
+    }
+    guard parts.count >= 2, let last = parts.last else { return subtitle }
+    let state = last.replacingOccurrences(of: #"\s+\d{5}(?:-\d{4})?$"#, with: "", options: .regularExpression)
+    guard state.range(of: #"^[A-Z]{2}$"#, options: .regularExpression) != nil else { return subtitle }
+    return parts[parts.count - 2] + ", " + state
+  }
 }
 
 struct MIRAExactPostPlace: Identifiable, Hashable {
@@ -36,7 +49,7 @@ struct MIRAExactPostPlace: Identifiable, Hashable {
     return nil
   }
 
-  // Match the server's numbered public street rule before offering a search result.
+  // Match the server's numbered public street rule on the resolved selection only.
   // A city, ZIP code, POI name, or old free-text address cannot stand in for a Maps pick.
   var isMeetingSpot: Bool {
     guard provider == "apple_mapkit", providerPlaceId?.isEmpty == false,

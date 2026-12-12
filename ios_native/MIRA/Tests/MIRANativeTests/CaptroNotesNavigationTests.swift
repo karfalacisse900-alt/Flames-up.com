@@ -61,4 +61,40 @@ final class CaptroNotesNavigationTests: XCTestCase {
     XCTAssertEqual(json, ["source":"post", "id":"legacy", "message":"Available?", "client_request_id":request.clientRequestId])
     XCTAssertNotEqual(draft.request("Can I come?", scope: "a", at: now)?.clientRequestId, request.clientRequestId)
   }
+
+  func testInterestDraftAndRequestIDSurviveReopeningOnlyForTheSameSessionAndPost() throws {
+    let now = Date()
+    var draft = try XCTUnwrap(CaptroListingInterest(source: "post", id: "one", kind: "club", scope: "a", deadline: nil))
+    let pending = try XCTUnwrap(draft.request("Can I come on Saturday?", scope: "a", at: now))
+    for (scope, id) in [("a","one"), ("a","two"), ("b","one")] {
+      var reopened = try XCTUnwrap(CaptroListingInterest(source: "post", id: id, kind: "club", scope: scope, deadline: nil))
+      reopened.restore(pending, from: draft.scope)
+      if scope == "a", id == "one" {
+        XCTAssertEqual(reopened.pending?.message, pending.message)
+        XCTAssertEqual(reopened.request(pending.message, scope: scope, at: now), pending)
+      } else { XCTAssertNil(reopened.pending) }
+    }
+    let receipt = CaptroListingInterest.Confirmation(sent: true, messageId: "saved", receiverId: "creator")
+    XCTAssertTrue(receipt.verifies(creator: "creator"))
+    XCTAssertFalse(receipt.verifies(creator: "different"))
+    XCTAssertFalse(CaptroListingInterest.Confirmation(sent: false, messageId: "saved", receiverId: "creator").verifies(creator: "creator"))
+  }
+
+  func testInterestNotificationOpensSenderAndContextRoutesOnlyToThatPost() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let notice = try decoder.decode(MIRANotification.self, from: Data(
+      #"{"id":"interest-m1","type":"message","data":{"message_id":"m1","sender_id":"sender","conversation_id":"sender","post_id":"p1"}}"#.utf8))
+    XCTAssertEqual(CaptroNotificationTarget.resolve(notice), .direct("sender"))
+    let message = try decoder.decode(MIRAMessage.self, from: Data(
+      #"{"id":"m1","sender_id":"sender","receiver_id":"creator","interest":{"post_id":"p1","title":"Saturday walk","url":"https://captro.app/post/p1","message":"Can a friend come too?"}}"#.utf8))
+    let attachment = try XCTUnwrap(message.interest)
+    XCTAssertTrue(attachment.isValid)
+    XCTAssertEqual(attachment.message, "Can a friend come too?")
+    XCTAssertEqual(message.updating(status: "read").interest, attachment)
+    let cached = try JSONDecoder().decode(MIRAMessage.self, from: JSONEncoder().encode(message))
+    XCTAssertEqual(cached.interest, attachment)
+    XCTAssertFalse(CaptroInterestContext(postId:"p1", title:"t", url:"https://captro.app/post/other", message:"hi").isValid)
+    XCTAssertNil(try decoder.decode(MIRAMessage.self, from: Data(#"{"id":"m2","content":"Re: fake"}"#.utf8)).interest)
+  }
 }

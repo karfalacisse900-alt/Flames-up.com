@@ -16,6 +16,21 @@ final class CaptroActivityCreationTests: XCTestCase {
     }
   }
 
+  func testSuggestionCityAndStateDoesNotRequireACompleteStreet() {
+    XCTAssertEqual(CaptroActivityCreation.suggestionLocation("Bronx, NY 10466, United States"), "Bronx, NY")
+    XCTAssertEqual(CaptroActivityCreation.suggestionLocation("476 5th Ave, New York, NY 10018-2788, USA"), "New York, NY")
+    XCTAssertEqual(CaptroActivityCreation.suggestionLocation("Queens, NY"), "Queens, NY")
+    XCTAssertEqual(CaptroActivityCreation.suggestionLocation("London, United Kingdom"), "London, United Kingdom")
+    XCTAssertEqual(CaptroActivityCreation.suggestionLocation("Brooklyn"), "Brooklyn")
+    XCTAssertEqual(CaptroActivityCreation.suggestionLocation(""), "")
+  }
+
+  func testUnresolvedFragmentsCannotBeSavedButSelectedStreetCan() {
+    XCTAssertFalse(result("3525").isMeetingSpot)
+    XCTAssertFalse(result("3525 Grac").isMeetingSpot)
+    XCTAssertTrue(result("3525 Grace Ave, Bronx, NY", city: "Bronx").isMeetingSpot)
+  }
+
   func testIncompleteOrPrivateAddressCannotBecomeAMeetingSpot() {
     for address in ["NYC", "Bronx", "Brooklyn, NY", "10001", "10001 New York", "Library, New York, NY",
                     "5th Ave, New York", "12 West St Apt 2, New York", "10010 Times Square Hotel, New York"] {

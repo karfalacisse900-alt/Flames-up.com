@@ -10,6 +10,10 @@ struct CaptroListingInterest {
   struct Confirmation: Decodable {
     let sent: Bool
     let messageId, receiverId: String
+
+    func verifies(creator: String?) -> Bool {
+      sent && !messageId.isEmpty && !receiverId.isEmpty && (creator == nil || creator == receiverId)
+    }
   }
 
   let source, id, suggestion: String
@@ -37,6 +41,11 @@ struct CaptroListingInterest {
       !trimmed.isEmpty && trimmed.count <= 500 && trimmed.utf16.count <= 1800
   }
 
+  mutating func restore(_ previous: Request?, from previousScope: String) {
+    guard previousScope == scope, let previous, previous.id == id, previous.source == source else { return }
+    pending = previous
+  }
+
   /// Called only from Send. Keep the same key when retrying an unconfirmed delivery.
   mutating func request(_ message: String, scope current: String, at now: Date) -> Request? {
     guard canSend(message, scope: current, at: now) else { return nil }
@@ -45,5 +54,17 @@ struct CaptroListingInterest {
       pending = Request(source: source, id: id, message: text, clientRequestId: UUID().uuidString.lowercased())
     }
     return pending
+  }
+}
+
+/// Only structured context from a direct message becomes a post link. Never infer
+/// an attachment from ordinary message text or send credentials to its URL.
+public struct CaptroInterestContext: Codable, Hashable {
+  let postId, title, url, message: String
+
+  var isValid: Bool {
+    postId.range(of: #"^[a-zA-Z0-9_-]{1,120}$"#, options: .regularExpression) != nil &&
+      url == "https://captro.app/post/" + postId &&
+      !title.isEmpty && !message.isEmpty
   }
 }

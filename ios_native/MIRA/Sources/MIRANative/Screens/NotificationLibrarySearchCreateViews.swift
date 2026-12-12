@@ -34,7 +34,7 @@ final class NotificationNativeModel: ObservableObject {
     guard owner == api.presentationScope else { return }
     isLoading = notifications.isEmpty
     do {
-      let fresh: [MIRANotification] = try await api.get("/notifications?limit=60")
+      let fresh: [MIRANotification] = try await api.getFresh("/notifications?limit=60")
       guard owner == api.presentationScope else { return }
       if notifications != fresh {
         notifications = fresh
@@ -49,8 +49,11 @@ final class NotificationNativeModel: ObservableObject {
   }
 
   func markOpened(_ id: String) async {
+    let owner = api.presentationScope
+    guard scope == owner else { return }
     do {
       let _: EmptyResponse = try await api.post("/notifications/mark-read", body: ReadBody(ids: [id]))
+      guard scope == owner, owner == api.presentationScope else { return }
       notifications = notifications.map { $0.id == id ? $0.updatingRead(true) : $0 }
       await MIRAAppCacheStore.shared.saveNotifications(notifications)
     } catch { errorMessage = "Opened, but read status couldn’t be saved. Refresh to retry." }
@@ -95,7 +98,7 @@ public struct NotificationNativeView: View {
     .navigationTitle("Notifications")
     .miraNavigationSurface()
     .miraHideTabBarOnAppear()
-    .task { await model.load() }
+    .task { await model.load(force: true) }
     .refreshable { await model.load(force: true) }
     .navigationDestination(item: $target) { destination in
       switch destination {
@@ -112,6 +115,7 @@ public struct NotificationNativeView: View {
 
   @MainActor private func open(_ item: MIRANotification) async {
     guard !opening else { return }; opening = true; defer { opening = false }
+    let owner = model.api.presentationScope
     guard let destination = CaptroNotificationTarget.resolve(item) else {
       notice = item.body ?? "This activity has no available destination."
       await model.markOpened(item.id)
@@ -124,6 +128,7 @@ public struct NotificationNativeView: View {
       case .direct, .group:
         let me: MIRAUser = try await model.api.get("/auth/me"); currentUserID = me.id
       }
+      guard model.api.presentationScope == owner else { return }
       target = destination
       await model.markOpened(item.id)
     } catch { notice = "This activity couldn’t be opened. It may be unavailable, or your connection needs to recover. Try again." }
@@ -3863,8 +3868,9 @@ struct PostLocationPickerSheet: View {
   let onClose: (() -> Void)?
   @Environment(\.dismiss) private var dismiss
   @State private var query = ""
-  @State private var places: [MIRAExactPostPlace] = []
-  @State private var isLoading = false
+  @StateObject private var suggestions = CaptroPlaceSuggestions()
+  @State private var selection: MKLocalSearchCompletion?
+  @State private var retrySelection: MKLocalSearchCompletion?
   @State private var errorMessage: String?
   @State private var activeSearch: MKLocalSearch?
   @FocusState private var isSearchFocused: Bool
@@ -3878,6 +3884,9 @@ struct PostLocationPickerSheet: View {
             .textInputAutocapitalization(.words).autocorrectionDisabled()
             .submitLabel(.search).focused($isSearchFocused)
             .accessibilityIdentifier("composer.location.search")
+          if selection != nil || suggestions.showProgress {
+            ProgressView().controlSize(.small).accessibilityLabel(selection == nil ? "Searching" : "Checking address")
+          }
           if !query.isEmpty {
             Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
               .accessibilityLabel("Clear search").frame(minWidth: 44, minHeight: 44)
@@ -3887,30 +3896,35 @@ struct PostLocationPickerSheet: View {
         .frame(minHeight: 44)
         .background(MIRATheme.Color.surfaceSoft, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 12)
+        if let message = errorMessage ?? suggestions.errorMessage {
+          HStack {
+            Text(message).font(.footnote).foregroundStyle(.secondary)
+            Spacer()
+            if let retrySelection {
+              Button("Try again") { select(retrySelection) }.frame(minHeight: 44)
+            } else if suggestions.errorMessage != nil {
+              Button("Try again") { suggestions.search(cleanQuery) }.frame(minHeight: 44)
+            }
+          }.padding(.horizontal, 20)
+        }
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 0) {
-            if isLoading {
-              HStack(spacing: 8) { ProgressView(); Text("Searching…").font(.footnote).foregroundStyle(.secondary) }
-                .frame(minHeight: 44)
-            } else if let errorMessage {
-              Text(errorMessage).font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12)
-              Button("Try again") { Task { await searchPlaces(for: cleanQuery) } }.frame(minHeight: 44)
-            } else if cleanQuery.count == 1 {
-              Text("Keep typing to search.").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12)
-            } else if !cleanQuery.isEmpty && places.isEmpty {
-              Text(meetingSpot ? "Try a public place with a building number, street and city." : "No places found. Try adding a city.")
+            if suggestions.noMatches {
+              Text("No matches yet. Try a few more letters or a different place.")
                 .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 12)
             }
-            ForEach(places) { place in
-              CaptroSelectionRow(title: place.displayName, subtitle: place.addressText, symbol: "mappin") {
-                selectedPlace = place
-                close()
-              }
+            ForEach(suggestions.results, id: \.self) { completion in
+              CaptroSelectionRow(
+                title: completion.title,
+                subtitle: completion.subtitle.isEmpty ? nil : CaptroActivityCreation.suggestionLocation(completion.subtitle),
+                symbol: "mappin"
+              ) { select(completion) }
+              .accessibilityIdentifier("composer.location.suggestion")
               Divider()
             }
             Text("Apple Maps").font(.caption).foregroundStyle(.secondary).padding(.top, 16)
           }.padding(.horizontal, 20).padding(.bottom, 20)
-        }.scrollDismissesKeyboard(.interactively)
+        }.scrollDismissesKeyboard(.never)
       }
       .background(MIRATheme.Color.surface)
       .navigationTitle(meetingSpot ? "Meeting spot" : "Location").navigationBarTitleDisplayMode(.inline)
@@ -3921,63 +3935,147 @@ struct PostLocationPickerSheet: View {
         }
       }
       .task { isSearchFocused = true }
-      .onChange(of: cleanQuery) { _, _ in
-        activeSearch?.cancel()
-        activeSearch = nil
-        places = []; errorMessage = nil; isLoading = cleanQuery.count >= 2
+      .onChange(of: cleanQuery) { _, fragment in
+        cancelSelection()
+        suggestions.search(fragment)
       }
-      .task(id: cleanQuery) {
-        let snapshot = cleanQuery
-        do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
-        guard !Task.isCancelled else { return }
-        await searchPlaces(for: snapshot)
+      .task(id: selection) {
+        if let selection { await resolve(selection, for: cleanQuery) }
       }
-      .onDisappear { activeSearch?.cancel(); activeSearch = nil }
+      .onDisappear { cancelSelection(); suggestions.cancel() }
     }
     .tint(MIRATheme.Color.forest)
     .presentationDetents([.large]).presentationDragIndicator(.visible)
   }
   private var cleanQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private func close() { if let onClose { onClose() } else { dismiss() } }
+  private func close() {
+    cancelSelection()
+    suggestions.cancel()
+    if let onClose { onClose() } else { dismiss() }
+  }
 
-  @MainActor private func searchPlaces(for clean: String) async {
-    guard clean.count >= 2 else { isLoading = false; return }
+  private func cancelSelection() {
     activeSearch?.cancel()
-    let request = MKLocalSearch.Request()
-    request.naturalLanguageQuery = clean
+    activeSearch = nil
+    selection = nil
+    retrySelection = nil
+    errorMessage = nil
+  }
+
+  private func select(_ completion: MKLocalSearchCompletion) {
+    guard suggestions.fragment == cleanQuery, selection !== completion,
+          suggestions.results.contains(where: { $0 === completion }) else { return }
+    cancelSelection()
+    selection = completion
+  }
+
+  @MainActor private func resolve(_ completion: MKLocalSearchCompletion, for clean: String) async {
+    guard !Task.isCancelled, selection === completion, suggestions.fragment == clean else { return }
+    // Resolve the precise row the person tapped, never a best guess for the typed text.
+    let request = MKLocalSearch.Request(completion: completion)
     request.resultTypes = [.pointOfInterest, .address]
     let operation = MKLocalSearch(request: request)
     activeSearch = operation
-    isLoading = true
+    let timeout = Task {
+      try await Task.sleep(for: .seconds(12))
+      guard activeSearch === operation else { return }
+      cancelSelection()
+      retrySelection = completion
+      errorMessage = "The address took too long to load."
+    }
+    defer { timeout.cancel() }
     do {
       let response = try await withTaskCancellationHandler {
         try await operation.start()
       } onCancel: {
         Task { @MainActor in operation.cancel() }
       }
-      guard !Task.isCancelled, clean == cleanQuery, activeSearch === operation else { return }
-      var seen = Set<String>()
-      places = response.mapItems.compactMap { item in
-        if meetingSpot {
-          guard item.placemark.subThoroughfare?.isEmpty == false,
-                item.placemark.thoroughfare?.isEmpty == false else { return nil }
+      guard !Task.isCancelled, clean == cleanQuery, activeSearch === operation, selection === completion else { return }
+      activeSearch = nil
+      selection = nil
+      guard let item = response.mapItems.first else {
+        errorMessage = "No address was found. Choose another result."
+        return
+      }
+      let place = MIRAExactPostPlace(mapItem: item)
+      if meetingSpot {
+        guard item.placemark.subThoroughfare?.isEmpty == false,
+              item.placemark.thoroughfare?.isEmpty == false, place.isMeetingSpot else {
+          errorMessage = "Choose a public place with a building number, street and city."
+          return
         }
-        let place = MIRAExactPostPlace(mapItem: item)
-        guard !meetingSpot || place.isMeetingSpot, seen.insert(place.id).inserted else { return nil }
-        return place
       }
-      activeSearch = nil
-      errorMessage = nil; isLoading = false
+      selectedPlace = place
+      close()
     } catch {
-      guard !Task.isCancelled, clean == cleanQuery, activeSearch === operation else { return }
+      guard !Task.isCancelled, clean == cleanQuery, activeSearch === operation, selection === completion else { return }
       activeSearch = nil
-      places = []; isLoading = false
-      if (error as? MKError)?.code != .placemarkNotFound {
-        errorMessage = "Places couldn’t load. Check your connection and try again."
-      } else {
-        errorMessage = nil
-      }
+      selection = nil
+      retrySelection = completion
+      errorMessage = "Couldn’t check that address. Your draft is unchanged."
     }
+  }
+}
+
+@MainActor
+private final class CaptroPlaceSuggestions: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+  @Published private(set) var results: [MKLocalSearchCompletion] = []
+  @Published private(set) var errorMessage: String?
+  @Published private(set) var showProgress = false
+  @Published private(set) var noMatches = false
+  private(set) var fragment = ""
+  private var active: MKLocalSearchCompleter?
+  private var pending: Task<Void, Never>?
+
+  func search(_ text: String) {
+    cancel()
+    fragment = text
+    results = []
+    errorMessage = nil
+    noMatches = false
+    guard text.count >= 2 else { return }
+    pending = Task { [weak self] in
+      do {
+        try await Task.sleep(for: .milliseconds(130))
+        guard let self, self.fragment == text else { return }
+        // A distinct completer per debounced fragment lets us reject a late callback
+        // even if a user typed, erased, and typed the same fragment again.
+        let lookup = MKLocalSearchCompleter()
+        active = lookup
+        lookup.delegate = self
+        lookup.resultTypes = [.address, .pointOfInterest]
+        lookup.queryFragment = text
+        try await Task.sleep(for: .milliseconds(400))
+        guard active === lookup else { return }
+        showProgress = true
+        try await Task.sleep(for: .seconds(10))
+        guard active === lookup else { return }
+        cancel()
+        errorMessage = "Place suggestions took too long to load."
+      } catch { return }
+    }
+  }
+
+  func cancel() {
+    pending?.cancel()
+    pending = nil
+    active?.delegate = nil
+    active?.cancel()
+    active = nil
+    showProgress = false
+  }
+
+  func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+    guard completer === active else { return }
+    results = completer.results
+    noMatches = results.isEmpty
+    cancel()
+  }
+
+  func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+    guard completer === active else { return }
+    cancel()
+    errorMessage = "Couldn’t load places. Check your connection and try again."
   }
 }
 

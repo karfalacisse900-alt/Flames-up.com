@@ -143,7 +143,9 @@ final class ConversationNativeModel: ObservableObject {
   func load() async {
     guard valid else { return }
     if didBeginInitialLoad {
-      if Date().timeIntervalSince(lastSuccessfulSync) >= 5 {
+      // An inbox alert or a just-sent Interested note can arrive between visits.
+      // Reconcile direct threads on entry even inside the short group refresh window.
+      if !isGroup || Date().timeIntervalSince(lastSuccessfulSync) >= 5 {
         if Date().timeIntervalSince(lastRecentReconcile) >= 45 { await refreshRecentMessages() }
         else { await syncNewMessages() }
       }
@@ -703,6 +705,7 @@ public struct ConversationNativeView: View {
   @State private var showMediaPicker = false
   @State private var showGroupMembers = false
   @State private var showSharePostPicker = false
+  @State private var linkedListing: CaptroInterestContext?
   @State private var showPinnedMessage = false
   @State private var showActivityDetails = false
   @State private var showProfileOptions = false
@@ -885,6 +888,9 @@ public struct ConversationNativeView: View {
       } else {
         Color.clear
       }
+    }
+    .navigationDestination(item: $linkedListing) { listing in
+      CaptroClubPostDestination(id: listing.postId, api: model.api)
     }
     .sheet(isPresented: $showSharePostPicker) {
       ClubPostShareSheet(api: model.api, userId: model.currentUserId) { post in
@@ -1197,7 +1203,8 @@ public struct ConversationNativeView: View {
           outgoing: outgoing,
           maxWidth: bubbleMaxWidth,
           timestamp: statusText(for: message, outgoing: outgoing),
-          editorial: false
+          editorial: false,
+          openListing: { linkedListing = $0 }
         )
       }
       .frame(maxWidth: bubbleMaxWidth, alignment: outgoing ? .trailing : .leading)
@@ -1477,6 +1484,7 @@ private struct MessageBubbleContent: View {
   let maxWidth: CGFloat
   let timestamp: String?
   let editorial: Bool
+  var openListing: ((CaptroInterestContext) -> Void)? = nil
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
   @State private var isVideoPlaying = false
@@ -1487,7 +1495,21 @@ private struct MessageBubbleContent: View {
       if let mediaUrl = message.mediaUrl, !mediaUrl.isEmpty {
         mediaContent(url: mediaUrl)
       }
-      if let content = normalizedText {
+      if let listing = message.interest, listing.isValid, let openListing {
+        Button { openListing(listing) } label: {
+          HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "link").font(.caption).accessibilityHidden(true)
+            Text(listing.title).font(.subheadline.weight(.semibold)).underline()
+              .multilineTextAlignment(.leading)
+          }
+          .foregroundStyle(bubbleTextColor)
+          .padding(.vertical, 4).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the original post")
+        .accessibilityIdentifier("chat.interest.post")
+        bubbleText(listing.message)
+      } else if let content = normalizedText {
         bubbleText(content)
       }
       if let timestamp, !timestamp.isEmpty {

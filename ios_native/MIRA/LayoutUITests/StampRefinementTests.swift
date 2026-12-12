@@ -20,11 +20,10 @@ final class StampRefinementTests: XCTestCase {
         let stamp = page.otherElements["home.post.stamp"].firstMatch
         let media = page.descendants(matching: .any).matching(identifier: "home.post.media").firstMatch
         XCTAssertTrue(stamp.exists)
-        XCTAssertLessThanOrEqual(stamp.frame.width / media.frame.width, stamp.frame.minY >= media.frame.maxY ? 0.91 : 0.71)
+        XCTAssertLessThanOrEqual(stamp.frame.width / media.frame.width, 0.71)
         XCTAssertEqual(stamp.frame.minX, min(22, media.frame.width * 0.054), accuracy: 1)
-        if stamp.frame.minY < media.frame.maxY {
-          XCTAssertGreaterThan(media.frame.maxX - stamp.frame.maxX, media.frame.width * 0.20)
-        }
+        XCTAssertLessThan(stamp.frame.maxY, media.frame.maxY)
+        XCTAssertGreaterThan(media.frame.maxX - stamp.frame.maxX, media.frame.width * 0.20)
         XCTAssertFalse(page.buttons["home.post.stamp.expand"].exists)
         XCTAssertFalse(page.staticTexts["New York, United States"].exists)
         XCTAssertLessThanOrEqual(stamp.frame.height, 72, "Home summaries have a compact measured budget")
@@ -111,9 +110,9 @@ final class StampRefinementTests: XCTestCase {
     XCTAssertTrue(media.waitForExistence(timeout: 15))
     let stamp = app.otherElements["home.post.stamp"].firstMatch
     XCTAssertLessThanOrEqual(stamp.frame.width / media.frame.width, 0.91)
-    XCTAssertGreaterThanOrEqual(stamp.frame.minY, media.frame.maxY)
+    XCTAssertLessThan(stamp.frame.maxY, media.frame.maxY)
     XCTAssertGreaterThanOrEqual(stamp.frame.minX, 16)
-    XCTAssertLessThanOrEqual(stamp.frame.maxX, media.frame.maxX - 15)
+    XCTAssertLessThanOrEqual(stamp.frame.maxX, media.frame.maxX - 65)
     capture(app, "stamp-accessibility-dark")
   }
 

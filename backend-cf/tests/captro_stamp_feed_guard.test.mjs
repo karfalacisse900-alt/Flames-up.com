@@ -44,14 +44,16 @@ test('Home post anatomy ends at the photograph and Captro stamp', () => {
   assert.doesNotMatch(mediaPager, /CaptroGuideOverlay|CaptroCapturedStamp/);
 });
 
-test('Home measures one caption and one author row without reserving a blank caption or overflow music', () => {
-  assert.match(mediaStamp, /let captionHeight = caption == nil \? 0 :/);
+test('Home keeps one compact white overlay with an optional caption and bounded creator row', () => {
+  assert.match(mediaStamp, /caption = coverOnly \|\| text\.isEmpty \? nil : text/);
   assert.match(mediaStamp, /if let caption = stamp\.caption \{\s*Text\(caption\)[\s\S]*?\.lineLimit\(1\)\s*\.truncationMode\(\.tail\)/);
   assert.match(mediaStamp, /username = post\.detailCreatorHandle/);
-  assert.match(mediaStamp, /max\(textWidth, fitsSound \? footer : authorWidth\)/);
-  assert.match(mediaStamp, /guard !post\.isCoverPost, post\.mediaWriting\(at: 0\)\?\.showsStamp != false/);
-  assert.match(mediaStamp, /stampHeight <= mediaSize\.height \* 0\.25/);
-  assert.match(mediaPager, /if stamp\.placement == \.below \{\s*feedStamp\(stamp\)/);
+  assert.match(mediaStamp, /max\(textWidth, footer\)/);
+  assert.match(mediaStamp, /let coverOnly = post\.isCoverPost \|\| post\.mediaWriting\(at: 0\)\?\.showsStamp == false/);
+  assert.match(mediaStamp, /placement = coverOnly && inlineSound == nil \? \.hidden : \.overlay/);
+  assert.match(mediaStamp, /Rectangle\(\)\.fill\(\.white\)/);
+  assert.match(mediaStamp, /Rectangle\(\)\.strokeBorder\(\.black, lineWidth: 1\)/);
+  assert.doesNotMatch(mediaPager + mediaStamp, /belowSound|belowMedia|\.placement == \.below/);
 });
 
 test('Home filters media presentation while retaining stored structured posts and raw pagination', () => {
@@ -142,12 +144,15 @@ test('Home music stamp opens Sound from the creator row and keeps playback separ
   assert.match(editorialCard, /content\.type == \.moment/);
   assert.match(editorialCard, /!condensed \|\| content\.type == \.moment \|\| expanded/);
   assert.match(postView, /CaptroStampAudio\(post: post, api: api, isActive:/);
-  assert.match(mediaStamp, /if let title = stamp\.inlineSound \{\s*CaptroSoundLabel\(title: title, size: stamp\.soundSize, open: onSound\)/);
-  assert.match(mediaStamp, /inlineSound = fitsSound \? title : nil\s*belowSound = fitsSound \? nil : title/);
-  assert.match(mediaPager, /if let title = stamp\.belowSound \{\s*CaptroSoundLabel\(title: title, size: stamp\.soundSize, belowMedia: true, open: openSound\)/);
+  assert.match(mediaStamp, /if let title = stamp\.inlineSound \{\s*CaptroSoundLabel\(title: title, size: stamp\.soundSize, width: stamp\.soundWidth, open: onSound\)/);
+  assert.match(mediaStamp, /inlineSound = post\.hasAudio \? post\.audioDisplayTitle \?\? "Music" : nil/);
+  assert.doesNotMatch(mediaPager, /CaptroSoundLabel\(/, 'Song belongs inside the stamp, never in a separate row');
   assert.match(mediaPager, /\.sheet\(isPresented: \$showsSound\) \{ CaptroSoundSheet\(post: post, api: api\)/);
   assert.doesNotMatch(mediaPager, /CaptroStampAudio\(/);
   const audio = readIOS('Components/CaptroStampAudio.swift');
+  const songLabel = audio.slice(audio.indexOf('struct CaptroSoundLabel:'), audio.indexOf('struct CaptroSoundSheet:'));
+  assert.match(songLabel, /Button\(action: open\)[\s\S]*?Image\(systemName: "opticaldisc"\)[\s\S]*?Text\(title\)\.lineLimit\(1\)\.truncationMode\(\.tail\)/);
+  assert.match(songLabel, /\.frame\(minHeight: 44\)/);
   assert.doesNotMatch(audio, /CaptroCompactVoicePlayer|CaptroVoicePlaybackCenter/);
   assert.match(audio, /music\/audius\/stream/);
   const profile = readIOS('Screens/ProfileChatVerificationStudio.swift');
@@ -263,7 +268,7 @@ test('media canvas keeps the first slide frame stable and fits extreme height wi
   assert.doesNotMatch(postView, /showsMoreButton|Button\("More"|fixedVerticalContent/);
   assert.doesNotMatch(sizing, /availableMediaHeight\s*\/|min\(pageSize\.width/);
   assert.match(postView, /frameSize: mediaSize/);
-  const fixedFrame = mediaPager.slice(mediaPager.indexOf('if let frameSize {'), mediaPager.indexOf('if stamp.placement == .below'));
+  const fixedFrame = mediaPager.slice(mediaPager.indexOf('if let frameSize {'), mediaPager.indexOf('} else {', mediaPager.indexOf('if let frameSize {')));
   assert.match(fixedFrame, /mediaLayers\(stamp: stamp\)\.frame\(width: frameSize\.width, height: frameSize\.height\)/);
   assert.doesNotMatch(fixedFrame, /aspectRatio|padding|cornerRadius/);
   assert.match(mainFeed, /feedContent\(size: feedProxy\.size, bottomInset: feedProxy\.safeAreaInsets\.bottom\)/);
@@ -283,7 +288,7 @@ test('Captro uses a purpose-built family of stamp types and actions', () => {
   assert.doesNotMatch(mediaPager, /feedStamp\(lines:|min\(280, max\(68/);
   assert.match(mediaStamp, /CaptroHomeStampTextBudget\.compactWidth/);
   assert.doesNotMatch(mediaStamp, /"Read more"|"Show less"|"More"|reading\.expanded\.toggle/);
-  assert.match(mediaStamp, /mediaSize\.height - clearance - stampHeight >= minimumTop/);
+  assert.match(mediaStamp, /mediaWidth - leadingInset\(width: mediaWidth\) - 14 - 44 - 8/);
   assert.match(mainFeed, /rowState: rowStates\.state\(for: post.id\)/);
   assert.match(postView, /stampReading: \$rowState\.stampReading/);
   assert.doesNotMatch(mainFeed, /@State[^\n]*stampReadingStates/);
@@ -304,7 +309,7 @@ test('holding the Home stamp temporarily reveals the unobstructed photo', () => 
   );
   const visibleStamp = mediaPager.slice(mediaPager.indexOf('private func feedStamp('), mediaPager.indexOf('private var stampPeekAnimation'));
   assert.match(visibleStamp, /CaptroStampPeekGesture\(isHolding: \$isHoldingStamp\)/);
-  assert.match(visibleStamp, /if stamp\.placement == \.overlay \{ CaptroStampPeekGesture/);
+  assert.match(mediaPager, /if let stamp, stamp\.placement == \.overlay[\s\S]*?feedStamp\(stamp\)/);
   assert.doesNotMatch(
     mediaPager,
     /\.frame\(width: proxy\.size\.width, height: proxy\.size\.height\)\s*\.simultaneousGesture\(stampPeekGesture\)/,
@@ -409,6 +414,12 @@ test('time directly edits its optional value and Maps search never requests devi
   assert.match(time, /Button\("Save"\)/);
   assert.match(time, /Button\("Cancel"\)/);
   assert.match(location, /MKLocalSearch\(request:/);
+  assert.match(location, /onChange\(of: cleanQuery\)[\s\S]*?suggestions\.search\(fragment\)/);
+  assert.match(location, /MKLocalSearchCompleter\(\)[\s\S]*?\.resultTypes = \[\.address, \.pointOfInterest\][\s\S]*?\.queryFragment = text/);
+  assert.match(location, /completer === active/);
+  assert.match(location, /MKLocalSearch\.Request\(completion: completion\)[\s\S]*?activeSearch === operation[\s\S]*?place\.isMeetingSpot[\s\S]*?selectedPlace = place/);
+  assert.doesNotMatch(location.slice(location.indexOf('class CaptroPlaceSuggestions')), /isMeetingSpot|subThoroughfare|hasStreet/);
+  assert.doesNotMatch(location, /naturalLanguageQuery = (clean|query)/);
   assert.match(location, /clean == cleanQuery/);
   assert.match(location, /withTaskCancellationHandler/);
   assert.doesNotMatch(location, /requestWhenInUseAuthorization|requestLocation|decorative|MIRAEmptyState|Map\(/);

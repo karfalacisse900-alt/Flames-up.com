@@ -1336,6 +1336,7 @@ public struct MIRAConversation: Codable, Identifiable, Hashable {
 
 public struct MIRAMessage: Codable, Identifiable, Hashable {
   public let id: String
+  public let interest: CaptroInterestContext?
   public let groupId: String?
   public let senderId: String?
   public let receiverId: String?
@@ -1388,9 +1389,11 @@ public struct MIRAMessage: Codable, Identifiable, Hashable {
     uploadStatus: String? = nil,
     username: String? = nil,
     fullName: String? = nil,
-    profileImage: String? = nil
+    profileImage: String? = nil,
+    interest: CaptroInterestContext? = nil
   ) {
     self.id = id
+    self.interest = interest
     self.groupId = groupId
     self.senderId = senderId
     self.receiverId = receiverId
@@ -1455,7 +1458,8 @@ public struct MIRAMessage: Codable, Identifiable, Hashable {
       uploadStatus: uploadStatus ?? self.uploadStatus,
       username: username,
       fullName: fullName,
-      profileImage: profileImage
+      profileImage: profileImage,
+      interest: interest
     )
   }
 }
