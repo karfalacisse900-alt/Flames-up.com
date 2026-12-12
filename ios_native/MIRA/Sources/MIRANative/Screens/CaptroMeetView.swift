@@ -1,49 +1,19 @@
 import SwiftUI
 
-private let meetBoroughs = ["Bronx", "Brooklyn", "Queens", "Manhattan", "Staten Island"]
 private let meetZone = TimeZone(identifier: "America/New_York") ?? .current
-
-struct CaptroMeetSnapshot: Decodable {
-  struct Photo: Decodable, Identifiable, Hashable {
-    let id, url: String
-  }
-  struct Profile: Decodable, Identifiable, Hashable {
-    let id, name, username, borough: String
-    let avatarUrl, bio: String?
-    let photos: [Photo]
-  }
-  struct Invite: Decodable, Identifiable {
-    let id, senderId, recipientId, respondentId: String
-    let peer: Profile
-    let activity, place, address, startsAt, status: String
-    let note: String?
-    let revision: Int
-    func canRespond(_ viewer: String) -> Bool { status == "pending" && viewer == respondentId }
-    func canWithdraw(_ viewer: String) -> Bool { status == "pending" && viewer == senderId }
-  }
-  let profiles: [Profile]
-  let me: Profile?
-  let enrolled: Bool
-  let availablePhotos: [Photo]
-  let invitations: [Invite]
-
-  var editablePhotos: [Photo] {
-    var seen = Set<String>()
-    return ((me?.photos ?? []) + availablePhotos).filter { seen.insert($0.id).inserted }
-  }
-
-  func excluding(_ id: String) -> Self {
-    .init(profiles: profiles.filter { $0.id != id }, me: me, enrolled: enrolled, availablePhotos: availablePhotos,
-          invitations: invitations.filter { $0.peer.id != id })
-  }
-}
 
 private typealias Person = CaptroMeetSnapshot.Profile
 private typealias Invitation = CaptroMeetSnapshot.Invite
 
 @MainActor
-private final class MeetStore: ObservableObject {
-  struct Enrollment: Encodable { let borough: String; let photoIds: [String] }
+final class MeetStore: ObservableObject {
+  struct Enrollment: Encodable {
+    let enrolled: Bool
+    let bio: String
+    let photoIds: [String]
+    let videoId: String?
+    let previewId: String?
+  }
   struct Request: Encodable {
     let id, recipientId, activity, place, address, startsAt, note: String
   }
@@ -94,29 +64,34 @@ private final class MeetStore: ObservableObject {
   }
 
   func load() async {
-    await update(write: false) { try await api.getFresh("/meet") }
+    await update(write: false) { try await api.getFresh("/meet?version=2") }
   }
 
-  func save(_ profile: Enrollment) async -> Bool {
-    await update(write: true) { try await api.put("/meet/profile", body: profile) }
+  func save(_ build: () async throws -> Enrollment) async -> Bool {
+    await update(write: true) {
+      let body = try await build()
+      try Task.checkCancellation()
+      guard scope == api.presentationScope else { throw CancellationError() }
+      return try await api.put("/meet/profile?version=2", body: body)
+    }
   }
 
   func send(_ request: Request) async -> Bool {
-    await update(write: true) { try await api.post("/meet/invitations", body: request) }
+    await update(write: true) { try await api.post("/meet/invitations?version=2", body: request) }
   }
 
-  func respond(_ invite: Invitation, _ action: String, at date: Date? = nil) async -> Bool {
+  fileprivate func respond(_ invite: Invitation, _ action: String, at date: Date? = nil) async -> Bool {
     let body = Response(action: action, revision: invite.revision, startsAt: date.map { ISO8601DateFormatter().string(from: $0) })
-    return await update(write: true) { try await api.post("/meet/invitations/\(invite.id)", body: body) }
+    return await update(write: true) { try await api.post("/meet/invitations/\(invite.id)?version=2", body: body) }
   }
 
-  func chatPeer(_ id: String) async -> Person? {
+  fileprivate func chatPeer(_ id: String) async -> Person? {
     guard let invite = snapshot?.invitations.first(where: { $0.id == id && $0.status == "accepted" }),
           scope == api.presentationScope, !saving else { return nil }
     saving = true
     defer { saving = false }
     do {
-      let chat: Chat = try await api.getFresh("/meet/invitations/\(id)/chat")
+      let chat: Chat = try await api.getFresh("/meet/invitations/\(id)/chat?version=2")
       guard chat.peerId == invite.peer.id, scope == api.presentationScope else { return nil }
       return invite.peer
     } catch {
@@ -136,18 +111,22 @@ struct CaptroMeetView: View {
 
   var body: some View {
     if let viewerID {
-      BoroughRooms(api: api, viewer: viewerID, active: active)
+      MeetDiscovery(api: api, viewer: viewerID, active: active)
     } else {
       Button("Sign in to Meet", action: signIn).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
 }
 
-private struct BoroughRooms: View {
+private struct MeetDiscovery: View {
   @StateObject private var store: MeetStore
   @Environment(\.scenePhase) private var phase
   @State private var editing = false
-  @State private var verticalPosition: String?
+  @State private var selectedID: String?
+  @State private var profileID: String?
+  @State private var viewingInvitations = false
+  @State private var rowPosition: String?
+  @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = 56
   let active: Bool
 
   init(api: MIRAAPIClient, viewer: String, active: Bool) {
@@ -155,30 +134,22 @@ private struct BoroughRooms: View {
     self.active = active
   }
 
+  private var browsing: Bool {
+    active && phase == .active && !editing && profileID == nil && !viewingInvitations
+  }
+
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
+      VStack(alignment: .leading, spacing: 0) {
         if let data = store.snapshot {
-          HStack {
-            Button(data.enrolled ? "Edit Meet profile" : "Join Meet") { editing = true }
-            Spacer()
-            NavigationLink {
-              InvitationsView(store: store)
-            } label: {
-              let count = data.invitations.filter { $0.canRespond(store.viewer) }.count
-              Text(count == 0 ? "Invitations" : "Invitations (\(count))")
-            }
-          }.font(.subheadline.weight(.semibold)).frame(minHeight: 44).padding(.horizontal, 16)
-          ForEach(meetBoroughs, id: \.self) { borough in
-            let people = data.profiles.filter { $0.borough == borough }
-            if !people.isEmpty {
-              BoroughRow(borough: borough, people: people, store: store)
-            }
+          if let person = data.selectedProfile(id: selectedID) {
+            people(data.profiles, selected: person.id)
+            preview(person)
+          } else {
+            Text("No profiles to show yet.").font(.headline)
+              .padding(.horizontal, 16).padding(.vertical, 24)
           }
-          if data.profiles.isEmpty {
-            Text("No profiles to show yet. People appear here when they choose a borough and join Meet.")
-              .foregroundStyle(.secondary).padding(.horizontal)
-          }
+          accountActions(data)
         } else if store.error == nil {
           ProgressView().frame(maxWidth: .infinity).padding().accessibilityLabel("Loading Meet")
         }
@@ -188,104 +159,135 @@ private struct BoroughRooms: View {
             Button("Retry") { Task { await store.load() } }.frame(minHeight: 44)
           }.padding(.horizontal)
         }
-      }.scrollTargetLayout().padding(.bottom, 100)
+      }.padding(.bottom, 100)
     }
-    .scrollPosition(id: $verticalPosition)
+    .background(MIRATheme.Color.appBackground)
+    .navigationDestination(item: $profileID) { id in MeetProfile(store: store, personID: id) }
+    .navigationDestination(isPresented: $viewingInvitations) { InvitationsView(store: store) }
     .refreshable { await store.load() }
     .task(id: active && phase == .active) {
       if active && phase == .active { await store.load() }
     }
+    .onChange(of: store.snapshot?.profiles.map(\.id)) { _, ids in
+      if let selectedID, ids?.contains(selectedID) != true { self.selectedID = nil }
+    }
     .sheet(isPresented: $editing) { MeetEnrollment(store: store) }
   }
-}
 
-private struct BoroughRow: View {
-  let borough: String
-  let people: [Person]
-  @ObservedObject var store: MeetStore
-  @State private var position: String?
-  @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = 76
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(borough).font(.headline).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
-      ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(alignment: .top, spacing: 16) {
-          ForEach(people) { person in
-            NavigationLink {
-              MeetProfile(store: store, personID: person.id)
-            } label: {
-              VStack(spacing: 7) {
-                RemoteAvatar(url: person.avatarUrl, size: diameter)
-                Text(person.name).font(.subheadline).lineLimit(2).multilineTextAlignment(.center)
-              }.frame(width: diameter + 6).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(person.name)
-          }
-        }.scrollTargetLayout().padding(.horizontal, 16)
-      }.scrollPosition(id: $position)
-    }
-  }
-}
-
-private struct MeetEnrollment: View {
-  @ObservedObject var store: MeetStore
-  @Environment(\.dismiss) private var dismiss
-  @State private var borough: String
-  @State private var photos: [String]
-
-  init(store: MeetStore) {
-    self.store = store
-    _borough = State(initialValue: store.snapshot?.me?.borough ?? "")
-    _photos = State(initialValue: store.snapshot?.me?.photos.map(\.id) ?? [])
-  }
-
-  var body: some View {
-    NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          Text("Choose a borough to show your public profile in Meet. Captro doesn’t use your live location.")
-          Picker("Borough", selection: $borough) {
-            Text("Choose a borough").tag("")
-            ForEach(meetBoroughs, id: \.self) { Text($0).tag($0) }
-          }.pickerStyle(.menu)
-          Divider()
-          Text("Public photos · \(photos.count) of 6").font(.headline)
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))], spacing: 8) {
-            ForEach(store.snapshot?.editablePhotos ?? []) { photo in
-              let selected = photos.contains(photo.id)
-              Button {
-                if selected { photos.removeAll { $0 == photo.id } }
-                else { photos.append(photo.id) }
-              } label: {
-                Color.clear.aspectRatio(1, contentMode: .fit).overlay {
-                  MIRACachedImage(url: photo.url, maxPixelSize: 360) { image in
-                    image.resizable().scaledToFill()
-                  } placeholder: { MIRATheme.Color.surfaceSoft }
-                }.clipped().overlay(alignment: .topTrailing) {
-                  if selected { Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, CaptroTeaStyle.accent).padding(6) }
-                }
-              }.disabled(!selected && photos.count >= 6).accessibilityLabel(selected ? "Remove photo" : "Select photo")
+  private func people(_ profiles: [Person], selected: String) -> some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      LazyHStack(alignment: .top, spacing: 10) {
+        ForEach(profiles) { person in
+          let isSelected = selected == person.id
+          Button {
+            selectedID = person.id
+          } label: {
+            VStack(spacing: 7) {
+              RemoteAvatar(url: person.avatarUrl, size: diameter)
+              Text(person.displayName.split(separator: " ").first.map(String.init) ?? person.username)
+                .font(.subheadline.weight(.semibold)).lineLimit(1)
+              Rectangle().fill(isSelected ? CaptroTeaStyle.accent : Color.clear)
+                .frame(width: diameter, height: 2).accessibilityHidden(true)
             }
+            .frame(width: diameter + 6)
+            .contentShape(Rectangle())
           }
-          if store.snapshot?.enrolled == true {
-            Button("Leave Meet", role: .destructive) { save(leave: true) }.frame(minHeight: 44)
-          }
-          if let message = store.error { Text(message).font(.footnote).foregroundStyle(.red) }
-        }.padding()
-      }
-      .navigationTitle("Meet profile").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) { Button("Save") { save(leave: false) }.disabled(borough.isEmpty) }
-      }
-      .disabled(store.saving)
-    }.interactiveDismissDisabled(store.saving).tint(CaptroTeaStyle.accent)
+          .buttonStyle(.plain)
+          .accessibilityLabel(person.displayName)
+          .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+      }.scrollTargetLayout().padding(.horizontal, 13)
+    }
+    .scrollPosition(id: $rowPosition)
+    .padding(.top, 24).padding(.bottom, 20)
   }
 
-  private func save(leave: Bool) {
-    Task {
-      if await store.save(.init(borough: leave ? "" : borough, photoIds: leave ? [] : photos)) { dismiss() }
+  private func preview(_ person: Person) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(person.displayName).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+      if let bio = person.bio, !bio.isEmpty {
+        Text(bio).font(.body).lineLimit(3).padding(.top, 6)
+      }
+      if let media = person.preview {
+        MeetMediaTile(media: media, active: browsing, ratio: 2.14)
+          .id(person.id).padding(.top, 16)
+      }
+      Button("View profile") { profileID = person.id }
+        .font(.body.weight(.medium)).foregroundStyle(CaptroTeaStyle.accent)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .accessibilityIdentifier("meet.viewProfile")
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
+  }
+
+  private func accountActions(_ data: CaptroMeetSnapshot) -> some View {
+    let count = data.invitations.filter { $0.canRespond(store.viewer) }.count
+    return HStack {
+      Button(data.enrolled ? "Edit Meet profile" : "Join Meet") { editing = true }.frame(minHeight: 44)
+      Spacer()
+      Button(count == 0 ? "Invitations" : "Invitations (\(count))") { viewingInvitations = true }
+        .frame(minHeight: 44)
+    }.font(.subheadline.weight(.medium)).padding(.horizontal, 16)
+  }
+}
+
+private struct MeetMediaTile: View {
+  let media: CaptroMeetSnapshot.Preview
+  let active: Bool
+  let ratio: CGFloat
+  @Environment(\.scenePhase) private var phase
+  @State private var playing = false
+  @State private var replay = 0
+
+  var body: some View {
+    Color.clear.aspectRatio(ratio, contentMode: .fit).overlay {
+      switch media {
+      case .photo(let photo):
+        MIRACachedImage(url: photo.url, allowsRetry: true) { image in
+          image.resizable().scaledToFill()
+        } placeholder: { MIRATheme.Color.surfaceSoft }
+      case .video(let video):
+        movie(video)
+      }
     }
+    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    .onChange(of: active && phase == .active) { _, visible in if !visible { playing = false } }
+    .onChange(of: media) { _, _ in playing = false }
+    .onDisappear { playing = false }
+  }
+
+  private func movie(_ video: CaptroMeetSnapshot.Video) -> some View {
+    let play = playing && active && phase == .active
+    return RemoteMediaView(url: video.url, isVideo: true, placeholderURL: video.posterUrl,
+      contentMode: play ? .fit : .fill, shouldPlay: play, showsVideoPlaceholderIcon: false,
+      placeholderColor: play ? .black : MIRATheme.Color.surfaceSoft, plainBackground: true,
+      onMediaFailure: { playing = false },
+      onVideoEnded: { playing = false; replay += 1 })
+      .id(replay)
+      .overlay {
+        Button {
+          playing.toggle()
+        } label: {
+          ZStack {
+            Color.clear
+            if !play {
+              Image(systemName: "play.fill").font(.title2).padding(.leading, 3)
+                .foregroundStyle(.white).frame(width: 52, height: 52)
+                .background(.black.opacity(0.65), in: Circle())
+            }
+          }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!active)
+        .accessibilityLabel(play ? "Pause profile video" : "Play profile video")
+        .accessibilityValue(video.timeLabel)
+      }
+      .overlay(alignment: .bottomTrailing) {
+        if !play {
+          Text(video.timeLabel).font(.subheadline.weight(.semibold)).monospacedDigit()
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .foregroundStyle(.white).background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 5))
+            .padding(9).allowsHitTesting(false).accessibilityHidden(true)
+        }
+      }
   }
 }
 
@@ -294,68 +296,148 @@ private struct MeetProfile: View {
   let personID: String
   @State private var inviting = false
   @State private var joining = false
-  @State private var reporting = false
+  @State private var report: MIRAReportTarget?
+  @State private var queuedReport: MIRAReportTarget?
   @State private var showInvitations = false
+  @State private var story: MIRAStoryGroup?
+  @State private var viewing: MIRAStoryGroup?
+  @State private var checkingStory = false
+  @State private var refreshID = UUID()
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
 
   private var person: Person? {
     store.snapshot?.profiles.first { $0.id == personID }
       ?? store.snapshot?.invitations.first { $0.peer.id == personID }?.peer
   }
 
+  private var available: Bool {
+    phase == .active && !inviting && !joining && !showInvitations && report == nil && viewing == nil
+  }
+
   var body: some View {
     if let person {
       ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          HStack(spacing: 14) {
-            RemoteAvatar(url: person.avatarUrl, size: 88)
-            VStack(alignment: .leading, spacing: 5) {
-              Text(person.name).font(.title3.bold())
-              Text(person.borough).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 14) {
+          identity(person)
+          inviteButton(person)
+          if let video = person.video {
+            MeetMediaTile(media: .video(video), active: available && !checkingStory, ratio: 1.87)
+              .id(video.id)
           }
-          if let bio = person.bio, !bio.isEmpty { Text(bio) }
-          let pending = store.snapshot?.invitations.contains { $0.peer.id == person.id && $0.status == "pending" } == true
-          Button {
-            if pending { showInvitations = true }
-            else if store.snapshot?.me == nil { joining = true }
-            else { inviting = true }
-          } label: {
-            Text(pending ? "View invitation" : "Invite to do something").frame(maxWidth: .infinity, minHeight: 36)
-          }.buttonStyle(.borderedProminent)
           ForEach(person.photos) { photo in
             MIRACachedImage(url: photo.url, allowsRetry: true) { image in
               image.resizable().scaledToFit()
-            } placeholder: { MIRATheme.Color.surfaceSoft.aspectRatio(1, contentMode: .fit) }
+            } placeholder: { MIRATheme.Color.surfaceSoft.aspectRatio(1.87, contentMode: .fit) }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
           }
-        }.padding().padding(.bottom, 90)
+        }.padding(16).padding(.bottom, 90)
       }
-      .navigationTitle(person.name).navigationBarTitleDisplayMode(.inline)
+      .background(MIRATheme.Color.appBackground)
+      .navigationTitle(person.displayName).navigationBarTitleDisplayMode(.inline)
       .navigationDestination(isPresented: $showInvitations) { InvitationsView(store: store) }
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            Button("Report or block", role: .destructive) { reporting = true }
+            Button("Report or block", role: .destructive) {
+              report = MIRAReportTarget(targetType: "profile", targetId: person.id,
+                ownerUserId: person.id, title: "Report profile", subtitle: person.displayName)
+            }
           } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }.accessibilityLabel("Profile options")
         }
       }
-      .sheet(isPresented: $reporting) {
-        MIRAReportSheet(target: MIRAReportTarget(targetType: "profile", targetId: person.id,
-          ownerUserId: person.id, title: "Report profile", subtitle: person.name), api: store.api, onSubmitted: { result in
+      .sheet(item: $report) { target in
+        MIRAReportSheet(target: target, api: store.api, onSubmitted: { result in
           if result.blocked {
             store.removePeer(person.id)
-            reporting = false
+            report = nil
             dismiss()
             Task { await store.load() }
           }
-        }, onClose: { reporting = false })
+        }, onClose: { report = nil })
       }
       .sheet(isPresented: $joining, onDismiss: { if store.snapshot?.me != nil { inviting = true } }) {
         MeetEnrollment(store: store)
       }
       .sheet(isPresented: $inviting) { InviteForm(store: store, person: person) }
+      .fullScreenCover(item: $viewing, onDismiss: {
+        report = queuedReport
+        queuedReport = nil
+        refreshID = UUID()
+        Task { await store.load() }
+      }) { group in
+        StoryViewerNativeView(group: group, allGroups: [group], api: store.api,
+          onClose: { viewing = nil },
+          onReportStory: { target in queuedReport = target; viewing = nil },
+          signedInUserID: store.viewer)
+      }
+      .task(id: available ? refreshID : nil) {
+        if available { await refreshStories() }
+        else { story = nil; checkingStory = false }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Notification.Name("captroStoryDidChange"))) { _ in
+        story = nil
+        refreshID = UUID()
+      }
+      .onDisappear { story = nil; checkingStory = false }
     } else {
       Text("This profile is no longer available.").foregroundStyle(.secondary)
+    }
+  }
+
+  private func identity(_ person: Person) -> some View {
+    HStack(alignment: .center, spacing: 16) {
+      Button {
+        guard story != nil, !checkingStory else { return }
+        checkingStory = true
+        refreshID = UUID()
+      } label: {
+        RemoteAvatar(url: person.avatarUrl, size: 80).padding(4)
+          .overlay { if story != nil { Circle().stroke(CaptroTeaStyle.accent, lineWidth: 2) } }
+      }
+      .buttonStyle(.plain).disabled(story == nil || checkingStory)
+      .accessibilityLabel(story != nil ? "View \(person.displayName)’s Story" : person.displayName)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(person.displayName).font(.title2.bold())
+        if let bio = person.bio, !bio.isEmpty { Text(bio).font(.body).fixedSize(horizontal: false, vertical: true) }
+      }
+    }
+  }
+
+  private func inviteButton(_ person: Person) -> some View {
+    let pending = store.snapshot?.invitations.contains { $0.peer.id == person.id && $0.status == "pending" } == true
+    return Button {
+      if pending { showInvitations = true }
+      else if store.snapshot?.me == nil { joining = true }
+      else { inviting = true }
+    } label: {
+      Text(pending ? "View invitation" : "Invite to do something")
+        .font(.body.weight(.medium)).foregroundStyle(MIRATheme.Color.appBackground)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .background(MIRATheme.Color.textPrimary, in: Capsule())
+    }.buttonStyle(.plain)
+  }
+
+  // The server is the audience authority. Recheck on every tap, even if the ring
+  // was visible a moment ago. Never substitute public Stories on a failed request.
+  @MainActor private func refreshStories() async {
+    let scope = store.api.presentationScope
+    let request = refreshID
+    let user = personID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    guard !user.isEmpty else { return }
+    while !Task.isCancelled && available {
+      let groups: [MIRAStoryGroup]? = try? await store.api.getFresh("/statuses?author_id=\(user)")
+      guard !Task.isCancelled, available, request == refreshID, scope == store.api.presentationScope else { return }
+      story = CaptroStoryExpiry.meetGroup(groups ?? [], owner: personID, at: Date())
+      if checkingStory {
+        checkingStory = false
+        if let story { viewing = story; return }
+      }
+      let expiry = story.flatMap { CaptroStoryExpiry.next([$0]) }
+      let delay = min(30, max(0, expiry?.timeIntervalSinceNow ?? 30))
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard !Task.isCancelled, request == refreshID else { return }
+      if let group = story { story = CaptroStoryExpiry.meetGroup([group], owner: personID, at: Date()) }
     }
   }
 }

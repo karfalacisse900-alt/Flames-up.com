@@ -295,7 +295,8 @@ enum CaptroTeaPalette: String {
         ZStack {
           activityList
           if filter == "Meet" {
-            CaptroMeetView(api: api, viewerID: viewerID, active: isActive, signIn: signIn)
+            CaptroMeetView(api: api, viewerID: viewerID,
+              active: isActive && !choosingActivity && !composing && creatingActivity == nil, signIn: signIn)
               .id(api.presentationScope)
           }
       CaptroTeaConversationsList(api: api, active: isActive && path.isEmpty && section == "Conversations", viewerID: viewerID, signIn: signIn, created: created,

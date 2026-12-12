@@ -1,0 +1,26 @@
+#!/bin/bash
+# Run the Foundation-only Meet regression tests on a Mac without booting iOS.
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+root=ios_native/MIRA
+app="$root/Sources/MIRANative"
+target="$work/Sources/MIRANative"
+mkdir -p "$target" "$work/Tests/MIRANativeTests"
+cat > "$work/Package.swift" <<'EOF'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "MeetChecks", platforms: [.macOS(.v13)], targets: [
+  .target(name: "MIRANative"), .testTarget(name: "MIRANativeTests", dependencies: ["MIRANative"])
+])
+EOF
+cp "$app/Models/CaptroMeetSnapshot.swift" "$app/Services/CaptroStoryExpiry.swift" "$target/"
+cp "$root/Tests/MIRANativeTests/CaptroMeetPreviewTests.swift" "$work/Tests/MIRANativeTests/"
+# Compile the shipping Story declarations without the unrelated iOS model dependencies.
+{
+  echo 'import Foundation'
+  for name in MIRAUsernameRules FlexibleBool MIRAStoryLinkedItem MIRAStatusPreview MIRAStoryGroup; do
+    sed -n -E "/^public (struct|enum) $name[ :]/,/^}/p" "$app/Models/MIRAModels.swift"
+  done
+} > "$target/Stories.swift"
+swift test --package-path "$work" --filter CaptroMeetPreviewTests

@@ -21,6 +21,19 @@ enum CaptroStoryExpiry {
         hasUnviewed: group.hasUnviewed, ownerType: group.ownerType, clubId: group.clubId, statuses: statuses, cacheGroupID: group.id)
     }
   }
+  static func meetGroup(_ groups: [MIRAStoryGroup], owner: String, at now: Date) -> MIRAStoryGroup? {
+    guard let group = groups.first(where: {
+      $0.userId == owner && ($0.ownerType == nil || $0.ownerType == "user") && $0.clubId == nil
+    }) else { return nil }
+    let items = active(group.statuses ?? [], at: now).filter {
+      ($0.userId == nil || $0.userId == owner) && $0.clubId == nil &&
+        ($0.mediaURL != nil || !($0.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    guard !items.isEmpty else { return nil }
+    return MIRAStoryGroup(userId: owner, userUsername: group.userUsername, userFullName: group.userFullName,
+      userProfileImage: group.userProfileImage, hasUnviewed: group.hasUnviewed, ownerType: "user", statuses: items)
+  }
+
   static func next(_ groups: [MIRAStoryGroup]) -> Date? {
     groups.flatMap { $0.statuses ?? [] }.compactMap { date($0.expiresAt) }.min()
   }
