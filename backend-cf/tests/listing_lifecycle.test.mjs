@@ -78,7 +78,7 @@ test('legacy migration keeps original links, schedule, audience, replies, price 
       insert into app_prices values(100,1300),(200,0);
       insert into app_comments values(1,'original reply');
     `);
-    await db.exec(readFileSync(new URL('../../supabase/migrations/20261212155605_captro_meetup_listing_lifecycle.sql', import.meta.url),'utf8'));
+    await db.exec(readFileSync(new URL('../../supabase/migrations/20261212164345_captro_meetup_listing_lifecycle.sql', import.meta.url),'utf8'));
     const {rows} = await db.query('select * from app_posts order by id');
     assert.equal(rows[0].post_type,'meetup');
     assert.equal(rows[0].visibility,'private');
