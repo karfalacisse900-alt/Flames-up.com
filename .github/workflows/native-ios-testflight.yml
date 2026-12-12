@@ -8,9 +8,9 @@ on:
         type: string
         default: ''
       review_action:
-        description: With a review upload run, inspect the submission, select its build, or send it to Apple
+        description: Inspect, select, submit, or replace the waiting 936.1 submission with 963.1
         type: choice
-        options: [inspect, select_build, submit]
+        options: [inspect, select_build, submit, replace_waiting]
         default: inspect
       prepare_store_listing:
         description: Save approved Captro draft copy and 16+ minimum; no submission, release, or payments
@@ -117,6 +117,7 @@ jobs:
             inspect) ;;
             select_build) args+=(--select-only) ;;
             submit) args+=(--apply) ;;
+            replace_waiting) args+=(--apply --replace-waiting) ;;
             *) exit 1 ;;
           esac
           node scripts/app-store/review-submission.mjs "${args[@]}"

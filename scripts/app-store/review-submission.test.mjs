@@ -7,6 +7,7 @@ const candidate = '999.1', sdk = '24A123';
 const controls = { pause: async () => {}, report: () => {} };
 function fixture(overrides = {}) {
   const db = { versionState: 'REJECTED', selected: '908.1', reviewState: 'UNRESOLVED_ISSUES',
+    buildID: 'build-id', build: candidate, reviewID: 'review', releaseType: 'MANUAL',
     items: ['REJECTED'], audience: 'APP_STORE_ELIGIBLE', imageState: 'COMPLETE', sdk, ...overrides };
   const writes = [];
   async function request(path, method = 'GET', data) {
@@ -14,9 +15,12 @@ function fixture(overrides = {}) {
     if (method !== 'GET') {
       writes.push([endpoint, method, data]);
       if (endpoint.endsWith('/relationships/build')) {
-        assert.equal(data.id, 'build-id');
-        db.selected = candidate;
+        assert.equal(data.id, db.buildID);
+        db.selected = db.build;
+      } else if (endpoint === 'reviewSubmissions/' + db.reviewID && data.attributes.canceled) {
+        db.reviewState = 'CANCELING';
       } else if (endpoint === 'reviewSubmissions') {
+        db.reviewID = 'review';
         db.reviewState = 'READY_FOR_REVIEW';
       } else if (endpoint === 'reviewSubmissionItems') {
         db.items.push('READY_FOR_REVIEW');
@@ -27,20 +31,20 @@ function fixture(overrides = {}) {
       } else { assert.fail('Unexpected write to ' + endpoint); }
       return { data: { id: 'review' } };
     }
-    const version = { id: versionID, attributes: { platform: 'IOS', versionString: '1.0.1', releaseType: 'MANUAL', appStoreState: db.versionState } };
+    const version = { id: versionID, attributes: { platform: 'IOS', versionString: '1.0.1', releaseType: db.releaseType, appStoreState: db.versionState } };
     switch (endpoint) {
       case 'apps': return { data: [{ id: '6777888591', attributes: { bundleId: 'com.captro.app' } }] };
       case 'apps/6777888591/appStoreVersions': return { data: [version] };
       case 'appStoreVersions/' + versionID: return { data: version };
       case 'appStoreVersions/' + versionID + '/build': return { data: { attributes: { version: db.selected } } };
-      case 'apps/6777888591/reviewSubmissions': return { data: db.reviewState ? [{ id: 'review', attributes: { state: db.reviewState } }] : [] };
-      case 'reviewSubmissions/review/items': return { data: db.items.map((state, i) => ({ id: 'item' + i, attributes: { state },
+      case 'apps/6777888591/reviewSubmissions': return { data: db.reviewState ? [{ id: db.reviewID, attributes: { state: db.reviewState } }] : [] };
+      case 'reviewSubmissions/' + db.reviewID + '/items': return { data: db.items.map((state, i) => ({ id: db.itemID ?? 'item' + i, attributes: { state },
         relationships: i ? {} : { appStoreVersion: { data: { id: versionID } } } })) };
-      case 'builds': return { data: [{ id: 'build-id', attributes: { version: candidate, expired: false,
+      case 'builds': return { data: [{ id: db.buildID, attributes: { version: db.build, expired: false,
         processingState: 'VALID', usesNonExemptEncryption: false, buildAudienceType: db.audience } }],
         included: [{ type: 'buildBundles', attributes: { bundleId: 'com.captro.app', sdkBuild: db.sdk } }] };
       case 'apps/6777888591/buildUploads': return { data: db.missingUpload ? [] : [{ attributes: { platform: 'IOS',
-        cfBundleShortVersionString: '1.0.1', cfBundleVersion: candidate, state: { state: 'COMPLETE', warnings: db.warnings ?? [] } } }] };
+        cfBundleShortVersionString: '1.0.1', cfBundleVersion: db.build, state: { state: 'COMPLETE', warnings: db.warnings ?? [] } } }] };
       case 'appStoreVersions/' + versionID + '/appStoreVersionLocalizations': return { data: [{ id: 'en', attributes: {
         locale: 'en-US', description: 'Description', keywords: 'keyword', whatsNew: 'Update', supportUrl: 'https://example.com/' } }] };
       case 'appStoreVersionLocalizations/en/appScreenshotSets': return { data: [{ id: 'screens', attributes: { screenshotDisplayType: 'APP_IPHONE_67' } }] };
@@ -101,4 +105,56 @@ test('selection alone verifies the new build and leaves review resolution and su
   assert.equal(result.state, 'REJECTED');
   assert.deepEqual(writes.map(w => w[0]), ['appStoreVersions/' + versionID + '/relationships/build']);
   assert.equal(result.submissions[0].items[0].state, 'REJECTED');
+});
+
+const waiting = {
+  selected: '936.1', build: '963.1', sdk: '24A94232', buildID: '6669f10f-17c5-41dd-bdec-ceefd19f6a2e',
+  reviewID: '7eb63d39-8c75-429b-a700-eb592445c6d1', itemID: 'N2ViNjNkMzktOGM3NS00MjliLWE3MDAtZWI1OTI0NDVjNmQxfDZ8ODk2ODMyOTc4',
+  versionState: 'WAITING_FOR_REVIEW', reviewState: 'WAITING_FOR_REVIEW', items: ['READY_FOR_REVIEW'], releaseType: 'AFTER_APPROVAL',
+};
+
+test('replaces the sole waiting build only on explicit request and waits for Apple to unlock the version', async () => {
+  const { request, writes, db } = fixture(waiting);
+  await assert.rejects(submit(request, waiting.build, waiting.sdk, controls));
+  assert.equal(writes.length, 0);
+  let polls = 0;
+  const options = { ...controls, replaceWaiting: true, pause: async () => {
+    assert.equal(writes.length, 1);
+    if (++polls === 2) Object.assign(db, { reviewState: null, versionState: 'DEVELOPER_REJECTED', items: [] });
+  } };
+  const result = await submit(request, waiting.build, waiting.sdk, options);
+  assert.equal(result.state, 'WAITING_FOR_REVIEW');
+  assert.equal(result.selected, waiting.build);
+  assert.equal(result.releaseType, 'AFTER_APPROVAL');
+  assert.equal(result.submissions.length, 1);
+  assert.deepEqual(writes[0][2].attributes, { canceled: true });
+  assert.deepEqual(writes[4][2].attributes, { submitted: true });
+  await submit(request, waiting.build, waiting.sdk, options);
+  assert.equal(writes.length, 5);
+});
+
+test('never cancels an unexpected submission or a build in review, and never replaces with an unverified candidate', async () => {
+  for (const diff of [{ selected: '937.1' }, { buildID: 'another' }, { reviewID: 'other' }, { itemID: 'other' },
+    { reviewState: 'IN_REVIEW' }, { versionState: 'IN_REVIEW' }, { items: ['READY_FOR_REVIEW', 'READY_FOR_REVIEW'] },
+    { releaseType: 'MANUAL' }, { imageState: 'FAILED' }, { reviewState: 'UNRESOLVED_ISSUES', versionState: 'REJECTED' }]) {
+    const { request, writes } = fixture({ ...waiting, ...diff });
+    await assert.rejects(submit(request, waiting.build, waiting.sdk, { ...controls, replaceWaiting: true }));
+    assert.equal(writes.length, 0);
+  }
+});
+
+test('rechecks the queue before cancellation and stops if review just started', async () => {
+  const { request, writes, db } = fixture(waiting);
+  const changing = async (...args) => {
+    if (args[0].includes('appStoreReviewDetail')) db.reviewState = 'IN_REVIEW';
+    return request(...args);
+  };
+  await assert.rejects(submit(changing, waiting.build, waiting.sdk, { ...controls, replaceWaiting: true }), /Queue changed/);
+  assert.equal(writes.length, 0);
+});
+
+test('a slow cancellation never sends a second cancellation or prematurely changes the build', async () => {
+  const { request, writes } = fixture(waiting);
+  await assert.rejects(submit(request, waiting.build, waiting.sdk, { ...controls, replaceWaiting: true }), /editable draft/);
+  assert.equal(writes.length, 1);
 });
