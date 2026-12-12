@@ -23,8 +23,19 @@ struct CaptroMeetSnapshot: Decodable {
   }
   let profiles: [Profile]
   let me: Profile?
+  let enrolled: Bool
   let availablePhotos: [Photo]
   let invitations: [Invite]
+
+  var editablePhotos: [Photo] {
+    var seen = Set<String>()
+    return ((me?.photos ?? []) + availablePhotos).filter { seen.insert($0.id).inserted }
+  }
+
+  func excluding(_ id: String) -> Self {
+    .init(profiles: profiles.filter { $0.id != id }, me: me, enrolled: enrolled, availablePhotos: availablePhotos,
+          invitations: invitations.filter { $0.peer.id != id })
+  }
 }
 
 private typealias Person = CaptroMeetSnapshot.Profile
@@ -70,9 +81,16 @@ private final class MeetStore: ObservableObject {
     } catch {
       guard scope == api.presentationScope, requestID == id, !Task.isCancelled else { return false }
       if CaptroRefreshFailure.deniesFeedAccess(error) { snapshot = nil }
+      if let apiError = error as? MIRAAPIError, case .server(404, _, _) = apiError { snapshot = nil }
       self.error = (error as? MIRAAPIError)?.errorDescription ?? "Check your connection and try again."
       return false
     }
+  }
+
+  func removePeer(_ id: String) {
+    requestID = UUID()
+    saving = false
+    snapshot = snapshot?.excluding(id)
   }
 
   func load() async {
@@ -102,6 +120,8 @@ private final class MeetStore: ObservableObject {
       guard chat.peerId == invite.peer.id, scope == api.presentationScope else { return nil }
       return invite.peer
     } catch {
+      if CaptroRefreshFailure.deniesFeedAccess(error) { snapshot = nil }
+      if let apiError = error as? MIRAAPIError, case .server(404, _, _) = apiError { removePeer(invite.peer.id) }
       self.error = "Chat is unavailable. Refresh invitations and try again."
       return nil
     }
@@ -140,7 +160,7 @@ private struct BoroughRooms: View {
       VStack(alignment: .leading, spacing: 18) {
         if let data = store.snapshot {
           HStack {
-            Button(data.me == nil ? "Join Meet" : "Edit Meet profile") { editing = true }
+            Button(data.enrolled ? "Edit Meet profile" : "Join Meet") { editing = true }
             Spacer()
             NavigationLink {
               InvitationsView(store: store)
@@ -231,7 +251,7 @@ private struct MeetEnrollment: View {
           Divider()
           Text("Public photos · \(photos.count) of 6").font(.headline)
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))], spacing: 8) {
-            ForEach(store.snapshot?.availablePhotos ?? []) { photo in
+            ForEach(store.snapshot?.editablePhotos ?? []) { photo in
               let selected = photos.contains(photo.id)
               Button {
                 if selected { photos.removeAll { $0 == photo.id } }
@@ -247,7 +267,7 @@ private struct MeetEnrollment: View {
               }.disabled(!selected && photos.count >= 6).accessibilityLabel(selected ? "Remove photo" : "Select photo")
             }
           }
-          if store.snapshot?.me != nil {
+          if store.snapshot?.enrolled == true {
             Button("Leave Meet", role: .destructive) { save(leave: true) }.frame(minHeight: 44)
           }
           if let message = store.error { Text(message).font(.footnote).foregroundStyle(.red) }
@@ -323,6 +343,7 @@ private struct MeetProfile: View {
         MIRAReportSheet(target: MIRAReportTarget(targetType: "profile", targetId: person.id,
           ownerUserId: person.id, title: "Report profile", subtitle: person.name), api: store.api, onSubmitted: { result in
           if result.blocked {
+            store.removePeer(person.id)
             reporting = false
             dismiss()
             Task { await store.load() }
@@ -479,7 +500,7 @@ private struct InvitationRow: View {
           Button(suggesting ? "Cancel" : "Suggest another time") { suggesting.toggle() }.frame(minHeight: 44)
         } else { Text("Waiting for a response").foregroundStyle(.secondary) }
         if invite.canWithdraw(store.viewer) {
-          Button("Withdraw", role: .destructive) { Task { _ = await store.respond(invite, "withdraw") } }.frame(minHeight: 44)
+          Button("Withdraw invitation", role: .destructive) { Task { _ = await store.respond(invite, "withdraw") } }.frame(minHeight: 44)
         }
       } else { Text(invite.status.capitalized).foregroundStyle(.secondary) }
     }.disabled(store.saving)

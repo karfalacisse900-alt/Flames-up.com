@@ -200,8 +200,8 @@ struct CaptroCommerceDashboardView: View {
   }
 
   private var createdSections: [(String, [CaptroCreatedCommerce])] {
-    let order = ["event", "party", "ticket", "club", "group", "meetup", "deal", "offer", "booking", "reservation"]
-    let grouped = Dictionary(grouping: dashboard.created, by: { $0.commerce.contentType })
+    let order = ["party", "ticket", "club", "group", "meetup", "deal", "offer", "booking", "reservation"]
+    let grouped = Dictionary(grouping: dashboard.created, by: { $0.commerce.contentType == "event" ? "meetup" : $0.commerce.contentType })
     return order.compactMap { key in
       grouped[key].map { (key == "reservation" ? "BOOKINGS" : key.uppercased() + "S", $0) }
     }
@@ -230,7 +230,7 @@ struct CaptroCommerceDashboardView: View {
 
   private func purchaseStatus(_ purchase: CaptroCommercePurchase) -> String {
     let status = purchase.entitlement?.status ?? purchase.status
-    return [purchase.contentType.capitalized, status.replacingOccurrences(of: "_", with: " ").capitalized].joined(separator: " · ")
+    return [purchase.contentType == "event" ? "Meetup" : purchase.contentType.capitalized, status.replacingOccurrences(of: "_", with: " ").capitalized].joined(separator: " · ")
   }
 }
 

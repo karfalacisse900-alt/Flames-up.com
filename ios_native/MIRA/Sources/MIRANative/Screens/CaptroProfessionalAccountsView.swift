@@ -165,7 +165,7 @@ struct CaptroProfessionalProfileHeader: View {
       CaptroProfileIntroduction(user: user, professionalRole: chosen)
       CaptroProfessionalProfileInfo(roles: roles, api: api)
       if chosen?.role == "creator", let gig = posts.first(where: { post in
-        post.isProfilePlan && (CaptroStoryExpiry.date(post.detail?.commerce?.startsAt ?? post.detail?.event?.startsAt) ?? .distantPast) > Date()
+        post.isProfilePlan && post.canDiscover(at: Date()) && (CaptroStoryExpiry.date(post.detail?.commerce?.startsAt ?? post.detail?.event?.startsAt) ?? .distantPast) > Date()
       }) {
         NavigationLink { DiscoverPostDetailNativeView(post: gig, api: api) } label: {
           CaptroProfileItemRow(post: gig)

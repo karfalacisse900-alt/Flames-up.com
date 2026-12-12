@@ -29,7 +29,7 @@ final class CaptroPostDetailsTests: XCTestCase {
     XCTAssertTrue(draft.hasEndTime)
     XCTAssertEqual(draft.input.price, "12.50")
     XCTAssertEqual(draft.input.timeZone, "America/New_York")
-    XCTAssertEqual(post.detail?.event?.priceLabel, "USD 12.50")
+    XCTAssertEqual(post.detail?.event?.priceLabel, "USD 12.50 · Pay in person")
     let data = try JSONEncoder().encode(draft.input)
     let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     XCTAssertNil(json["attendeesCount"])

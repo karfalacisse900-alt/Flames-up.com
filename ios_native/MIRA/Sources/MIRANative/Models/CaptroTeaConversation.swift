@@ -39,7 +39,8 @@ struct CaptroTeaNoteAction: Codable, Hashable {
   var heightRequested: Bool? = nil
   var accepting: Bool? = nil
   var state: String? = nil
-  var input: Self { var copy = self; copy.state = nil; return copy }
+  var listingKind: String? = nil
+  var input: Self { var copy = self; copy.state = nil; copy.listingKind = nil; return copy }
   var valid: Bool {
     guard !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, label.count <= 40 else { return false }
     switch kind {
@@ -51,7 +52,12 @@ struct CaptroTeaNoteAction: Codable, Hashable {
   }
   var statusLabel: String {
     switch state {
-    case "ended": return "Ended"
+    case "ended":
+      switch listingKind {
+      case "meetup", "event": return "This meetup has ended"
+      case "offer", "deal": return "This deal has expired"
+      default: return "Ended"
+      }
     case "closed": return "Applications closed"
     case "unavailable": return "Unavailable"
     default: return label

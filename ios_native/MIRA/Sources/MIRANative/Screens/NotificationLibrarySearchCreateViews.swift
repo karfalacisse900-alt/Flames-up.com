@@ -4711,6 +4711,10 @@ private struct StoryPostLinkPicker: View {
   @Binding var selected: MIRAStoryLinkedItem?
   @Environment(\.dismiss) private var dismiss
   @State private var posts: [MIRAPost] = []
+  @State private var discoveryTime = Date()
+  private var nextDeadline: Date? {
+    posts.compactMap(\.listingDeadline).filter { $0 > discoveryTime }.min()
+  }
   @State private var isLoading = true
   @State private var loadFailed = false
 
@@ -4731,10 +4735,10 @@ private struct StoryPostLinkPicker: View {
               }
               .foregroundStyle(.red)
             }
-            ForEach(posts) { post in
+            ForEach(posts.filter { $0.canDiscover(at: discoveryTime) }) { post in
               Button {
-                let rawType = (post.postType ?? "").lowercased()
-                let type = ["club", "event", "meetup", "deal"].contains(rawType)
+                let rawType = post.detailKind == .event ? "meetup" : (post.postType ?? "").lowercased()
+                let type = ["club", "meetup", "deal"].contains(rawType)
                   ? rawType : (post.placeId == nil ? "post" : "place")
                 let title = (post.title?.isEmpty == false ? post.title : post.content) ?? "Captro post"
                 selected = MIRAStoryLinkedItem(type: type, id: post.id, postId: post.id, title: String(title.prefix(120)))
@@ -4745,7 +4749,7 @@ private struct StoryPostLinkPicker: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
-                  Text((post.postType ?? "Post").capitalized)
+                  Text(post.detailKind == .event ? "Meetup" : (post.postType ?? "Post").capitalized)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 }
@@ -4759,6 +4763,11 @@ private struct StoryPostLinkPicker: View {
       .navigationTitle("Link a Captro item")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() } } }
+    }
+    .task(id: nextDeadline) {
+      guard let deadline = nextDeadline else { return }
+      do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+      discoveryTime = max(Date(), deadline)
     }
     .task {
       do {

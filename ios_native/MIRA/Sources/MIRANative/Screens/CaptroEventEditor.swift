@@ -6,10 +6,10 @@ struct CaptroEventEditorFields: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      Toggle("Start time", isOn: $draft.hasSchedule).disabled(draft.hasSchedule)
+      if !draft.hasSchedule { Button("Add start time") { draft.hasSchedule = true }.frame(minHeight: 44) }
       if draft.hasSchedule {
         DatePicker("Starts", selection: $draft.startsAt, displayedComponents: [.date, .hourAndMinute])
-        Toggle("End time", isOn: $draft.hasEndTime).disabled(draft.hasEndTime)
+        if !draft.hasEndTime { Button("Add end time") { draft.hasEndTime = true }.frame(minHeight: 44) }
         if draft.hasEndTime {
           DatePicker("Ends", selection: $draft.endsAt, displayedComponents: [.date, .hourAndMinute])
         }
@@ -74,7 +74,7 @@ struct CaptroEventEditSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           Text(model.post.titleText).font(.system(size: 22, weight: .bold))
-          CaptroEventEditorFields(draft: $draft)
+          CaptroEventEditorFields(draft: $draft, showsLegacyPriceAndAttendance: model.commerce == nil && model.post.detail?.commerce == nil)
           if let error { Text(error).font(.system(size: 14)).foregroundStyle(MIRATheme.Color.textMuted) }
         }.padding(20)
       }
@@ -90,7 +90,7 @@ struct CaptroEventEditSheet: View {
               isSaving = true
               defer { isSaving = false }
               do { try await model.updateEvent(draft.input); dismiss() }
-              catch { self.error = "Couldn't save meetup details. Your edits are still here. Please try again." }
+              catch { self.error = (error as? MIRAAPIError)?.errorDescription ?? "Couldn't save meetup details. Your edits are still here. Please try again." }
             }
           }.disabled(isSaving || draft.meetupValidationError != nil)
         }

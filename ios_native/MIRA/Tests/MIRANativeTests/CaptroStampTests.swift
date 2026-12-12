@@ -198,7 +198,7 @@ final class CaptroStampTests: XCTestCase {
     let eventPost = try decoder.decode(MIRAPost.self, from: Data(eventJSON.utf8))
     let event = eventPost.captroEditorialCardContent
     XCTAssertEqual(eventPost.detail?.commerce?.resolvedLowestPrice?.unitAmount, 1200)
-    XCTAssertEqual(event.type, .event)
+    XCTAssertEqual(event.type, .meetup)
     XCTAssertEqual(event.title, "Rooftop Movie Night")
     XCTAssertNotNil(event.scheduleText)
     XCTAssertTrue(event.priceText?.contains("$12") == true)

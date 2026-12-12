@@ -184,7 +184,7 @@ struct CaptroCommerceDetailSection: View {
       if let methods = commerce.publicData?.fulfillmentMethods, !methods.isEmpty {
         factBlock("FULFILLMENT", methods.map { $0.replacingOccurrences(of: "_", with: " ").capitalized }.joined(separator: " · "))
       }
-      if let expires = formattedDate(commerce.expiresAt) { iconFact("clock", "Available until \(expires)") }
+      if let label = commerce.scheduleLabel { iconFact("clock", label) }
       if let remaining = commerce.remaining { iconFact("shippingbox", "\(remaining) available") }
     }
   }
@@ -446,13 +446,7 @@ struct CaptroCommerceDetailSection: View {
     Rectangle().fill(CaptroDetailStyle.divider).frame(height: 0.5)
   }
 
-  private func formattedDate(_ value: String?) -> String? {
-    guard let value else { return nil }
-    let parser = ISO8601DateFormatter()
-    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    guard let date = parser.date(from: value) ?? ISO8601DateFormatter().date(from: value) else { return nil }
-    return date.formatted(date: .abbreviated, time: .shortened)
-  }
+
 }
 
 struct CaptroCommercePassView: View {

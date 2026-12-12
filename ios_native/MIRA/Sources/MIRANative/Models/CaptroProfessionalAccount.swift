@@ -78,10 +78,10 @@ public struct CaptroProfessionalPublicRole: Codable, Hashable, Identifiable {
   public struct Shop: Codable, Hashable, Identifiable { public let id: String; public let name: String }
 }
 
-func captroProfessionalMoments(_ posts: [MIRAPost], user: MIRAUser?) -> [MIRAPost] {
+func captroProfessionalMoments(_ posts: [MIRAPost], user: MIRAUser?, publicAt date: Date? = nil) -> [MIRAPost] {
   let portfolio = user?.professional?.first { $0.role == "creator" }?.portfolio ?? []
   var seen = Set<String>()
   return (portfolio + posts).filter { post in
-    seen.insert(post.id).inserted && !post.isLegacyOrdinaryTextPost && !post.isProfilePlan && post.captroEditorialCardContent.type != .club
+    (date.map { post.canDiscover(at: $0) } ?? true) && seen.insert(post.id).inserted && !post.isLegacyOrdinaryTextPost && !post.isProfilePlan && post.captroEditorialCardContent.type != .club
   }
 }

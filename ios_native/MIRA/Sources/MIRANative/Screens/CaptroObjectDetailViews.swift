@@ -58,7 +58,9 @@ struct CaptroEventTicketSection: View {
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(CaptroDetailStyle.accent.opacity(0.12))
         }
-        if let map = post.detailMapURL {
+        if let address = event?.address, let url = CaptroListingTime.directions(address: address, city: event?.city) {
+          Link("Get directions", destination: url).frame(minHeight: 44)
+        } else if let map = post.detailMapURL {
           Link(destination: map) {
             Label("View on map", systemImage: "arrow.up.right")
               .font(.subheadline.weight(.medium)).frame(minHeight: 44)

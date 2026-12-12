@@ -143,7 +143,7 @@ final class PostDetailModel: ObservableObject {
       logCommerceError(error, endpoint: "GET /commerce/posts/:postId")
       let detail = (error as? MIRAAPIError)?.errorDescription
         ?? ((error as? URLError) != nil ? "Could not connect to refresh access details." : "Could not refresh access details.")
-      commerceError = commerce == nil ? detail : "\(detail) Showing the last loaded details; price and availability are checked before payment."
+      commerceError = commerce == nil ? detail : "\(detail) Showing previously loaded details. Refresh to check availability."
     }
   }
 
@@ -153,6 +153,7 @@ final class PostDetailModel: ObservableObject {
     selection: CaptroCommerceSelection
   ) async {
     guard let commerce, currentUserId != nil, !isUpdatingCommerce else { return }
+    if let message = commerce.endedMessage { commerceError = message; return }
     isUpdatingCommerce = true
     commerceError = nil
     defer { isUpdatingCommerce = false }
@@ -259,6 +260,8 @@ final class PostDetailModel: ObservableObject {
     guard canEditEvent else { throw MIRAAPIError.badStatus(403) }
     let updated: MIRAPost = try await api.put("/posts/\(post.id)/event", body: input)
     post = updated
+    commerce = updated.detail?.commerce
+    api.teaDetails.invalidate()
     NotificationCenter.default.post(name: .captroPostDetailsUpdated, object: updated)
   }
 

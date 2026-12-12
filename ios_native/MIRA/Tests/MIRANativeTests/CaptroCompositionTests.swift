@@ -75,7 +75,7 @@ final class CaptroCompositionTests: XCTestCase {
 
   func testStoryStampInventoryDoesNotInventPricesOrPurchaseOnOpen() throws {
     let cases = ["club": "Club", "group_access": "Group", "meetup": "Meetup",
-      "event": "Event", "party": "Party", "ticket": "Ticket", "booking": "Booking",
+      "event": "Meetup", "party": "Party", "ticket": "Ticket", "booking": "Booking",
       "deal": "Deal", "local_offer": "Offer", "place": "Place", "guide": "Collection",
       "travel": "Trip"]
     for type in ["receipt", "invoice"] {

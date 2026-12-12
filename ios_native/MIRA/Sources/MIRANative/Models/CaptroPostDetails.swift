@@ -44,9 +44,10 @@ public struct CaptroEventDetails: Codable, Hashable {
   public var currency: String?
 
   var priceLabel: String? {
-    guard let price, let amount = Decimal(string: price), amount >= 0 else { return nil }
+    guard let price else { return "Free" }
+    guard let amount = Decimal(string: price), amount >= 0 else { return nil }
     if amount == 0 { return "Free" }
-    return [currency, price].compactMap { $0 }.joined(separator: " ")
+    return [currency, price].compactMap { $0 }.joined(separator: " ") + " · Pay in person"
   }
 }
 
@@ -65,6 +66,26 @@ enum CaptroPostDetailKind: Equatable {
 }
 
 extension MIRAPost {
+  var listingDeadline: Date? {
+    if let commerce = detail?.commerce { return commerce.deadline }
+    return detail?.event?.endDate
+  }
+
+  var meetupNeedsDetails: Bool {
+    guard detailKind == .event, detail?.travel == nil else { return false }
+    let commerce = detail?.commerce
+    let event = detail?.event
+    guard let start = commerce?.startsAt.flatMap(captroTeaDate) ?? event?.startDate,
+          let end = listingDeadline, end > start else { return true }
+    return !CaptroEventDraft.hasStreet(commerce?.address ?? event?.address ?? "", city: commerce?.city ?? event?.city)
+  }
+
+  func canDiscover(at date: Date) -> Bool {
+    guard !meetupNeedsDetails, detail?.commerce?.endedMessage == nil else { return false }
+    if let deadline = listingDeadline { return deadline > date }
+    return !["deal", "offer", "local_offer", "booking", "reservation"].contains(postType ?? "")
+  }
+
   var detailKind: CaptroPostDetailKind {
     switch postType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "" {
     case "place", "location", "review", "check_in", "checkin": return .placeReview

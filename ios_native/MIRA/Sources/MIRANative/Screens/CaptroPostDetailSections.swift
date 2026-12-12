@@ -131,11 +131,6 @@ struct CaptroPostDetailSections: View {
       }
 
       let deadline = post.detail?.event?.endsAt.flatMap(captroTeaDate)
-      if let event = post.detail?.event {
-        if let address = event.address, let url = CaptroListingTime.directions(address: address, city: event.city) {
-          Link("Get directions", destination: url).frame(minHeight: 44)
-        }
-      }
       TimelineView(.explicit([Date()] + [deadline].compactMap { $0 }.filter { $0 > Date() })) { _ in
         if let deadline, deadline <= Date() {
           Text("This meetup has ended").font(.subheadline.weight(.semibold))

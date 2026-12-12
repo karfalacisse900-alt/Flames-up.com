@@ -455,6 +455,14 @@ public struct ProfileNativeView: View {
               }
             }
             .frame(maxWidth: .infinity, alignment: .center)
+            ForEach(model.posts.filter { $0.meetupNeedsDetails && $0.detail?.event?.creatorEditable != false }) { post in
+              NavigationLink(destination: PostDetailNativeView(post: post, api: model.api).miraHideTabBarOnAppear()) {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(post.captroCleanTitle ?? "Meetup").font(.headline)
+                  Text("Finish meetup details to appear in Notes").font(.subheadline).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal)
+              }.buttonStyle(.plain)
+            }
             CaptroLegacyPostArchive(posts: model.posts, api: model.api)
           }
           if let profileError = model.profileError {
@@ -1042,6 +1050,14 @@ final class UserProfileNativeModel: ObservableObject {
 
 public struct UserProfileNativeView: View {
   @State private var professionalSelection = "creator"
+  @State private var discoveryTime = Date()
+
+  private var nextListingDeadline: Date? {
+    let portfolio = model.user?.professional?.flatMap { $0.portfolio ?? [] } ?? []
+    let pinned = [model.showcase.pinned].compactMap { $0 }
+    return (model.posts + portfolio + pinned).compactMap(\.listingDeadline).filter { $0 > discoveryTime }.min()
+  }
+
   private var selectedSection: CaptroProfileSection { model.selectedSection }
   @Environment(\.scenePhase) private var profileScenePhase
   @State private var queuedCommentReport: MIRAComment?
@@ -1068,7 +1084,7 @@ public struct UserProfileNativeView: View {
       VStack(spacing: MIRATheme.Space.lg) {
         profileHeader
           .background(CaptroFeedViewportMarker(owner: model.viewport, postID: "profile", feed: "profile-" + selectedSection.rawValue).allowsHitTesting(false))
-        if let pinned = model.showcase.pinned, model.user?.privacyLocked != true, !model.isBlocked, !model.isBlockedBy {
+        if let pinned = model.showcase.pinned, pinned.canDiscover(at: discoveryTime), model.user?.privacyLocked != true, !model.isBlocked, !model.isBlockedBy {
           NavigationLink(destination: DiscoverPostDetailNativeView(post: pinned, api: model.api)) {
             CaptroProfileItemRow(post: pinned, pinned: true)
           }.buttonStyle(.plain).padding(.horizontal, 20)
@@ -1088,12 +1104,12 @@ public struct UserProfileNativeView: View {
           }.padding(20)
         } else if model.user?.privacyLocked == true || model.isBlocked || model.isBlockedBy {
           MIRAEmptyState(title: "Private or unavailable profile", message: "Only authorized content is shown.", systemImage: "lock")
-        } else if model.posts.isEmpty && captroProfessionalMoments(model.posts, user: model.user).isEmpty {
+        } else if model.posts.isEmpty && captroProfessionalMoments(model.posts, user: model.user, publicAt: discoveryTime).isEmpty {
           MIRAEmptyState(title: "No posts yet", message: "This profile has not posted yet.", systemImage: "square.grid.3x3")
             .padding(.horizontal, MIRATheme.Space.md)
         } else {
           LazyVGrid(columns: postGridColumns, spacing: 1) {
-            ForEach(captroProfessionalMoments(model.posts, user: model.user)) { post in
+            ForEach(captroProfessionalMoments(model.posts, user: model.user, publicAt: discoveryTime)) { post in
               userProfilePostTile(post)
             }
           }
@@ -1122,6 +1138,11 @@ public struct UserProfileNativeView: View {
     .toolbar { ToolbarItem(placement: .topBarTrailing) { profileSafetyMenu } }
     .refreshable { await model.load() }
     .task { await model.revalidateIfStale() }
+    .task(id: nextListingDeadline) {
+      guard let deadline = nextListingDeadline else { return }
+      do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+      discoveryTime = max(Date(), deadline)
+    }
     .onChange(of: model.visibleSections) { _, sections in
       if !sections.contains(model.selectedSection) { model.selectedSection = .moments }
     }
@@ -1134,6 +1155,7 @@ public struct UserProfileNativeView: View {
     }
     .onDisappear { model.viewport.setActive(false) }
     .onChange(of: profileScenePhase) { _, phase in
+      if phase == .active { discoveryTime = Date() }
       if phase == .active { Task { await model.revalidateIfStale() } }
     }
     .onReceive(NotificationCenter.default.publisher(for: .captroPostDetailsUpdated)) { _ in
@@ -1306,7 +1328,7 @@ public struct UserProfileNativeView: View {
 
   private var profileHeader: some View {
     VStack(alignment: .leading, spacing: 18) {
-      CaptroProfessionalProfileHeader(user: model.user, api: model.api, selection: $professionalSelection, posts: model.posts)
+      CaptroProfessionalProfileHeader(user: model.user, api: model.api, selection: $professionalSelection, posts: model.posts.filter { $0.canDiscover(at: discoveryTime) })
       if model.isBlocked {
         profileStatusNotice("You blocked this user. Unblock them to message or follow again.")
       } else if model.isBlockedBy {
