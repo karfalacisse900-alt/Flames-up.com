@@ -45,7 +45,7 @@ jobs:
       - name: Compile candidate
         working-directory: backend-cf
         run: npx wrangler deploy --env production --dry-run --outdir "$RUNNER_TEMP/notes-build" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
-      - name: Deploy verified Notes fallback
+      - name: Deploy verified Story and Meet API
         if: inputs.deploy
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -55,6 +55,6 @@ jobs:
           test -n "$EXPECTED_VERSION"
           node backend-cf/scripts/notes-release.mjs
           cd backend-cf
-          npx wrangler deploy --env production --keep-vars --message "Notes publishing fallback $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
+          npx wrangler deploy --env production --keep-vars --message "Story soundtracks, listing lifecycle and Meet $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
           cd ..
           node backend-cf/scripts/notes-release.mjs --after

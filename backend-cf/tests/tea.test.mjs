@@ -9,6 +9,8 @@ const now = Date.parse('2026-11-11T22:00:00Z');
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const at = '2026-11-11T21:00:00.123456+00:00';
 const old = '2026-11-11T21:00:00.123455+00:00';
+const schedule = { startsAt: old, endsAt: '2026-11-12T02:00:00Z', timeZone: 'America/New_York',
+  address: '100 Main St, Brooklyn, NY', city: 'Brooklyn' };
 
 test('Note listing actions recheck canonical deals, expiration and privacy without changing checkout',async()=>{
   const f=fixture();
@@ -38,6 +40,8 @@ function fixture() {
     postRows.set(post.id, post);
     const row = { id: id(n), post_id: post.id, creator_id: owner.supabase_user_id, content_type: contentType,
       title: 'Activity ' + n, status: 'active', audience: 'anyone', visibility: 'public',
+      ...(contentType === 'club' ? {} : { starts_at: schedule.startsAt, ends_at: schedule.endsAt,
+        address: schedule.address, timezone: schedule.timeZone }),
       created_at: at, city: 'New York', ...overrides.row };
     rows.app_purchasables.push(row);
     return row;
@@ -92,8 +96,6 @@ test('Tea returns individually addressable public objects; all visibility checks
     f.activity(8, 'event', { owner: { metadata: { status: 'suspended' } } }),
     f.activity(9, 'event', { post: { visibility: 'private' } }),
     f.activity(10, 'event', { post: { status: 'removed' } }),
-    f.activity(11, 'meetup', { row: { ends_at: old } }),
-    f.activity(12, 'deal', { row: { expires_at: old } }),
     f.activity(13, 'club', { row: { audience: 'followers' } }),
     f.activity(14, 'club', { row: { status: 'draft' } }),
     f.activity(15, 'club', { post: { metadata: { discover_blocked_at: old } } }),
@@ -101,12 +103,16 @@ test('Tea returns individually addressable public objects; all visibility checks
     f.activity(17, 'club', { post: { metadata: { moderation_status: 'pending' } } }),
     f.activity(18, 'club', { row: { visibility: 'private' } }),
   ];
+  f.activity(11, 'meetup', { row: { ends_at: old } });
+  f.activity(12, 'deal', { row: { expires_at: old } });
+  assert.equal((await teaDetail(f.deps, 'activity', id(11), now)).item.status, 'ended');
+  assert.equal((await teaDetail(f.deps, 'activity', id(12), now)).item.status, 'expired');
   const blocked = f.activity(19, 'deal');
   f.blocked.add(f.owners.get(blocked.creator_id).id);
   rejected.push(blocked);
   const hiddenShop = f.business(20, { row: { published: false } });
   const result = await teaPage(f.deps, key, viewer, {}, now);
-  assert.deepEqual(result.items.map(row => row.kind), ['business','reservation','offer','meetup','event','club']);
+  assert.deepEqual(result.items.map(row => row.kind), ['business','reservation','offer','meetup','meetup','club']);
   assert.equal(result.items[0].status, 'paused');
   assert.equal(result.items[2].status, 'sold_out');
   assert.equal(result.nextCursor, null);
@@ -126,26 +132,28 @@ test('legacy structured posts remain in Tea exactly once without creating commer
   const owner = f.owners.get(linked.creator_id);
   f.owners.set(owner.id, owner);
   for (const [number, type, patch] of [
-    [801, 'event', {}], [802, 'meetup', {activity_object: {kind:'event',public_data:{}}}], [803, 'deal', {}],
+    [801, 'event', {metadata: {creator_event: schedule}}], [802, 'meetup', {activity_object: {kind:'event',public_data:schedule}}],
+    [803, 'deal', {metadata: {creator_event: {endsAt: schedule.endsAt}}}],
     [804, 'general', { title: 'A normal photo mentions a club' }],
     [805, 'event', { visibility: 'private' }], [806, 'event', { metadata: { moderation_status: 'pending' } }],
     [807, 'event', { metadata: { creator_event: { endsAt: old } } }],
     [808, 'club', { status: 'removed' }],
     [809, 'club', { user_id: null }],
-    [810, 'general', { activity_object: { kind: 'event', public_data: {} } }],
+    [810, 'general', { activity_object: { kind: 'event', public_data: schedule } }],
     [811, 'general', { activity_object: { kind: 'event', public_data: { endsAt: old } } }],
     [812, 'general', { activity_object: { kind: 'event', public_data: {} }, visibility: 'private' }],
     [813, 'general', { activity_object: { kind: 'receipt', public_data: {} } }],
+    [814, 'event', {metadata: {creator_event: {...schedule, address:'NYC'}}}],
   ]) f.postRows.set(id(number), { id: id(number), legacy_post_id: 'legacy-' + number, user_id: owner.supabase_user_id,
     app_user_id: owner.id, status: 'active', visibility: 'public', metadata: {}, post_type: type,
     title: 'Existing ' + type, content: 'Original writing', created_at: at, ...patch });
   assert.equal((await teaPage(f.deps, key, viewer, {}, now)).items.length, 1, 'Older clients receive only navigable sources');
   const result = await teaPage(f.deps, key, viewer, { includePosts: true }, now);
-  assert.deepEqual(result.items.map(row => row.kind), ['event','club','offer','meetup','event','club']);
+  assert.deepEqual(result.items.map(row => row.kind), ['meetup','club','offer','meetup','meetup','club']);
   const legacy = result.items.filter(row => row.destination.source === 'post');
   assert.equal(legacy.length, 5);
   assert.deepEqual(legacy.map(row => row.post.id), ['legacy-810','legacy-809','legacy-803','legacy-802','legacy-801']);
-  assert.equal(legacy[0].post.post_type, 'event', 'The trusted relationship supplies the listing identity');
+  assert.equal(legacy[0].post.post_type, 'meetup', 'The trusted relationship supplies the listing identity');
   assert.ok(f.calls.some(([table, query]) => table === 'app_posts' && query.filters.listing === 'is.null'));
   const noteLinks = await teaNoteListings(f.deps, [803,804,805,807,811].map(n => 'post:' + id(n)), now);
   assert.equal(noteLinks.get('post:' + id(803)).entry.post.id, 'legacy-803');
@@ -222,7 +230,7 @@ test('Tea continues beyond an empty scan window without disclosing a hidden reco
 
  test('Tea hides suspended or absent Business roles without hiding ordinary events',async()=>{
   const f=fixture();const shop=f.business(1,{owner:{professional_business_active:false}});f.activity(2,'event');
-  assert.deepEqual((await teaPage(f.deps,key,viewer,{},now)).items.map(v=>v.kind),['event']);
+  assert.deepEqual((await teaPage(f.deps,key,viewer,{},now)).items.map(v=>v.kind),['meetup']);
   await assert.rejects(teaDetail(f.deps,viewer,'business',shop.id,now),TeaUnavailable);
  });
 
@@ -241,10 +249,32 @@ test('Tea returns authorized listings with creator identity and description',asy
 test('mixed discovery excludes a past start without an end and keeps ongoing activities', async () => {
   const f = fixture();
   const future = new Date(now + 86400000).toISOString();
-  f.activity(1, 'event', {row: {starts_at: old}});
+  f.activity(1, 'event', {row: {starts_at: old, ends_at: null}});
   f.activity(2, 'meetup', {row: {starts_at: old, ends_at: future}});
   f.activity(3, 'deal', {row: {expires_at: old}});
   const page = await teaPage(f.deps, key, viewer, {includePosts: true}, now);
   assert.deepEqual(page.items.map(item => item.kind), ['meetup']);
   assert.equal(page.items[0].endsAt, future);
+});
+
+test('a meetup and a deal leave discovery at the exact end time while existing links retain their history', async () => {
+  const f = fixture();
+  f.activity(1,'meetup',{row:{ends_at:schedule.endsAt,location_name:'Open Studio'}});
+  f.activity(2,'deal',{row:{ends_at:schedule.endsAt, payment_model:'paid',
+    prices:[{unit_amount:1500, currency:'USD', active:true, billing_period:'one_time'}]}});
+  f.activity(3,'event',{row:{address:'Queens'}});
+  f.activity(4,'club');
+  const end = Date.parse(schedule.endsAt);
+  const before = await teaPage(f.deps,key,viewer,{},end-1);
+  assert.deepEqual(before.items.map(item => item.kind), ['club','offer','meetup']);
+  assert.equal(before.items[1].collectionPrice,1500);
+  assert.equal(before.items[2].locationName,'Open Studio');
+  assert.equal(before.items[2].timeZone,schedule.timeZone);
+  const after = await teaPage(f.deps,key,viewer,{},end);
+  assert.deepEqual(after.items.map(item => item.kind), ['club']);
+  const oldLinks = await teaNoteListings(f.deps,[id(1),id(2),id(3)],end);
+  assert.equal(oldLinks.get(id(1)).entry.status,'ended');
+  assert.equal(oldLinks.get(id(2)).entry.status,'expired');
+  assert.equal((await teaDetail(f.deps,'activity',id(1),end)).item.status,'ended');
+  assert.equal((await teaDetail(f.deps,'activity',id(2),end)).item.status,'expired');
 });

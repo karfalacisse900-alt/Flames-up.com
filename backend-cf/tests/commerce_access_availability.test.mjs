@@ -9,11 +9,11 @@ test('explicit event end closes new sales without changing original data',()=>{
  assert.equal(commerceAvailability(item,now),'ended');
  assert.equal(item.status,'active');
  assert.equal(publicCommercePayload(item,[]).status,'ended');
- assert.match(purchaseFailureMessage('CAPTRO_EVENT_ENDED'),/event has ended/);
+ assert.equal(purchaseFailureMessage('CAPTRO_EVENT_ENDED'),'This meetup has ended');
 });
 test('availability uses absolute timestamps, not viewer timezone or start-only guesses',()=>{
  assert.equal(commerceAvailability({status:'active',content_type:'meetup',ends_at:'2026-09-26T20:00:00-04:00'},now),'ended');
- assert.equal(commerceAvailability({status:'active',content_type:'event',starts_at:'2026-09-01T00:00:00Z'},now),'active');
+ assert.equal(commerceAvailability({status:'active',content_type:'event',starts_at:'2026-09-01T00:00:00Z'},now),'incomplete');
  assert.equal(commerceAvailability({status:'active',content_type:'club',ends_at:'2026-09-01T00:00:00Z'},now),'active');
  assert.equal(commerceAvailability({status:'cancelled',content_type:'event',ends_at:'2026-09-01T00:00:00Z'},now),'cancelled');
  assert.equal(commerceAvailability({status:'active',content_type:'deal',expires_at:'2026-09-01T00:00:00Z'},now),'expired');

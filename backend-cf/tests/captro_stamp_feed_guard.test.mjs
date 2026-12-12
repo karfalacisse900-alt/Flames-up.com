@@ -64,7 +64,8 @@ test('Home filters media presentation while retaining stored structured posts an
   const readVisiblePosts = worker.slice(readStart, readEnd);
   assert.ok(readStart >= 0 && readEnd > readStart);
   assert.match(readVisiblePosts, /const photoOnly = options\.photoOnly === true \|\| isDiscoverQuery/);
-  assert.match(readVisiblePosts, /photoOnly \? feedPhotoPostsOnly\(ordered\) : ordered/);
+  assert.match(readVisiblePosts, /ordered\.filter\(post => discoverableListing\(post\)\)/);
+  assert.match(readVisiblePosts, /photoOnly \? feedPhotoPostsOnly\(visible\) : visible/);
 
   const homeStart = worker.indexOf("api.get('/posts/feed'");
   const homeEnd = worker.indexOf("api.get('/posts/world-board'", homeStart);

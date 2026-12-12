@@ -33,6 +33,65 @@ function run(code, bindings = {}, name = 'handler') {
     ...bindings,
   });
 }
+test('Story create and read preserve selected audio for eligible viewers only', async () => {
+  // Use the real handlers and serializers with disposable in-memory rows. No provider calls.
+  const rows = [];
+  const assets = [
+    { user_id: 'author', media_type: 'image', public_url: 'https://example.invalid/still.jpg' },
+    { user_id: 'author', media_type: 'video', public_url: 'cfstream:abc', storage_provider: 'stream', storage_key: 'abc' },
+  ];
+  const bindings = {
+    getUserId: c => c.user, requirePhoneVerified: () => null, requireSupabasePrimaryDatabase: () => null,
+    enforceRateLimit: () => null, now: () => new Date().toISOString(), uuid: () => 'story-' + rows.length,
+    safeMediaReference: clean, normalizeVisibility: clean, publicUsernameFor: user => user.username,
+    supabaseAudiusTrackIsHidden: (_, track) => track === 'removed',
+    supabaseUsersByAnyIds: () => new Map([['author', { username: 'author', is_private: false }]]),
+    supabaseUserIsActive: () => true, supabaseFollowingUserIds: () => new Set(),
+    supabaseBlockedUserIds: (_, viewer) => viewer === 'blocked' ? new Set(['author']) : new Set(),
+    supabaseAdminQueryRows: (_, table) => ({ app_stories: rows, app_media_assets: assets })[table] ?? [],
+    supabaseAdminUpsert: (_, table, data) => { assert.equal(table, 'app_stories'); rows.push(...data); },
+    isVideoMediaUrl: value => value.startsWith('cfstream:') || value.endsWith('.m3u8'),
+    mediaAssetPublicUrl: (_, asset) => asset.public_url, storyStreamCredentials: () => ({}),
+    cloudflareStreamUid: value => value === 'cfstream:abc' ? 'abc' : null,
+    requiresSignedStoryPlayback: () => true, signStoryPlayback: () => 'https://example.invalid/signed',
+    streamPlaybackUrl: clean, postgrestInFilter: ids => ids, parseJsonObject: value => value || {},
+  };
+  const helpers = ['clampNumber', 'normalizeStoryDurationSeconds', 'supabaseStoryIsVisibleToViewer',
+    'supabaseReadVisibleStories', 'supabaseStoryToStatusRow', 'groupStatusRows', 'visibleStoryResponse'].map(fn).join('\n');
+  const create = run(helpers + handler('post', '/statuses'), bindings);
+  const read = run(helpers + handler('get', '/statuses'), bindings);
+  const context = (user, body) => ({ user, env: {}, req: { json: async () => body }, header() {},
+    json: (data, status = 200) => ({ data, status }) });
+  const photo = { image: assets[0].public_url, media_type: 'image', visibility: 'public',
+    audio_provider: 'audius', audio_track_id: 'sample', audio_start_time: 7, audio_duration: 2,
+    audio_stream_url: 'https://example.invalid/untrusted' };
+  const video = { ...photo, image: assets[1].public_url, media_type: 'video', duration: 60,
+    audio_start_time: 45, audio_duration: 52 };
+  for (const body of [photo, video, { ...photo, visibility: 'private' }]) {
+    const result = await create(context('author', body));
+    assert.equal(result.status, 200);
+    assert.equal(result.data.audio_start_time, body.audio_start_time);
+    assert.equal(result.data.audio_duration, body.audio_duration);
+    assert.equal(result.data.audio_stream_url, '');
+  }
+  assert.equal((await create(context('author', { ...photo, audio_track_id: 'removed' }))).status, 400);
+  assert.equal((await create(context('author', { ...photo, audio_track_id: '../bad' }))).status, 400);
+  assert.equal(rows.length, 3);
+  assert.equal(JSON.stringify(rows).includes('untrusted'), false);
+  const visible = (await read(context('reader'))).data[0].statuses;
+  assert.equal(visible.length, 2);
+  for (const [index, body] of [photo, video].entries()) {
+    const received = visible[index];
+    assert.equal(received.audio_provider, 'audius');
+    assert.equal(received.audio_track_id, body.audio_track_id);
+    assert.equal(received.audio_start_time, body.audio_start_time);
+    assert.equal(received.audio_duration, body.audio_duration);
+    assert.equal(received.audio_stream_url, '');
+    assert.equal(received.media_type, body.media_type);
+  }
+  assert.equal((await read(context('blocked'))).data.length, 0);
+});
+
 const roles = ['viewer', 'support', 'moderator', 'admin', 'owner'];
 const roleCode = fn('normalizeAdminRole') + fn('getAdminContext') + fn('requireOwnerOrAdmin');
 function adminResolver(profile, assignments, extra = {}) {
