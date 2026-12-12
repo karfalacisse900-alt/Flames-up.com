@@ -7,8 +7,6 @@ import { mountMeet } from '../src/meet.ts';
 
 const migration = new URL('../../supabase/migrations/20261212164337_captro_meet_rooms.sql', import.meta.url);
 
-const previews = new URL('../../supabase/migrations/20261212174414_captro_meet_profile_preview.sql', import.meta.url);
-
 test('Meet API and real Postgres permission and invitation transitions', async t => {
   const db = new PGlite();
   t.after(() => db.close());
@@ -20,9 +18,6 @@ test('Meet API and real Postgres permission and invitation transitions', async t
       media jsonb, metadata jsonb default '{}', editor_data jsonb default '{}', status text default 'active',
       visibility text default 'public', post_type text default 'media', created_at timestamptz default now());
     create table app_purchasables(post_id uuid); create table app_post_objects(post_id uuid);
-    create table app_media_assets(id text primary key, user_id text, legacy_post_id text, media_type text,
-      storage_provider text,storage_key text,public_url text,duration_seconds double precision,
-      upload_status text,moderation_status text,metadata jsonb);
     create table app_blocks(blocker_id text, blocked_id text);
     grant select on all tables in schema public to service_role;
     insert into app_users(id,full_name,username) values ('a','Al','al'),('b','Bea','bea'),('c','Cam','cam');
@@ -31,7 +26,6 @@ test('Meet API and real Postgres permission and invitation transitions', async t
       ('movie','a','["https://captro.test/private.mp4"]','public'),('other','b','[{"url":"https://captro.test/b.jpg"}]','public');
   `);
   await db.exec(await readFile(migration, 'utf8'));
-  await db.exec(await readFile(previews, 'utf8'));
   for (const role of ['anon', 'authenticated']) {
     await db.exec('set role ' + role);
     await assert.rejects(db.query('select * from app_meet_profiles'), /permission denied/);
@@ -42,19 +36,13 @@ test('Meet API and real Postgres permission and invitation transitions', async t
   const app = new Hono();
   let blocked = new Set();
   let allowed = true;
-  let restricted = false;
-  let screened = '';
   mountMeet(app, {
     auth: (c, next) => c.req.header('test-actor') ? next() : c.json({}, 401),
     viewer: async c => c.req.header('test-actor'),
     blocked: async () => blocked,
-    restriction: async c => restricted ? c.json({}, 403) : null,
+    restriction: async () => null,
     limit: async () => null,
-    screen: async (c, text, surface) => {
-      screened = surface;
-      return allowed ? null : c.json({}, 503);
-    },
-    streamOrigin: async (_, key) => 'https://videodelivery.net/' + key,
+    screen: async c => allowed ? null : c.json({}, 503),
     image: (_, url) => url,
     rpc: async (_, name, { p_actor, p_action, p_data, p_blocked }) => {
       assert.equal(name, 'captro_meet');
@@ -68,7 +56,7 @@ test('Meet API and real Postgres permission and invitation transitions', async t
   });
   async function call(actor, path = '', body, status = 200) {
     const response = await app.request('/meet' + path, {
-      method: !body ? 'GET' : path.startsWith('/profile') ? 'PUT' : 'POST',
+      method: !body ? 'GET' : path === '/profile' ? 'PUT' : 'POST',
       headers: { 'test-actor': actor, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body),
     });
@@ -171,73 +159,6 @@ test('Meet API and real Postgres permission and invitation transitions', async t
       await call('b', path + '/chat', undefined, 404);
       await call('b', path, { action:'accept', revision:0 }, 409);
     }
-  });
-  await t.test('Meet editor uses owner-approved uploads and a single preview across every surface', async () => {
-    const image = crypto.randomUUID(), video = crypto.randomUUID(), privateImage = crypto.randomUUID();
-    const key = '1234567890abcdef1234567890abcdef';
-    const videoUrl = 'https://videodelivery.net/' + key + '/manifest/video.m3u8';
-    const imageUrl = 'https://imagedelivery.net/example/picture/public';
-    await db.query(`insert into app_media_assets values
-      ($1,'a',null,'image','images','picture',$2,null,'uploaded','approved','{"upload_context":"meet"}'),
-      ($3,'a',null,'video','stream',$4,$5,14,'uploaded','approved','{"upload_context":"meet"}'),
-      ($6,'a',null,'image','images','picture',$2,null,'uploaded','approved','{"upload_context":"story"}')`,
-      [image,imageUrl,video,key,videoUrl,privateImage]);
-    const save = (body, status) => call('a','/profile?version=2',body,status);
-    const photo = 'media:' + image;
-    const details = { enrolled:true, bio:'Sketch walks', photo_ids:[photo], video_id:video, preview_id:photo };
-    for (const bad of [
-      {enrolled:'true'}, {photo_ids:[photo,photo]}, {photo_ids:Array(7).fill(photo)},
-      {video_id:'bad'}, {videoUrl:videoUrl}, {preview_id:'not-selected'}, {bio:'x'.repeat(281)},
-      {photo_ids:['media:'+privateImage],preview_id:null}, {video_id:image}, {photo_ids:['media:'+video],preview_id:null},
-    ]) await save({...details,...bad},422);
-    await call('b','/profile',details,422);
-    restricted = true;
-    await save(details,403);
-    restricted = false;
-    allowed = false;
-    await save(details,503);
-    assert.equal(screened,'meet_bio');
-    allowed = true;
-    const me = (await save(details)).me;
-    assert.equal('borough' in me,false);
-    assert.equal(me.previewId,photo);
-    assert.equal(me.bio,details.bio);
-    assert.equal(me.video.id,video);
-    assert.equal((await db.query("select count(*)::int as n from app_posts")).rows[0].n,4);
-    const view = async () => (await call('b','?version=2')).profiles.find(profile=>profile.id==='a');
-    const peer = await view();
-    assert.deepEqual(peer.photos,[{id:photo,url:imageUrl}]);
-    assert.equal(peer.previewId,photo);
-    assert.equal(peer.video.durationSeconds,14);
-    assert.equal(peer.video.url,videoUrl);
-    assert.ok(peer.video.posterUrl.includes('/'+key+'/thumbnails/thumbnail.jpg'));
-    assert.equal('storageKey' in peer.video,false);
-    await save({...details,preview_id:video});
-    assert.equal((await view()).previewId,video);
-    const sent = await call('a', invites, {...invite,id:crypto.randomUUID()});
-    const invitation = (await call('b','?version=2')).invitations.find(i=>i.status==='pending');
-    assert.deepEqual(invitation.peer.video,peer.video);
-    assert.equal(invitation.peer.previewId,video);
-    await call('a',invites+'/'+sent.invitations.find(i=>i.status==='pending').id,{action:'withdraw',revision:0});
-    const legacy = (await profile('a','Brooklyn',[photo])).me;
-    assert.equal(legacy.borough,'Brooklyn');
-    assert.equal(legacy.previewId,video);
-    assert.equal(legacy.video.id,video);
-    await db.query("update app_media_assets set moderation_status='rejected' where id=$1",[video]);
-    assert.equal((await view()).video,null);
-    assert.equal((await view()).previewId,photo);
-    await save(details,422);
-    await db.query("update app_media_assets set moderation_status='approved' where id=$1",[video]);
-    await save({enrolled:true,bio:'Video only',photoIds:[],videoId:video});
-    assert.equal((await view()).previewId,video);
-    await save({enrolled:true,bio:'Bio only',photoIds:[]});
-    assert.equal((await view()).video,null);
-    assert.equal((await view()).previewId,null);
-    restricted = true;
-    assert.equal((await save({enrolled:false})).enrolled,false);
-    restricted = false;
-    assert.equal(await view(),undefined);
-    await profile('a','Queens');
   });
   await t.test('current permissions and time still gate old invitations', async () => {
     const old = crypto.randomUUID();

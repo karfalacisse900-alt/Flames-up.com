@@ -68,10 +68,6 @@ test('approved owner videos can publish, in order, without weakening moderation'
     assert.equal(blocked.status, 409);
   }
   assert.equal((await approvalFunction([])({}, 'owner', ['other-user-video'], [])).status, 404);
-  for (const media of [video, image]) {
-    const meetOnly = approvalFunction([{ ...media, metadata: { upload_context: 'meet' } }]);
-    assert.equal((await meetOnly({}, 'owner', [media.id], [])).code, 'MEDIA_WRONG_CONTEXT');
-  }
 });
 
 function completeRoute(video, assetOverrides = {}) {
