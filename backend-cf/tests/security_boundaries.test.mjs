@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { PGlite } from '@electric-sql/pglite';
-import { chatOperationID, persistChatOperation, sameChatOperation } from '../src/chat-idempotency.ts';
+import { chatOperationID, persistChatOperation, sameChatOperation, interestAttachment, interestMessagePayload } from '../src/chat-idempotency.ts';
 import { compositionCharacterCount } from '../src/creation-intent.ts';
 import { teaInterestTarget, TeaUnavailable, TeaInputError } from '../src/tea.ts';
 
@@ -234,8 +234,9 @@ test('Interested reuses private DM gates, sends the edited message once, and nev
     post_id:'p', creator_id:'user-auth', status:'active', visibility:'public', audience:'anyone',
     payment_model:'paid', expires_at:'2098-01-01T00:00:00Z'};
   const owner = {id:'creator',supabase_user_id:'user-auth',is_private:false};
-  const post = {id:'p', app_user_id:owner.id, user_id:owner.supabase_user_id, status:'active', visibility:'public'};
-  const blocked = new Set(), stored = new Map(), notices = [], tasks = [];
+  const post = {id:'p', legacy_post_id:'original-post', title:'Original title', app_user_id:owner.id, user_id:owner.supabase_user_id, status:'active', visibility:'public'};
+  const blocked = new Set(), stored = new Map(), notices = new Map(), tasks = [], pushes = [];
+  let messageFailure = false, noticeFailure = false, loseInsertResponse = false;
   let restricted = false, rateLimited = false, peerBlocked = false, crossEndTime = false;
   const body = {source:'activity',id:listing.id,message:'Can I bring my friend?',client_request_id:'req-1'};
   const deps = {
@@ -247,8 +248,9 @@ test('Interested reuses private DM gates, sends the edited message once, and nev
     access: async() => ({owners:new Map([[listing.creator_id,owner]]),posts:new Map([[post.id,post]]),blocked}),
     isActiveUser: () => true,
   };
-  const send = run([fn('rejectUnknownFields'),fn('sendDirectMessage'),handler('post','/tea/interest')].join('\n'), {
-    chatOperationID, sameChatOperation, persistChatOperation, compositionCharacterCount,
+  const send = run([fn('rejectUnknownFields'),fn('sendDirectMessage'),fn('insertNotificationOnce'),
+    fn('scrubLogMetadata'),fn('safeNotificationData'),handler('post','/tea/interest')].join('\n'), {
+    chatOperationID, sameChatOperation, persistChatOperation, compositionCharacterCount, interestAttachment,
     teaInterestTarget, TeaUnavailable, TeaInputError, teaDependencies:()=>deps,
     Date: class extends Date {
       static now() { return crossEndTime ? Date.parse(listing.expires_at) : Date.now(); }
@@ -260,20 +262,35 @@ test('Interested reuses private DM gates, sends the edited message once, and nev
       assert.equal(sender,'reader'); assert.equal(recipient,'creator'); return peerBlocked?{status:403}:null;
     },
     safeMediaReference:()=>'', normalizedMediaReferenceForStorage:()=>'', messageMediaOwnedBy:()=>true,
+    supabasePrimaryConfigured:()=>true, preferredNotificationLanguage:async()=> 'en',
+    localizedNotificationCopy:(_,__,title,body)=>({title,body}),
     supabaseAdminQueryRows:async(_,table,query)=>{
-      assert.equal(table,'app_messages');
       assert.ok(!JSON.stringify(query).includes(body.message));
+      if (table==='app_notifications') {
+        const row=notices.get(query.filters.id.slice(3));
+        return row&&query.filters.user_id==='eq.'+row.user_id&&query.filters.reference_id==='eq.'+row.reference_id?[row]:[];
+      }
+      assert.equal(table,'app_messages');
       if (!query.filters.id) return [...stored.values()];
       return [stored.get(query.filters.id.slice(3))].filter(Boolean);
     },
     supabaseAdminInsertRows:async(_,table,[row])=>{
+      if (table==='app_notifications') {
+        if (noticeFailure) throw Error('notification unavailable');
+        if (notices.has(row.id)) throw Error('duplicate');
+        notices.set(row.id,row);
+        return [row];
+      }
       assert.equal(table,'app_messages');
-      assert.equal(stored.has(row.id),false);
+      if (messageFailure) return [];
+      if (stored.has(row.id)) throw Error('duplicate');
       stored.set(row.id,row);
+      if (loseInsertResponse) throw Error('message response lost');
+      return [row];
     },
     now:()=>new Date().toISOString(), setSupabasePrimaryTyping:async()=>{}, logSecurityEvent:async()=>{},
     runBackgroundTask:(_,name,task)=>tasks.push(task()), supabaseUserByAnyId:async()=>({username:'Reader'}),
-    insertNotificationOnce:async(_,data)=>notices.push(data),
+    sendAlertPushForNotification:async(_,data)=>{pushes.push(data);return 'sent';},
   });
   const request = (patch = {}) => send({ req:{json:async()=>({...body,...patch})},
     json:(data,status=200)=>({status,data}), header:(key,value)=>assert.match(value,/no-store/) });
@@ -286,19 +303,57 @@ test('Interested reuses private DM gates, sends the edited message once, and nev
   assert.equal((await request()).status,404);
   assert.equal(stored.size,0);
   crossEndTime=false;
-  const result = await request();
-  assert.equal(result.status,200);
+  messageFailure=true;
+  assert.equal((await request()).status,503);
+  assert.equal(notices.size,0);
+  assert.equal(stored.size,0);
+  messageFailure=false;
+  noticeFailure=true;
+  loseInsertResponse=true;
+  assert.equal((await request()).status,503);
+  assert.equal(stored.size,1);
+  assert.equal(notices.size,0);
+  loseInsertResponse=false;
+  noticeFailure=false;
+  // Retry after a lost commit and an interrupted notification. Concurrent
+  // clients must reconcile to exactly one in-app alert, even after a rename.
+  post.title='New title';
+  const attempts=await Promise.all(Array.from({length:5},()=>request()));
+  const [result] = attempts;
+  assert.ok(attempts.every(response=>response.status===200&&response.data.message_id===result.data.message_id));
   assert.equal(result.data.sent,true);
   assert.equal(result.data.receiver_id,owner.id);
   assert.equal((await request()).data.message_id,result.data.message_id);
   assert.equal((await request({message:'Edited after send'})).status,409);
+  post.title='Original title';
   assert.equal((await request({client_request_id:'req-2'})).status,429);
   await Promise.all(tasks);
-  assert.equal(notices.length,1);
-  assert.equal(notices[0].userId,owner.id);
-  assert.ok(!JSON.stringify(notices).includes(body.message));
+  assert.equal(notices.size,1);
+  const [notice]=notices.values();
+  assert.equal(notice.user_id,owner.id);
+  assert.equal(notice.reference_id,result.data.message_id);
+  assert.equal(notice.data.sender_id,'reader');
+  assert.equal(notice.data.conversation_id,'reader');
+  assert.equal(notice.data.message_id,result.data.message_id);
+  assert.equal(notice.is_read,false);
+  assert.equal(pushes.length,1);
+  assert.ok(!JSON.stringify([notice,pushes]).includes(body.message));
+  assert.ok(!JSON.stringify([notice,pushes]).includes('Original title'));
   const saved=stored.get(result.data.message_id);
-  assert.equal(saved.body,'Re: '+listing.title+'\n'+body.message);
+  assert.equal(saved.body,'Re: Original title\nhttps://captro.app/post/original-post\n'+body.message);
+  const legacy = run(fn('supabaseMessageToLegacy'), {parseJsonObject:v=>v,safeMediaReference:clean,interestMessagePayload}, 'supabaseMessageToLegacy');
+  assert.deepEqual(legacy(saved).interest, {post_id:post.legacy_post_id,title:post.title,
+    url:'https://captro.app/post/original-post',message:body.message});
+  assert.equal(legacy({...saved,media:{}}).interest,undefined,'typing the same body in a regular DM cannot forge the attachment');
+  assert.equal(legacy({...saved,media:{interest:{...saved.media.interest,url:'https://example.invalid'}}}).interest,undefined);
+  assert.equal(saved.is_read,false);
+  notice.is_read=true;
+  saved.is_read=true;
+  await request();
+  assert.equal(notices.size,1);
+  assert.equal(stored.size,1);
+  assert.equal([...notices.values()][0].is_read,true);
+  assert.equal(stored.get(saved.id).is_read,true);
   assert.equal(saved.sender_id,'reader');
   assert.equal(saved.receiver_id,owner.id);
   assert.equal(saved.media_url,null);

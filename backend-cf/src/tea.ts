@@ -190,7 +190,10 @@ export async function teaInterestTarget(deps: Dependencies, viewer: string, sour
   const schedule = listingSchedule(source === 'post' && 'schedule' in visible ? visible.schedule : row);
   const deadline = Math.min(...[schedule.expiresAt, visible.kind === 'club' ? null : schedule.endsAt]
     .filter(Boolean).map(value => Date.parse(value)).filter(Number.isFinite));
-  return { id: row.id as string, creatorID: owner.id as string, title: visible.name as string, deadline };
+  // This is the post behind the listing. A commerce ID cannot open /posts/:postId.
+  const postID = /^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,119}$/.test(post.legacy_post_id || '') ? post.legacy_post_id : post.id;
+  const title = typeof post.title === 'string' && post.title.trim() ? post.title : visible.name;
+  return { id: row.id as string, creatorID: owner.id as string, postID: postID as string, title, deadline };
 }
 
 // One bounded lookup per Note page; never infer a borough from a profile/city.

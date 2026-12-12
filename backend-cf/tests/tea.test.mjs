@@ -93,6 +93,7 @@ test('private interest resolves only a live public listing, its real creator and
     const target = await resolve(n);
     assert.equal(target.creatorID, 'user-' + n);
     assert.equal(target.title, activity.title);
+    assert.equal(target.postID, 'post-' + n, 'commerce links to the underlying public post');
     await assert.rejects(resolve(n,target.creatorID),TeaUnavailable);
     await assert.rejects(resolve(n,activity.creator_id),TeaUnavailable);
   }
@@ -121,6 +122,7 @@ test('private interest resolves only a live public listing, its real creator and
   for (const key of [legacy.id,legacy.legacy_post_id]) {
     const target = await teaInterestTarget(f.deps,viewer,'post',key,now);
     assert.equal(target.id,legacy.id);
+    assert.equal(target.postID,legacy.legacy_post_id);
     assert.equal(target.creatorID,'user-1');
   }
   legacy.post_type = 'general';
