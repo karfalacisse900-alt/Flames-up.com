@@ -17,7 +17,7 @@ jobs:
   notes:
     runs-on: ubuntu-latest
     environment: captro-payments-live
-    timeout-minutes: 15
+    timeout-minutes: 26
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,13 +35,40 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: node backend-cf/scripts/notes-release.mjs
-      - name: Verify real Notes publishing with disposable staging accounts
-        working-directory: backend-cf
+      - name: Read the deployed schema without copying any production data
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          supabase db dump --project-ref "$SUPABASE_PROJECT_REF" --schema public,private --file "$RUNNER_TEMP/captro-schema.sql"
+      - name: Stage the candidate schema on an isolated runner
+        run: |
+          set -euo pipefail
+          db="$RUNNER_TEMP/captro-sandbox"
+          mkdir "$db"
+          supabase init --workdir "$db"
+          mkdir -p "$db/supabase/migrations"
+          schema="$RUNNER_TEMP/captro-schema.sql"
+          grep -q app_tea_conversations "$schema"
+          if grep -Eq '^(COPY |INSERT INTO )' "$schema"; then exit 1; fi
+          cp "$schema" "$db/supabase/migrations/20261212000000_public_schema.sql"
+          if ! grep -q 'captro_check_listing_deadline' "$schema"; then
+            cp supabase/migrations/20261212155605_captro_meetup_listing_lifecycle.sql "$db/supabase/migrations/"
+          fi
+          if ! grep -q 'app_meet_invitations' "$schema"; then
+            cp supabase/migrations/20261212160401_captro_meet_rooms.sql "$db/supabase/migrations/"
+          fi
+          supabase start --workdir "$RUNNER_TEMP/captro-sandbox" --exclude studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,mailpit > "$RUNNER_TEMP/supabase-start.log" 2>&1 || {
+            grep -E 'ERROR:|failed|unhealthy' "$RUNNER_TEMP/supabase-start.log" | head -n 10
+            exit 1
+          }
+          supabase status --workdir "$RUNNER_TEMP/captro-sandbox" -o json > "$RUNNER_TEMP/supabase-status.json"
+      - name: Verify Notes publishing and Meet with disposable staging accounts
+        working-directory: backend-cf
+        env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/staging-launch-security.mjs --notes-publishing
+        run: node scripts/staging-launch-security.mjs --notes-publishing --isolated-meet
       - name: Compile candidate
         working-directory: backend-cf
         run: npx wrangler deploy --env production --dry-run --outdir "$RUNNER_TEMP/notes-build" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'

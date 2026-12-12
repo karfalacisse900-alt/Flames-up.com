@@ -4,7 +4,13 @@ import {resolve,join} from 'node:path';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
-const ref='ylytxuvabfsqmaimdbte',base=`https://${ref}.supabase.co`,api='http://127.0.0.1:8788/api';
+const isolated=process.argv.includes('--isolated-meet');
+const local=isolated?JSON.parse(await readFile(join(process.env.RUNNER_TEMP,'supabase-status.json'),'utf8')):null;
+if(isolated){
+ assert.ok(process.argv.includes('--notes-publishing'));
+ assert.match(local.API_URL,/^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
+}
+const ref='ylytxuvabfsqmaimdbte',base=isolated?local.API_URL:`https://${ref}.supabase.co`,api='http://127.0.0.1:8788/api';
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 const evidence=[],users=[];let worker,service,anon;
 async function req(url,init={},statuses=[200]) {
@@ -38,7 +44,9 @@ try {
  await sql(await readFile(new URL('../../supabase/migrations/20261121172516_tea_report_and_block_safety.sql',import.meta.url),'utf8'));
  await sql(await readFile(new URL('../../supabase/migrations/20261121190047_club_block_read_boundary.sql',import.meta.url),'utf8'));
  }
+ if(isolated){ service=local.SERVICE_ROLE_KEY;anon=local.ANON_KEY; } else {
  const keys=await management('api-keys');service=keys.find(k=>k.name==='service_role')?.api_key;anon=keys.find(k=>k.name==='anon')?.api_key;
+ }
  assert.ok(service&&anon,'Staging legacy API keys required');
  const dir=join(process.env.RUNNER_TEMP,'captro-staging-worker');await mkdir(dir,{recursive:true});
  const config={name:'captro-staging-security',main:resolve('src/index.ts'),compatibility_date:'2024-12-01',compatibility_flags:['nodejs_compat'],
@@ -71,6 +79,26 @@ try {
    assert.equal(rows.length,1);
    const updated=await call('/tea/conversations/'+created.id,owner.token,'PUT',{title:'Updated staging draft',body:payload.body,links:payload.links,version:created.version});
    assert.equal(updated.title,'Updated staging draft');
+  });
+  if(isolated) await check('two real sessions opt in and require consent for Meet chat',async()=>{
+   await call('/meet',null,'GET',undefined,[401]);
+   const optIn=(user,borough)=>call('/meet/profile',user.token,'PUT',{borough,photoIds:[]});
+   const a=await optIn(owner,'Brooklyn');
+   const b=await optIn(reader,'Queens');
+   assert.ok(b.profiles.some(profile=>profile.id===a.me.id));
+   const id=randomUUID();
+   const invitation={id,recipientId:b.me.id,activity:'Sketch walk',place:'New York Public Library',
+    address:'476 Fifth Avenue, New York, NY 10018',startsAt:new Date(Date.now()+86400000).toISOString()};
+   const path='/meet/invitations';
+   await call(path,owner.token,'POST',{...invitation,address:'NYC'},[400,422]);
+   await call(path,owner.token,'POST',invitation);
+   const pending=(await call('/meet',reader.token)).invitations.find(item=>item.id===id);
+   assert.equal(pending.status,'pending');
+   await call(path+'/'+id+'/chat',owner.token,'GET',undefined,[404]);
+   await call(path+'/'+id,reader.token,'POST',{action:'accept',revision:pending.revision});
+   await call(path+'/'+id+'/chat',owner.token);
+   await optIn(reader,null);
+   assert.equal((await call('/meet',owner.token)).profiles.length,0);
   });
   return;
  }
