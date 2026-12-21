@@ -208,6 +208,53 @@ try {
     assert.ok(rows.some(row=>row.id===response.id&&row.content==='Yes, see you there.'&&!row.interest));
    }
    console.log('PASS creator reply visible on both accounts in the existing thread');
+   const area={city:'Bronx',region:'NY',lat:40.813,lng:-73.922};
+   const discover=(kind='all',area=null)=>call('/tea/discovery',reader.token,'POST',{kind,area});
+   const openCall={post_type:'open_call',notes_origin:true,title:'Library poster illustrator',content:'Help illustrate a neighborhood poster.',
+    client_request_id:randomUUID(),visibility:'public',place_provider:'apple_mapkit',place_provider_id:'test-mott-haven',
+    place_name:'Mott Haven',place_city:'Bronx',place_region:'NY',place_neighborhood:'Mott Haven',place_lat:40.81,place_lng:-73.92,
+    open_call:{role:'Illustrator',spots:1,deadline:ends,paid:false,time_zone:'America/New_York'}};
+   const createdCall=await publish(openCall);
+   assert.ok(createdCall.id);
+   assert.equal((await publish(openCall)).id,createdCall.id);
+   const active=await discover();
+   assert.ok(active.items.some(r=>r.listing?.name===club.title));
+   assert.ok(active.items.some(r=>r.listing?.name===meetup.title));
+   assert.equal(active.items.filter(r=>r.listing?.kind==='open_call').length,1);
+   assert.ok(!active.items.some(r=>r.listing?.name===deal.title));
+   const nearby=await discover('open_call',area);
+   assert.equal(nearby.items.length,1);
+   assert.equal(nearby.items[0].cityFallback,false);
+   assert.equal(nearby.items[0].listing.name,openCall.title);
+   assert.doesNotMatch(JSON.stringify(nearby),/"(lat|lng|rank|latitude|longitude)"/);
+   const target=nearby.items[0].listing.destination;
+   const path='/tea/calls/'+target.id;
+   await call(path,reader.token,'PUT',{spots:0},[404]);
+   const note={...target,open_call:true,message:'I draw neighborhood scenes.',client_request_id:randomUUID()};
+   const sent=await send(note);
+   assert.ok(sent.sent&&sent.message_id&&sent.receiver_id===owner.id);
+   assert.equal((await send(note)).message_id,sent.message_id);
+   const notice=(await call('/notifications',owner.token)).filter(row=>row.data?.message_id===sent.message_id);
+   assert.equal(notice.length,1);
+   assert.equal(notice[0].data.conversation_id,reader.id);
+   assert.equal((await call(path,reader.token)).item.call.spots,1);
+   assert.equal((await call(path,owner.token,'PUT',{spots:0})).item.status,'filled');
+   assert.equal((await discover('open_call',area)).items.length,0);
+   await send({...note,client_request_id:randomUUID()},[404]);
+   assert.equal((await send(note)).message_id,sent.message_id);
+   for(const rows of [await call('/messages/'+owner.id,reader.token),await call('/messages/'+reader.id,owner.token)]){
+    assert.equal(rows.filter(r=>r.id===sent.message_id&&r.interest?.title===openCall.title).length,1);
+   }
+   const second=await publish({...openCall,title:'Second illustration',client_request_id:randomUUID()});
+   const other=(await discover('open_call')).items[0].listing;
+   assert.equal(other.name,'Second illustration');
+   const expiredCall=await req(base+'/rest/v1/app_posts?id=eq.'+other.destination.id+'&app_user_id=eq.'+owner.id,{method:'PATCH',headers:admin(),
+    body:JSON.stringify({notes_call:{...other.call,deadline:new Date(Date.now()-60000).toISOString()}})});
+   assert.equal(expiredCall.length,1);
+   assert.equal((await call('/tea/calls/'+second.id,reader.token)).item.status,'expired');
+   await send({...note,id:other.destination.id,client_request_id:randomUUID()},[404]);
+   assert.equal((await discover('open_call')).items.length,0);
+   console.log('PASS real Open Call create, local discovery, retry, notification and both inboxes, owner-only closing, expiry');
   });
   return;
  }

@@ -61,12 +61,15 @@ jobs:
           if ! grep -q 'app_meet_invitations' "$schema"; then
             cp supabase/migrations/20261212164337_captro_meet_rooms.sql "$db/supabase/migrations/"
           fi
+          if ! grep -q 'FUNCTION public.captro_notes_discovery(' "$schema"; then
+            cp supabase/migrations/20261221025229_notes_open_calls_nearby.sql "$db/supabase/migrations/"
+          fi
           supabase start --workdir "$RUNNER_TEMP/captro-sandbox" --exclude studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,mailpit > "$RUNNER_TEMP/supabase-start.log" 2>&1 || {
             grep -E 'ERROR:|failed|unhealthy' "$RUNNER_TEMP/supabase-start.log" | head -n 10
             exit 1
           }
           supabase status --workdir "$RUNNER_TEMP/captro-sandbox" -o json > "$RUNNER_TEMP/supabase-status.json"
-      - name: Verify Notes, private interest replies and existing Meet with disposable staging accounts
+      - name: Verify Open Calls, Nearby, private replies and old links with two isolated sessions
         working-directory: backend-cf
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -85,6 +88,6 @@ jobs:
           test -n "$EXPECTED_VERSION"
           node backend-cf/scripts/notes-release.mjs
           cd backend-cf
-          npx wrangler deploy --env production --keep-vars --message "Public activity creation and private interest replies $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
+          npx wrangler deploy --env production --keep-vars --message "Notes Open Calls, Nearby and private interest replies $GITHUB_SHA" --define 'CAPTRO_RELIABILITY_RELEASE_MODE:"ready"'
           cd ..
           node backend-cf/scripts/notes-release.mjs --after

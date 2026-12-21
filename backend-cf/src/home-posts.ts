@@ -1,6 +1,6 @@
 // Content identity, never caption/category keywords or whether a cover loaded.
 export const activityPostTypes = [
-  'club', 'group', 'event', 'meetup', 'party', 'concert', 'show', 'ticket', 'access_pass',
+  'club', 'group', 'open_call', 'event', 'meetup', 'party', 'concert', 'show', 'ticket', 'access_pass',
   'deal', 'offer', 'local_offer', 'booking', 'reservation', 'activity', 'listing',
   'business', 'place', 'guide', 'travel', 'receipt', 'invoice', 'document', 'collection',
 ] as const;

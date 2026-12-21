@@ -19,7 +19,7 @@ export function publicListingCreation(postType: string, commerce: any) {
     const declared = commerce?.contentType ?? commerce?.content_type;
     if (typeof declared === 'string') types.push(declared.trim().toLowerCase());
   }
-  return types.some(type => gatherings.has(type) || ['club', 'group', 'deal', 'offer', 'local_offer'].includes(type));
+  return types.some(type => gatherings.has(type) || ['club', 'open_call', 'group', 'deal', 'offer', 'local_offer'].includes(type));
 }
 
 export function publicListingAudience(input: any) {
@@ -63,6 +63,11 @@ export function listingSchedule(row: any) {
 // A missing deadline is not a license to show a listing forever, nor is the
 // start of an old gathering a reliable substitute for its end.
 export function listingState(type: string, value: any, now = Date.now()) {
+  if (type === 'open_call') {
+    if (value?.spots === 0) return 'filled';
+    const deadline = listingInstant(value?.deadline);
+    return !Number.isFinite(deadline) ? 'incomplete' : deadline <= now ? 'expired' : 'active';
+  }
   const meetup = gatherings.has(type);
   if (!meetup && !offers.has(type)) return 'active';
   const data = listingSchedule(value);
@@ -123,5 +128,5 @@ export function discoverableListing(post: any, now = Date.now()) {
   const listing = post.commerce ?? post.detail?.commerce;
   const type = listing?.contentType ?? post.post_type;
   if (listing && !['active', 'sold_out'].includes(listing.status)) return false;
-  return listingState(type, listing ?? post.detail?.event, now) === 'active';
+  return listingState(type, type === 'open_call' ? post.notes_call : listing ?? post.detail?.event, now) === 'active';
 }

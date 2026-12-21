@@ -5,8 +5,13 @@ const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const paths=['backend-cf/src','backend-cf/wrangler.toml','backend-cf/package.json','backend-cf/package-lock.json'];
 assert.deepEqual(git('diff','--name-only',baseline,'HEAD','--',...paths).split('\n'),[
   'backend-cf/src/chat-idempotency.ts',
+  'backend-cf/src/feed-pagination.ts',
+  'backend-cf/src/home-posts.ts',
   'backend-cf/src/index.ts',
   'backend-cf/src/listing-lifecycle.ts',
+  'backend-cf/src/notes-discovery.ts',
+  'backend-cf/src/retired-posting.ts',
+  'backend-cf/src/tea-conversations.ts',
   'backend-cf/src/tea.ts',
 ]);
 const base=`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/flames-up-api`;
@@ -20,4 +25,4 @@ const source=message.match(/[a-f0-9]{40}$/)?.[0];assert.ok(source,'Deployed sour
 if(process.argv.includes('--after'))assert.equal(source,process.env.GITHUB_SHA);
 else assert.equal(git('diff','--name-only',source,baseline,'--',...paths),'','Production differs from reviewed baseline');
 if(process.env.EXPECTED_VERSION && !process.argv.includes('--after'))assert.equal(version,process.env.EXPECTED_VERSION);
-console.log(JSON.stringify({version,source,scope:'Public activity creation and private interest replies'}));
+console.log(JSON.stringify({version,source,scope:'Notes Open Calls, Nearby and private interest replies'}));

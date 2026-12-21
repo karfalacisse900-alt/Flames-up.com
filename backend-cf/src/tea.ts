@@ -1,5 +1,5 @@
 import { commerceAvailability } from './commerce.ts';
-import { listingSchedule, listingState, listingType } from './listing-lifecycle.ts';
+import { listingInstant, listingSchedule, listingState, listingType } from './listing-lifecycle.ts';
 import { decimalProviderUnits } from './currency.ts';
 import { FeedCursorError, readFeedCursor, writeFeedCursor, type FeedCursor } from './feed-pagination.ts';
 
@@ -198,23 +198,45 @@ export async function teaInterestTarget(deps: Dependencies, viewer: string, sour
 
 // One bounded lookup per Note page; never infer a borough from a profile/city.
 // Ended public listings may be described, but cannot be activated from a Note.
-export async function teaNoteListings(deps: Dependencies, ids: string[], now = Date.now()) {
+export function openCallEntry(p: any, owner: any, now = Date.now()) {
+  const call = p.notes_call;
+  const status = !call.spots ? 'filled' : listingInstant(call.deadline)>now ? 'active' : 'expired';
+  return { id:'post:'+p.id, kind:'open_call', name:p.title, summary:p.content, color:'lilac', icon:'people',
+    timestamp:p.created_at, status, creatorID:owner.id, creatorName:owner.full_name || owner.username,
+    creatorPhoto:owner.avatar_url || null, destination:{source:'post',id:p.id}, expiresAt:call.deadline,
+    locationName:p.metadata?.place?.name || null, address:p.metadata?.place?.formatted_address || null,
+    timeZone:call.timeZone, call };
+}
+
+export async function teaNoteListings(deps: Dependencies, ids: string[], now = Date.now(), discovery = false) {
   const unique = [...new Set(ids)].filter(id => uuid.test(id.replace(/^post:/,'')));
   if (!unique.length) return new Map<string, {state: string; entry?: any}>();
   if (unique.length > 21) throw new TeaInputError();
   const candidates: Candidate[] = (await Promise.all((['activity','post'] as const).map(async source => {
     const selected = unique.filter(id => id.startsWith('post:') === (source === 'post')).map(id => id.replace(/^post:/,''));
     if (!selected.length) return [];
-    const rows = await deps.query(tableBySource[source], {select: source === 'post' ? postListing : listing,
+    const rows = await deps.query(tableBySource[source], {select: source === 'post' ? postListing + (discovery ? ',notes_call,editor_data' : '') : listing,
       filters: {id: 'in.(' + selected.join(',') + ')'}, limit: selected.length});
     return rows.map(row => ({source,row,timestamp:row.created_at}));
   }))).flat();
   const access = await loadAccess(candidates, deps);
   const result = new Map<string, {state: string; entry?: any}>(unique.map(id => [id, {state: 'unavailable'}]));
   for (const candidate of candidates) {
+    const {row,source}=candidate;
+    const owner=access.owners.get(source==='post' ? row.app_user_id : row.creator_id);
+    if (discovery && source==='post' && row.post_type==='open_call') {
+      if (!owner || !row.notes_call || owner.is_private!==false || !deps.isActiveUser(owner)
+          || owner.supabase_user_id!==row.user_id || access.blocked.has(owner.id) || access.blocked.has(owner.supabase_user_id)
+          || row.status!=='active' || row.visibility!=='public' || row.metadata?.removed_at || row.metadata?.discover_blocked_at
+          || (row.metadata?.moderation_status ?? 'approved')!=='approved' || (row.editor_data?.moderation?.status ?? 'approved')!=='approved') continue;
+      const entry=openCallEntry(row,owner,now);
+      if (entry.status==='active') result.set('post:'+row.id,{state:'active',entry});
+      continue;
+    }
     const visible = eligibility(candidate, access, deps, scope({}), now, true);
     if (visible) result.set((candidate.source === 'post' ? 'post:' : '') + candidate.row.id, {state: ['expired','ended'].includes(visible.status) ? 'ended' : 'active',
-      entry: item(candidate, visible)});
+      entry: {...item(candidate,visible), ...(discovery ? {creatorID:owner?.id, creatorName:owner?.full_name || owner?.username,
+        creatorPhoto:owner?.avatar_url, summary:row.description || row.content || access.posts.get(row.post_id)?.content} : {})}});
   }
   return result;
 }

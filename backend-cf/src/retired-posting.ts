@@ -1,5 +1,5 @@
 // Prospective validation only. Stored posts/votes/recordings remain unchanged.
-const structured = new Set(['club', 'event', 'meetup', 'deal', 'offer', 'local_offer',
+const structured = new Set(['club', 'open_call', 'event', 'meetup', 'deal', 'offer', 'local_offer',
   'group', 'ticket', 'booking', 'party', 'place', 'guide', 'travel', 'receipt', 'invoice']);
 
 /** Retire new actions without removing authorized historical reads/deletion. */
