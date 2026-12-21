@@ -64,7 +64,7 @@ async function activeReviews(request) {
   const reviews = [];
   for (const r of await all(request, path)) {
     const items = await all(request, query('reviewSubmissions/' + r.id + '/items', { include: 'appStoreVersion', limit: '200' }));
-    reviews.push({ id: r.id, state: r.attributes.state,
+    reviews.push({ id: r.id, state: r.attributes.state, submittedDate: r.attributes.submittedDate ?? null,
       items: items.filter(i => i.attributes?.state !== 'REMOVED').map(i => ({
         id: i.id, state: i.attributes?.state, version: i.relationships?.appStoreVersion?.data?.id ?? null,
       })) });
@@ -125,7 +125,8 @@ export async function inspect(request, build, sdkBuild) {
   const reviewer = { contact: ['contactFirstName', 'contactLastName', 'contactPhone', 'contactEmail'].every(k => present(review[k])),
     demoRequired: review.demoAccountRequired, demoProvided: present(review.demoAccountName) && present(review.demoAccountPassword) };
   if (!reviewer.contact || (reviewer.demoRequired && !reviewer.demoProvided)) blockers.push('Reviewer contact or required demo credentials are missing.');
-  return { state: version.attributes.appStoreState, releaseType: version.attributes.releaseType, version: versionString, selected,
+  return { state: version.attributes.appStoreState, releaseType: version.attributes.releaseType,
+    earliestReleaseDate: version.attributes.earliestReleaseDate ?? null, version: versionString, selected,
     build, candidateID: candidate?.id, audience: candidate?.attributes.buildAudienceType, sdk, delivery: upload?.state,
     metadata, screens, reviewer, submissions, blockers };
 }
@@ -146,11 +147,11 @@ export async function submit(request, build, sdkBuild, { selectOnly = false, rep
   report(JSON.stringify(state));
   if (state.blockers.length) throw Error(state.blockers.join(' '));
   if (replaceWaiting) checkReplacement(state);
-  const releaseType = state.releaseType;
+  const { releaseType, earliestReleaseDate } = state;
   const reread = async () => {
     state = await inspect(request, build, sdkBuild);
     if (replaceWaiting) checkReplacement(state);
-    if (state.releaseType !== releaseType || state.blockers.length) throw Error('Release or candidate details changed during submission');
+    if (state.releaseType !== releaseType || state.earliestReleaseDate !== earliestReleaseDate || state.blockers.length) throw Error('Release or candidate details changed during submission');
   };
   if (state.submissions.length > 1) throw Error('Multiple active iOS reviews.');
   let review = state.submissions[0];
