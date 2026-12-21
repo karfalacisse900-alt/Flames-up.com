@@ -12,7 +12,8 @@ export function interestAttachment(postID: string, title: string) {
   return { post_id: postID, title, url: 'https://captro.app/post/' + postID };
 }
 
-export function interestMessagePayload(row: any) {
+export function interestMessagePayload(row: any):
+  (ReturnType<typeof interestAttachment> & {message:string; sample_id?:string}) | undefined {
   const reference = row?.media?.interest;
   if (!reference || row.group_id || typeof reference.post_id !== 'string' || typeof reference.title !== 'string'
       || typeof row.body !== 'string') return undefined;
@@ -20,7 +21,13 @@ export function interestMessagePayload(row: any) {
     const expected = interestAttachment(reference.post_id, reference.title);
     const prefix = 'Re: ' + expected.title + '\n' + expected.url + '\n';
     if (reference.url !== expected.url || !row.body.startsWith(prefix) || row.body.length <= prefix.length) return undefined;
-    return { ...expected, message: row.body.slice(prefix.length) as string };
+    const message = row.body.slice(prefix.length) as string;
+    if (reference.call_id && typeof reference.sample_id === 'string') {
+      const suffix = '\nWork sample: ' + interestAttachment(reference.sample_id,'Work sample').url;
+      if (!message.endsWith(suffix)) return undefined;
+      return { ...expected, message: message.slice(0,-suffix.length), sample_id: reference.sample_id };
+    }
+    return { ...expected, message };
   } catch {
     return undefined;
   }
@@ -35,7 +42,7 @@ export function sameChatOperation(existing: any, intended: any) {
     // Reconcile only the same listing and same authored note, never rewrite it.
     const saved = interestMessagePayload(existing);
     const request = interestMessagePayload(intended);
-    if (!saved || !request || saved.post_id !== request.post_id || saved.message !== request.message) {
+    if (!saved || !request || saved.post_id !== request.post_id || saved.message !== request.message || saved.sample_id !== request.sample_id) {
       throw Error('CHAT_REQUEST_ID_CONFLICT');
     }
   } else if ((existing.body ?? null) !== (intended.body ?? null)) throw Error('CHAT_REQUEST_ID_CONFLICT');

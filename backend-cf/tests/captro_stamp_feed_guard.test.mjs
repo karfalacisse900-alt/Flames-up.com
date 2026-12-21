@@ -351,10 +351,13 @@ test('composer reuses structured forms while Tea owns the eligible activity choi
   assert.match(composer, /postType: selectedStampKind\.backendPostType/);
   assert.doesNotMatch(composer, /More ways to create|stampChoiceRows/);
   const tea = readIOS('Screens/CaptroTeaView.swift');
-  assert.match(tea, /activityChoices = \[\.club, \.deal, \.meetup\]\.filter/);
+  assert.match(tea, /activityChoices = \[\.club, \.meetup\]\.filter/);
+  assert.match(tea, /structuredTypes\.contains\("open_call"\)/);
+  assert.doesNotMatch(tea, /Post a Deal|Create a Deal/);
+  assert.doesNotMatch(tea.slice(tea.indexOf('struct CaptroTeaRow:'),tea.indexOf('struct TeaIcon:')), /CaptroInterestButton/);
   assert.match(tea, /ForEach\(CaptroNotesFilter\.tabs/);
   assert.doesNotMatch(tea, /CaptroMeetView|"Meet"/);
-  assert.match(readIOS('Models/CaptroNotesFilter.swift'), /tabs: \[Self\] = \[\.all, \.clubs\]/);
+  assert.match(readIOS('Models/CaptroNotesFilter.swift'), /tabs: \[Self\] = \[\.all, \.clubs, \.openCalls, \.meetups\]/);
   assert.doesNotMatch(mediaUpload, /case meet\b|\.meet\b/);
   assert.doesNotMatch(tea, /"Events"|"Create an Event"/);
   assert.match(composer, /creationCapabilities\?\.structuredTypes\.contains/);

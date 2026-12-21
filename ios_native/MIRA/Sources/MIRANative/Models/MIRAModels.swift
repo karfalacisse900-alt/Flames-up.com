@@ -1672,6 +1672,8 @@ public struct CreatePostBody: Encodable {
   public let placeId: String?
   public let placeName: String?
   public let placeProvider: String?
+  public let notesOrigin: Bool?
+  public let placeNeighborhood: String?
   public let placeProviderId: String?
   public let placeFormattedAddress: String?
   public let placeCategory: String?
@@ -1725,6 +1727,8 @@ public struct CreatePostBody: Encodable {
     placeId: String? = nil,
     placeName: String? = nil,
     placeProvider: String? = nil,
+    notesOrigin: Bool? = nil,
+    placeNeighborhood: String? = nil,
     placeProviderId: String? = nil,
     placeFormattedAddress: String? = nil,
     placeCategory: String? = nil,
@@ -1777,6 +1781,8 @@ public struct CreatePostBody: Encodable {
     self.placeId = placeId
     self.placeName = placeName
     self.placeProvider = placeProvider
+    self.notesOrigin = notesOrigin
+    self.placeNeighborhood = placeNeighborhood
     self.placeProviderId = placeProviderId
     self.placeFormattedAddress = placeFormattedAddress
     self.placeCategory = placeCategory

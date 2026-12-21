@@ -3,14 +3,15 @@ import Foundation
 /// One in-memory list per account, owned by Captro's existing Tea store.
 /// Freshness controls requests, not whether previously loaded content can render.
 @MainActor final class CaptroTeaNotesListModel: ObservableObject {
-  @Published private(set) var items: [CaptroTeaConversation]
+  @Published private(set) var rows: [CaptroDiscoveryRow]
+  var items: [CaptroTeaConversation] { rows.compactMap(\.note) }
+  private(set) var query = CaptroNotesQuery.saved
   @Published private(set) var nextCursor: String?
   @Published private(set) var loading = false
   @Published private(set) var loaded: Bool
   @Published private(set) var error: String?
   @Published private(set) var revision = 0
   private(set) var receivedAt: Date?
-  let discovery = CaptroTeaDiscoveryRanking()
   private unowned let api: MIRAAPIClient
   private var scope: String
   private var flight: Task<Void, Never>?
@@ -20,28 +21,49 @@ import Foundation
 
   init(api: MIRAAPIClient, cached: CaptroTeaConversationStore.Listing?) {
     self.api = api; scope = api.presentationScope
-    items = cached?.items ?? []; nextCursor = cached?.cursor
+    let cached = query == CaptroNotesQuery() ? cached : nil
+    rows = cached?.items.map { CaptroDiscoveryRow(note: $0) } ?? []; nextCursor = cached?.cursor
     receivedAt = cached?.receivedAt; loaded = cached != nil
   }
   func clear() {
-    discovery.reset()
     flight?.cancel(); flight = nil; flightID = nil; revision += 1
-    items = []; nextCursor = nil; receivedAt = nil; loaded = false; loading = false; error = nil
+    rows = []; nextCursor = nil; receivedAt = nil; loaded = false; loading = false; error = nil
+    if scope != api.presentationScope { query = .saved }
     scope = api.presentationScope
   }
   func update(_ post: CaptroTeaConversation, insert: Bool = false) {
     guard scope == api.presentationScope else { return }
-    if let index = items.firstIndex(where: { $0.id == post.id }) { items[index] = post }
-    else if insert { items.insert(post, at: 0) }
+    if let index = rows.firstIndex(where: { $0.note?.id == post.id }) { rows[index].note = post }
+    else if insert, query == CaptroNotesQuery() { rows.insert(CaptroDiscoveryRow(note: post), at: 0) }
     save()
   }
-  private func save() {
-    guard scope == api.presentationScope, let receivedAt else { return }
-    api.teaConversations.saveListing(items, cursor: nextCursor, receivedAt: receivedAt)
+
+  func change(to newQuery: CaptroNotesQuery) {
+    guard newQuery != query else { return }
+    clear()
+    query = newQuery
+    query.save()
   }
-  func refreshDiscoveryOrder() {
-    discovery.reset()
-    objectWillChange.send()
+
+  func invalidateFreshness() {
+    flight?.cancel(); flight = nil; flightID = nil; loading = false
+    receivedAt = nil; revision += 1
+  }
+
+  func updateCall(_ entry: CaptroTeaEntry) {
+    guard scope == api.presentationScope else { return }
+    if let i = rows.firstIndex(where: { $0.id == entry.id }) {
+      if entry.discoverable(at: Date()) { rows[i].listing = entry } else { rows.remove(at: i) }
+      let snapshot = CaptroDiscoveryPage(items: rows, nextCursor: nextCursor)
+      let key = query.cacheKey, account = MIRALocalJSONCache.currentScopeIdentifier
+      Task { await MIRALocalJSONCache.save(snapshot, key: key, expectedScopeIdentifier: account) }
+    }
+    invalidateFreshness()
+  }
+
+  private func save() {
+    guard scope == api.presentationScope, query == CaptroNotesQuery(), let receivedAt else { return }
+    api.teaConversations.saveListing(items, cursor: nextCursor, receivedAt: receivedAt)
   }
   func retry() async { await load(reset: failedReset || nextCursor == nil, force: true) }
   func load(reset: Bool, force: Bool = false) async {
@@ -51,25 +73,24 @@ import Foundation
     if reset, !force, let receivedAt, Date().timeIntervalSince(receivedAt) < Self.freshness { return }
     let token = UUID(), owner = scope, expectedRevision = revision
     let diskScope = MIRALocalJSONCache.currentScopeIdentifier
-    let diskKey = "timeline.notes.all.v1"
+    let diskKey = query.cacheKey
     flightID = token
     let task = Task { [weak self] in
       guard let self else { return }
       loading = true; error = nil
       defer { if flightID == token { loading = false } }
       do {
-        if reset, !loaded, items.isEmpty,
-           let cached = await MIRALocalJSONCache.load(CaptroTeaConversationStore.Listing.self,
+        if reset, !loaded, rows.isEmpty,
+           let cached = await MIRALocalJSONCache.load(CaptroDiscoveryPage.self,
              key: diskKey, maxAge: 86400, expectedScopeIdentifier: diskScope) {
           guard flightID == token, owner == api.presentationScope, revision == expectedRevision else { return }
-          items = cached.items; nextCursor = cached.cursor; loaded = true
-          if !items.isEmpty { MIRAPerformanceTimeline.markOnce("time_to_first_notes_row", detail: "disk") }
+          rows = cached.items; nextCursor = cached.nextCursor; loaded = true
+          if !rows.isEmpty { MIRAPerformanceTimeline.markOnce("time_to_first_notes_row", detail: "disk") }
         }
         guard flightID == token, owner == api.presentationScope, revision == expectedRevision else { return }
-        let started = Date(), count = items.count, tail = items.last?.id
-        let wide = reset && count > 60
-        let path = wide ? "/tea/conversations?window=100" : "/tea/conversations" + (!reset && nextCursor != nil ? "?cursor=" + nextCursor! : "")
-        var page: CaptroTeaConversationPage<CaptroTeaConversation> = try await api.getFresh(path)
+        let started = Date(), count = rows.count, tail = rows.last?.id
+        var page: CaptroDiscoveryPage = try await api.post("/tea/discovery",
+          body: query.request(cursor: reset ? nil : nextCursor))
         var refreshed = page.items, cursors = Set<String>()
         // Revalidate the loaded range before replacing anything, including a
         // page beyond that range when a removed tail no longer exists.
@@ -79,36 +100,38 @@ import Foundation
           try Task.checkCancellation()
           guard Date().timeIntervalSince(started) < 30 else { throw URLError(.timedOut) }
           guard cursors.insert(cursor).inserted, cursors.count <= 64 else { throw MIRAAPIError.decodingFailed }
-          page = try await api.getFresh("/tea/conversations?cursor=" + cursor + (wide ? "&window=100" : ""))
+          page = try await api.post("/tea/discovery", body: query.request(cursor: cursor))
           refreshed += page.items
         }
         guard flightID == token, owner == api.presentationScope, revision == expectedRevision, !Task.isCancelled else { return }
-        var seen = Set(reset ? [] : items.map(\.id))
+        var seen = Set(reset ? [] : rows.map(\.id))
         let existing = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let unique = refreshed.filter { seen.insert($0.id).inserted }.map { incoming in
-          if let current = existing[incoming.id], current.version > incoming.version { return current }
+          if let current = existing[incoming.id], let note = incoming.note, current.version > note.version {
+            return CaptroDiscoveryRow(note: current)
+          }
           return incoming
         }
         if reset { api.teaConversations.listViewport.preserveForContentRefresh(survivingIDs: Set(unique.map(\.id))) }
-        items = reset ? unique : items + unique
+        rows = reset ? unique : rows + unique
         nextCursor = page.nextCursor; receivedAt = Date(); loaded = true
-        for post in unique { api.teaConversations.signal(for: post).hydrate(post, readStartedAt: started) }
+        for post in unique.compactMap(\.note) { api.teaConversations.signal(for: post).hydrate(post, readStartedAt: started) }
         save()
-        if !items.isEmpty { MIRAPerformanceTimeline.markOnce("time_to_first_notes_row", detail: "network") }
-        let snapshot = CaptroTeaConversationStore.Listing(items: items, cursor: nextCursor, receivedAt: Date())
+        if !rows.isEmpty { MIRAPerformanceTimeline.markOnce("time_to_first_notes_row", detail: "network") }
+        let snapshot = CaptroDiscoveryPage(items: rows, nextCursor: nextCursor)
         await MIRALocalJSONCache.save(snapshot, key: diskKey, expectedScopeIdentifier: diskScope)
       } catch {
         guard flightID == token, owner == api.presentationScope, revision == expectedRevision,
               !Task.isCancelled, !CaptroRefreshFailure.isCancellation(error) else { return }
         failedReset = reset
-        if case MIRAAPIError.server(400, "TEA_DISCUSSION_INVALID", _) = error { nextCursor = nil; receivedAt = nil }
+        if case MIRAAPIError.server(400, _, _) = error { nextCursor = nil; receivedAt = nil }
         if CaptroRefreshFailure.deniesFeedAccess(error) {
-          items = []; nextCursor = nil; receivedAt = Date(); loaded = false
+          rows = []; nextCursor = nil; receivedAt = Date(); loaded = false
           save()
           await MIRALocalJSONCache.remove(key: diskKey, expectedScopeIdentifier: diskScope)
           guard flightID == token, owner == api.presentationScope else { return }
         }
-        self.error = CaptroRefreshFailure.message(error, content: "Notes", cached: !items.isEmpty)
+        self.error = CaptroRefreshFailure.message(error, content: "Notes", cached: !rows.isEmpty)
       }
     }
     flight = task; await task.value

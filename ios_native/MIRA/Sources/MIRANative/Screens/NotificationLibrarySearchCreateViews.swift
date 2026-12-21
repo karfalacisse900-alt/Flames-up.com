@@ -886,6 +886,7 @@ extension MIRAExactPostPlace {
       country: placemark.country
     )
     timeZoneID = (mapItem.timeZone ?? placemark.timeZone)?.identifier
+    neighborhood = placemark.subLocality
   }
 
   init(snapshot: MIRADraftPlaceSnapshot) {
@@ -2087,6 +2088,8 @@ public struct CreatePostNativeView: View {
         placeId: selectedPlace?.providerPlaceId,
         placeName: selectedPlace?.displayName,
         placeProvider: selectedPlace?.provider,
+        notesOrigin: activityType == "club" || activityType == "meetup" ? true : nil,
+        placeNeighborhood: selectedPlace?.neighborhood,
         placeProviderId: selectedPlace?.providerPlaceId,
         placeFormattedAddress: selectedPlace?.addressText,
         placeCategory: selectedPlace?.category,
@@ -3866,6 +3869,7 @@ struct PostLocationPickerSheet: View {
   let meetingSpot: Bool
   @Binding var selectedPlace: MIRAExactPostPlace?
   let onClose: (() -> Void)?
+  var choosingArea = false
   @Environment(\.dismiss) private var dismiss
   @State private var query = ""
   @StateObject private var suggestions = CaptroPlaceSuggestions()
@@ -3880,7 +3884,7 @@ struct PostLocationPickerSheet: View {
       VStack(spacing: 0) {
         HStack(spacing: 10) {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("Search for a place or address", text: $query)
+          TextField(choosingArea ? "Search for an area" : "Search for a place or address", text: $query)
             .textInputAutocapitalization(.words).autocorrectionDisabled()
             .submitLabel(.search).focused($isSearchFocused)
             .accessibilityIdentifier("composer.location.search")
@@ -3927,7 +3931,7 @@ struct PostLocationPickerSheet: View {
         }.scrollDismissesKeyboard(.never)
       }
       .background(MIRATheme.Color.surface)
-      .navigationTitle(meetingSpot ? "Meeting spot" : "Location").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(choosingArea ? "Choose area" : meetingSpot ? "Meeting spot" : "Location").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
         if !meetingSpot && selectedPlace != nil {

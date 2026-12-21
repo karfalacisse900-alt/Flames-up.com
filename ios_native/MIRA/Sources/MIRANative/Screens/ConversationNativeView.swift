@@ -1509,6 +1509,12 @@ private struct MessageBubbleContent: View {
         .accessibilityHint("Opens the original post")
         .accessibilityIdentifier("chat.interest.post")
         bubbleText(listing.message)
+        if let sample = listing.workSample {
+          Button { openListing(sample) } label: {
+            Label("View work sample", systemImage: "link").font(.subheadline).foregroundStyle(bubbleTextColor)
+              .frame(minHeight: 44)
+          }.buttonStyle(.plain)
+        }
       } else if let content = normalizedText {
         bubbleText(content)
       }

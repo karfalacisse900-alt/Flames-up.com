@@ -127,24 +127,30 @@ type Dependencies = {
   rpc: (c: any, name: string, body: Record<string, unknown>) => Promise<any>;
 };
 
+const listingKey = (action: any) => (action.listingSource === 'post' ? 'post:' : '') + action.listingId;
+
+export async function hydrateNoteLinks(value: any, load: (ids: string[]) => Promise<Map<string, any>>) {
+  const rows = Array.isArray(value) ? value : [value];
+  const listingIDs = rows.flatMap(row => row.primaryAction?.kind === 'listing' ? [listingKey(row.primaryAction)] : []);
+  const listings = listingIDs.length ? await load(listingIDs) : new Map();
+  const decorated = rows.map(row => {
+    if (row.primaryAction?.kind !== 'listing') return row;
+    const listing = listings.get(listingKey(row.primaryAction));
+    const state = listing?.state ?? 'unavailable';
+    // An authorized ended link needs only its type. Never include the
+    // venue or any other listing data for an unavailable destination.
+    const listingKind = state === 'ended' ? listing?.entry?.kind : undefined;
+    return {...row, primaryAction: {...row.primaryAction, state, listingKind}};
+  });
+  const result = Array.isArray(value) ? decorated : decorated[0];
+  return result;
+}
+
 export function mountTeaConversations(api: any, deps: Dependencies) {
-  const listingKey = (action: any) => (action.listingSource === 'post' ? 'post:' : '') + action.listingId;
   async function handle(c: any, action: string) {
     c.header('Cache-Control', 'private, no-store');
     const authors = async (value: any) => {
-      const rows = Array.isArray(value) ? value : [value];
-      const listingIDs = rows.flatMap(row => row.primaryAction?.kind === 'listing' ? [listingKey(row.primaryAction)] : []);
-      const listings = deps.listings ? await deps.listings(c, listingIDs) : new Map();
-      const decorated = rows.map(row => {
-        if (row.primaryAction?.kind !== 'listing') return row;
-        const listing = listings.get(listingKey(row.primaryAction));
-        const state = listing?.state ?? 'unavailable';
-        // An authorized ended link needs only its type. Never include the
-        // venue or any other listing data for an unavailable destination.
-        const listingKind = state === 'ended' ? listing?.entry?.kind : undefined;
-        return {...row, primaryAction: {...row.primaryAction, state, listingKind}};
-      });
-      const result = Array.isArray(value) ? decorated : decorated[0];
+      const result = await hydrateNoteLinks(value, ids => deps.listings ? deps.listings(c, ids) : Promise.resolve(new Map()));
       return deps.authors ? deps.authors(c, result) : result;
     };
     const write = ['create','edit','reply','follow','apply','interest','open','read-start','read-qualify'].includes(action);

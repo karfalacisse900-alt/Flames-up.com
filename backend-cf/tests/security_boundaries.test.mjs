@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { requireRecentAdminMFA } from '../src/admin-console.ts';
 import { chatOperationID, persistChatOperation, sameChatOperation, interestAttachment, interestMessagePayload } from '../src/chat-idempotency.ts';
 import { compositionCharacterCount } from '../src/creation-intent.ts';
+import { readOpenCall, workSample } from '../src/notes-discovery.ts';
 import { teaInterestTarget, TeaUnavailable, TeaInputError } from '../src/tea.ts';
 
 // Execute the actual production functions/handlers with isolated storage. No
@@ -288,19 +289,23 @@ test('Interested reuses private DM gates, sends the edited message once, and nev
   let messageFailure = false, noticeFailure = false, loseInsertResponse = false;
   let restricted = false, rateLimited = false, peerBlocked = false, crossEndTime = false;
   const body = {source:'activity',id:listing.id,message:'Can I bring my friend?',client_request_id:'req-1'};
+  const call = {...post,id:'00000000-0000-4000-8000-000000000003',post_type:'open_call',
+    legacy_post_id:'00000000-0000-4000-8000-000000000004',notes_call:{spots:1,deadline:'2098-01-01T00:00:00Z'}};
+  const sample = {...post,id:'sample',legacy_post_id:'sample',post_type:'social',app_user_id:'reader',media:[{url:'cleared'}]};
   const deps = {
     query: async(table,query) => {
+      if (table==='app_posts') return [query.filters.app_user_id ? sample : call];
       assert.equal(table,'app_purchasables');
       assert.equal(query.filters.id,'eq.'+listing.id);
       return [listing];
     },
-    access: async() => ({owners:new Map([[listing.creator_id,owner]]),posts:new Map([[post.id,post]]),blocked}),
+    access: async() => ({owners:new Map([[listing.creator_id,owner],[owner.id,owner],['reader',{id:'reader',is_private:false}]]),posts:new Map([[post.id,post]]),blocked}),
     isActiveUser: () => true,
   };
   const send = run([fn('rejectUnknownFields'),fn('sendDirectMessage'),fn('insertNotificationOnce'),
     fn('scrubLogMetadata'),fn('safeNotificationData'),handler('post','/tea/interest')].join('\n'), {
     chatOperationID, sameChatOperation, persistChatOperation, compositionCharacterCount, interestAttachment,
-    teaInterestTarget, TeaUnavailable, TeaInputError, teaDependencies:()=>deps,
+    teaInterestTarget, readOpenCall, workSample, TeaUnavailable, TeaInputError, teaDependencies:()=>deps,
     Date: class extends Date {
       static now() { return crossEndTime ? Date.parse(listing.expires_at) : Date.now(); }
     },
@@ -413,6 +418,40 @@ test('Interested reuses private DM gates, sends the edited message once, and nev
   listing.expires_at='2020-01-01T00:00:00Z';
   assert.equal((await request()).status,404);
   assert.equal(stored.size,1);
+
+  const reply={source:'post',id:call.id,open_call:true,work_sample_id:'sample',
+    message:'Here is my print.',client_request_id:'call-test'};
+  sample.visibility='private';
+  assert.equal((await request(reply)).status,400);
+  sample.visibility='public';
+  noticeFailure=true;
+  assert.equal((await request(reply)).status,503);
+  noticeFailure=false;
+  const confirmed=await request(reply);
+  assert.equal(confirmed.status,200);
+  assert.equal((await request(reply)).data.message_id,confirmed.data.message_id);
+  const interested=stored.get(confirmed.data.message_id);
+  assert.equal(interested.media.interest.call_id,call.id);
+  assert.equal(legacy(interested).interest.sample_id,'sample');
+  assert.equal(legacy(interested).interest.message,reply.message);
+  assert.equal(legacy(interested).interest.post_id,call.legacy_post_id);
+  assert.equal(interested.receiver_id,'creator');
+  assert.equal(interested.is_read,false);
+  assert.equal(notices.size,2);
+  assert.equal(stored.size,2);
+  const alert=[...notices.values()].find(n=>n.reference_id===interested.id);
+  assert.equal(alert.user_id,'creator');
+  assert.equal(alert.data.conversation_id,'reader');
+  assert.equal(alert.is_read,false);
+  assert.equal(call.notes_call.spots,1);
+  call.notes_call.spots=0;
+  assert.equal((await request({...reply,client_request_id:'filled'})).status,404);
+  assert.equal((await request(reply)).data.message_id,interested.id);
+  call.notes_call.spots=1;
+  call.notes_call.deadline='2020-01-01T00:00:00Z';
+  assert.equal((await request({...reply,client_request_id:'expired'})).status,404);
+  assert.equal(notices.size,2);
+  assert.equal(stored.size,2);
 });
 
 test('duplicate detection works without putting private text into a PostgREST URL', async () => {

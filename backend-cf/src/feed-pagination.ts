@@ -4,7 +4,7 @@ export class FeedCursorError extends Error {
   constructor() { super('FEED_CURSOR_INVALID'); }
 }
 
-export type FeedBoundary = { legacyCreatedAt: string | null; createdAt: string; id: string; source?: 'activity' | 'business' | 'post' };
+export type FeedBoundary = { lane?: number; legacyCreatedAt: string | null; createdAt: string; id: string; source?: 'activity' | 'business' | 'post' };
 export type FeedCursor = {
   version: 1; viewer: string; scope: string; city: string;
   snapshot: string; expires: number; boundary: FeedBoundary | null;

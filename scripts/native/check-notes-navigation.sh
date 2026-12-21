@@ -20,6 +20,8 @@ cp "$root/Tests/MIRANativeTests/CaptroActivityCreationTests.swift" "$root/Tests/
 # Compile the shipping Story declarations without the unrelated iOS model dependencies.
 {
   echo 'import Foundation'
+  sed -n -E '/^func captroTeaDate\(/,/^}/p' "$app/Models/CaptroTeaConversation.swift"
+  sed -n -E '/^struct (CaptroOpenCall|CaptroCallDraft)[ :]/,/^}/p' "$app/Screens/CaptroOpenCall.swift"
   sed -n -E '/^private indirect enum CaptroJSONValue[ :]/,/^}/p' "$app/Models/MIRAModels.swift"
   for name in MIRANotification MIRAMessage FlexibleJSONText MIRAUsernameRules FlexibleBool MIRAStoryLinkedItem MIRAStatusPreview MIRAStoryGroup; do
     sed -n -E "/^public (struct|enum) $name[ :]/,/^}/p" "$app/Models/MIRAModels.swift"

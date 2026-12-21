@@ -125,6 +125,10 @@ private final class TeaReviewProtocol: URLProtocol {
   override func startLoading() {
     guard let url = request.url else { return }
     let path = String(url.path.dropFirst(4))
+    if path == "/tea/discovery" {
+      discussion(path)
+      return
+    }
     if let result = CaptroPolishReviewSnapshot.response(path, request: request) {
       reply(result.0, result.1); return
     }
@@ -160,7 +164,7 @@ private final class TeaReviewProtocol: URLProtocol {
       if ProcessInfo.processInfo.arguments.contains("--tea-create-denied") {
         reply(403, ["detail": "Posting is restricted for this isolated account."]); return
       }
-      reply(200, ["structured_types": ["club", "event", "meetup", "deal"], "media_writing_version": 2]); return
+      reply(200, ["structured_types": ["club", "open_call", "meetup", "deal"], "media_writing_version": 2]); return
     }
     if path == "/posts", request.httpMethod == "POST" {
       let body = readBody().flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
@@ -395,6 +399,15 @@ private final class TeaReviewProtocol: URLProtocol {
         let fields = engagement(key)
         Self.conversations[key]?.merge(fields) { _,new in new }
       }
+      if path == "/tea/discovery" {
+        Task { @MainActor in TeaReviewMetrics.shared.counts[0, default: 0] += 1 }
+        if ProcessInfo.processInfo.arguments.contains("--tea-initial-error"), !Self.deliveredError {
+          Self.deliveredError = true
+          return (503, ["detail":"Fixture offline"])
+        }
+        let written = Self.conversations.values.sorted { ($0["id"] as? String ?? "") < ($1["id"] as? String ?? "") }
+        return (200, written)
+      }
       if path == "/tea/conversations/capabilities" { return (200,["canCreateForms":true]) }
       if path == "/tea/conversations" {
         Task { @MainActor in TeaReviewMetrics.shared.counts[0, default: 0] += 1 }
@@ -502,7 +515,41 @@ private final class TeaReviewProtocol: URLProtocol {
       post["replyTargets"] = groups.keys.sorted().compactMap { groups[$0] }.map { ["target": $0[0]["target"]!, "count":$0.count] }
       return (200,post)
     }
-    reply(result.0, result.1)
+    if path == "/tea/discovery", let notes = result.1 as? [[String:Any]] {
+      discoveryFixture(body, notes: notes)
+    } else { reply(result.0, result.1) }
+  }
+
+  private func discoveryFixture(_ body: [String:Any], notes: [[String:Any]]) {
+    func sample(_ key: String) -> [[String:Any]]? {
+      guard let raw = ProcessInfo.processInfo.environment[key], let bytes = Data(base64Encoded: raw) else { return nil }
+      return try? JSONSerialization.jsonObject(with: bytes) as? [[String:Any]]
+    }
+    let kind = body["kind"] as? String ?? "all"
+    let offset = Int(body["cursor"] as? String ?? "0") ?? 0
+    let snapshot = CaptroPolishReviewSnapshot.enabled
+    let written = snapshot ? CaptroPolishReviewSnapshot.notes : sample("CAPTRO_PUBLIC_NOTES_SAMPLE") ?? notes
+    var rows: [[String:Any]] = []
+    if kind == "all" && body["area"] == nil {
+      rows = written.map { ["note":$0, "cityFallback":false] }
+    }
+    if !snapshot && !ProcessInfo.processInfo.arguments.contains("--tea-pages-fixture") {
+      let count = Self.lock.withLock { Self.createdActivities.count }
+      let listings = sample("CAPTRO_STAGING_LISTINGS") ?? ((1000..<(1000 + count)).map(entry) + [1,2,3].map(entry))
+      for var listing in listings {
+        if listing["kind"] as? String == "event" { listing["kind"] = "meetup" }
+        guard let type = listing["kind"] as? String, ["club","meetup","open_call"].contains(type),
+              kind == "all" || kind == type else { continue }
+        if type == "meetup", listing["endsAt"] == nil {
+          listing["startsAt"] = Date().addingTimeInterval(3600).ISO8601Format()
+          listing["endsAt"] = Date().addingTimeInterval(7200).ISO8601Format()
+          listing["address"] = "200 Eastern Parkway, Brooklyn, NY"
+        }
+        rows.append(["listing":listing,"cityFallback":false])
+      }
+    }
+    let page = Array(rows.dropFirst(offset).prefix(20))
+    reply(200,["items":page, "nextCursor":offset+20 < rows.count ? String(offset+20) as Any : NSNull()])
   }
 
   private func readBody() -> Data? {

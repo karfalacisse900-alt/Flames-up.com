@@ -12,7 +12,7 @@ import SwiftUI
        let draft = CaptroListingInterest(source: entry.destination.source, id: entry.destination.id,
                                          kind: entry.kind, scope: api.presentationScope, deadline: entry.discoveryDeadline) {
       InterestAction(entry: entry, draft: draft, api: api, receipts: api.teaDetails.interestReceipts,
-                     signedIn: viewerID != nil, signIn: signIn)
+                     viewerID: viewerID, signIn: signIn)
         .id(entry.destination)
     }
   }
@@ -23,7 +23,7 @@ import SwiftUI
   let draft: CaptroListingInterest
   let api: MIRAAPIClient
   @ObservedObject var receipts: CaptroInterestReceipts
-  let signedIn: Bool
+  let viewerID: String?
   let signIn: () -> Void
   @State private var showing = false
 
@@ -32,9 +32,9 @@ import SwiftUI
     TimelineView(.explicit([Date()] + [draft.deadline].compactMap { $0 }.filter { $0 > Date() })) { _ in
       Button {
         guard entry.discoverable(at: Date()), !sent else { return }
-        if signedIn { showing = true } else { signIn() }
+        if viewerID != nil { showing = true } else { signIn() }
       } label: {
-        Text(sent ? "Sent" : "Interested")
+        Text(sent ? "Sent" : draft.isCall ? "I’m interested" : "Interested")
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(sent ? MIRATheme.Color.textSecondary : CaptroTeaStyle.accent)
           .padding(.horizontal, 12).padding(.vertical, 5)
@@ -47,7 +47,7 @@ import SwiftUI
       .accessibilityIdentifier("tea.interest." + entry.id)
     }
     .sheet(isPresented: $showing) {
-      InterestSheet(draft: receipts.restoring(draft, for: entry.destination), api: api, entry: entry,
+      InterestSheet(draft: receipts.restoring(draft, for: entry.destination), api: api, entry: entry, viewerID: viewerID,
                     onAttempt: { receipts.remember($0, for: entry.destination) }) {
         receipts.confirm(entry.destination)
         showing = false
@@ -62,14 +62,24 @@ import SwiftUI
   let entry: CaptroTeaEntry
   let onAttempt: (CaptroListingInterest) -> Void
   let onSent: () -> Void
+  let viewerID: String?
+  @State private var picking = false
+  @State private var sampleId: String?
+  @State private var sampleTitle: String?
   @State private var message: String
+  private var prompt: String {
+    let name = entry.creatorName?.split(separator: " ").first.map(String.init) ?? "the creator"
+    return "Tell " + name + " a little about yourself"
+  }
   @State private var sending = false
   @State private var error: String?
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
 
-  init(draft: CaptroListingInterest, api: MIRAAPIClient, entry: CaptroTeaEntry,
+  init(draft: CaptroListingInterest, api: MIRAAPIClient, entry: CaptroTeaEntry, viewerID: String?,
        onAttempt: @escaping (CaptroListingInterest) -> Void, onSent: @escaping () -> Void) {
+    self.viewerID = viewerID
+    _sampleId = State(initialValue: draft.pending?.workSampleId)
     _draft = State(initialValue: draft)
     _message = State(initialValue: draft.pending?.message ?? draft.suggestion)
     self.onAttempt = onAttempt
@@ -83,7 +93,7 @@ import SwiftUI
       let available = entry.discoverable(at: Date())
       ScrollView {
         VStack(alignment: .leading, spacing: 8) {
-          Text("Interested").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+          Text(draft.isCall ? prompt : "Interested").font(draft.isCall ? .headline : .title2.bold()).accessibilityAddTraits(.isHeader)
           Text("Only the creator can see your note.").foregroundStyle(MIRATheme.Color.textSecondary)
           TextField("Write a private note", text: $message, axis: .vertical)
             .lineLimit(4...6).font(.body)
@@ -91,6 +101,24 @@ import SwiftUI
             .overlay { RoundedRectangle(cornerRadius: 8).stroke(MIRATheme.Color.textMuted, lineWidth: 0.7) }
             .padding(.vertical, 8).disabled(sending)
             .accessibilityIdentifier("tea.interest.message")
+          if draft.isCall, let viewerID {
+            HStack {
+              Button(sampleId == nil ? "Add work sample" : sampleTitle ?? "Change work sample") { picking = true }
+                .lineLimit(1).frame(minHeight: 44)
+              if sampleId != nil {
+                Button { sampleId = nil; sampleTitle = nil } label: {
+                  Image(systemName: "xmark.circle").frame(width: 44, height: 44)
+                }.accessibilityLabel("Remove work sample")
+              }
+            }.disabled(sending)
+            .sheet(isPresented: $picking) {
+              CaptroSamplePicker(api: api, viewerID: viewerID) { post in
+                sampleId = post.id
+                sampleTitle = CaptroSamplePicker.label(post)
+                picking = false
+              }
+            }
+          }
           if !available {
             Text("This listing has ended.").font(.footnote)
           } else if message.count > 500 || message.utf16.count > 1800 {
@@ -118,14 +146,14 @@ import SwiftUI
     .foregroundStyle(MIRATheme.Color.textPrimary)
     .tint(CaptroTeaStyle.accent)
     .background(MIRATheme.Color.appBackground.ignoresSafeArea())
-    .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(335), .large])
+    .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(draft.isCall ? 430 : 335), .large])
     .presentationDragIndicator(.visible)
     .interactiveDismissDisabled(sending)
   }
 
   private func send() {
     guard !sending, entry.discoverable(at: Date()),
-          let body = draft.request(message, scope: api.presentationScope, at: Date()) else { return }
+          let body = draft.request(message, scope: api.presentationScope, at: Date(), workSampleId: sampleId) else { return }
     onAttempt(draft)
     sending = true
     error = nil
@@ -156,6 +184,65 @@ import SwiftUI
         }
       }
     }
+  }
+}
+
+private struct CaptroSamplePicker: View {
+  let api: MIRAAPIClient
+  let viewerID: String
+  let choose: (MIRAPost) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var posts: [MIRAPost] = []
+  @State private var offset = 0
+  @State private var more = true
+  @State private var failed = false
+
+  static func label(_ post: MIRAPost) -> String {
+    [post.title, post.content, post.createdAt].compactMap { $0 }.first { !$0.isEmpty } ?? "Photo or video"
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        ForEach(posts, id: \.id) { post in
+          Button { choose(post) } label: {
+            HStack {
+              MIRACachedImage(url: post.posterMediaURLs.first ?? post.thumbnailMediaURLs.first,
+                               maxPixelSize: 140, showsLoadingStatus: false) { image in
+                image.resizable().scaledToFill()
+              } placeholder: { Image(systemName: "photo") }
+              .frame(width: 46, height: 46).clipped()
+              VStack(alignment: .leading) {
+                Text(Self.label(post)).lineLimit(2)
+                if let date = post.createdAt { TeaConversationTime(value: date) }
+              }
+            }
+          }
+        }
+        if failed {
+          Button("Couldn’t load your posts. Retry") { failed = false }
+        } else if more {
+          ProgressView().task(id: offset) { await load() }
+        } else if posts.isEmpty { Text("No public photos or videos to share.") }
+      }.listStyle(.plain)
+      .navigationTitle("Add work sample").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+  }
+
+  private func load() async {
+    let owner = api.presentationScope
+    do {
+      let page: [MIRAPost] = try await api.getFresh("/users/\(viewerID)/posts?limit=30&skip=\(offset)")
+      guard owner == api.presentationScope, !Task.isCancelled else { return }
+      let samples = page.filter {
+        $0.visibility == "public" && !$0.mediaURLs.isEmpty &&
+        ["media", "general", "moment", "social", "photo", "video"].contains($0.postType ?? "general")
+      }
+      posts.append(contentsOf: samples.filter { sample in !posts.contains { $0.id == sample.id } })
+      more = page.count == 30
+      offset += page.count
+    } catch { if !Task.isCancelled { failed = true } }
   }
 }
 

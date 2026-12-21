@@ -334,12 +334,18 @@ private final class NotesStateProtocol: URLProtocol, @unchecked Sendable {
       Self.lock.withLock { Self.state.opens+=1 }; data=Data(#"{"qualified":true,"engagementCount":1}"#.utf8)
     } else {
       Self.lock.withLock { Self.state.list+=1 }
-      let cursor=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first?.value
+      var bytes=request.httpBody ?? Data()
+      if bytes.isEmpty,let stream=request.httpBodyStream {
+        stream.open(); defer { stream.close() }; var buffer=[UInt8](repeating:0,count:1024)
+        while stream.hasBytesAvailable { let count=stream.read(&buffer,maxLength:buffer.count); if count<=0 { break }; bytes.append(buffer,count:count) }
+      }
+      let value=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any] ?? [:]
+      let cursor = value["cursor"] as? String
       let offset=Int(cursor ?? "0") ?? 0
       if offset>0 && Self.lock.withLock({ Self.fail }) { status=503; data=Data(#"{"detail":"Offline"}"#.utf8) }
       else {
         let notes=(offset..<min(60,offset+20)).map(Self.note)
-        let rows=try! JSONSerialization.jsonObject(with:JSONEncoder().encode(notes))
+        let rows=try! JSONSerialization.jsonObject(with:JSONEncoder().encode(notes.map { CaptroDiscoveryRow(note: $0) }))
         data=try! JSONSerialization.data(withJSONObject:["items":rows,"nextCursor":offset<40 ? String(offset+20) as Any : NSNull()])
       }
     }

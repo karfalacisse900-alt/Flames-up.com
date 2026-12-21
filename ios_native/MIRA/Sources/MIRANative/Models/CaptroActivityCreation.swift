@@ -19,7 +19,8 @@ enum CaptroActivityCreation {
   }
 }
 
-struct MIRAExactPostPlace: Identifiable, Hashable {
+struct MIRAExactPostPlace: Identifiable, Hashable, Codable {
+  var neighborhood: String?
   var timeZoneID: String?
   let provider: String
   let providerPlaceId: String?

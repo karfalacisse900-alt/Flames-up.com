@@ -667,6 +667,14 @@ public struct PostDetailNativeView: View {
   }
 
   public var body: some View {
+    if model.post.postType == "open_call" {
+      CaptroOpenCallDetail(id: model.post.id, api: model.api)
+    } else {
+      postContent
+    }
+  }
+
+  private var postContent: some View {
     GeometryReader { layout in
       VStack(spacing: 0) {
         ScrollViewReader { scroll in

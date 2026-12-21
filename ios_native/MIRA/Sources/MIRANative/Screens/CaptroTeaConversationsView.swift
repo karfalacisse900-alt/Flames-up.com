@@ -74,11 +74,7 @@ struct CaptroTeaConversationsList: View {
   let viewerID: String?
   let signIn: () -> Void
   let created: CaptroTeaConversation?
-  let activities: [CaptroTeaEntry]
-  let activityCursor: String?
-  let activitiesLoaded: Bool
-  let activityError: String?
-  let loadActivities: (Bool) async -> Void
+  let query: CaptroNotesQuery
   let openActivity: (CaptroTeaEntry) -> Void
   let open: (CaptroTeaConversation) -> Void
   @StateObject private var model: CaptroTeaNotesListModel
@@ -86,99 +82,78 @@ struct CaptroTeaConversationsList: View {
   @State private var eligibilityDate = Date()
   private var nextDeadline: Date? {
     guard active else { return nil }
-    return activities.compactMap(\.discoveryDeadline).filter { $0 > eligibilityDate }.min()
+    return model.rows.compactMap { $0.listing?.discoveryDeadline }.filter { $0 > eligibilityDate }.min()
   }
   @Environment(\.scenePhase) private var scenePhase
 
-  init(api: MIRAAPIClient, active: Bool, viewerID: String?, signIn: @escaping () -> Void, created: CaptroTeaConversation?, activities: [CaptroTeaEntry] = [], activityCursor: String? = nil, activitiesLoaded: Bool = true, activityError: String? = nil, loadActivities: @escaping (Bool) async -> Void = { _ in }, openActivity: @escaping (CaptroTeaEntry) -> Void = { _ in }, open: @escaping (CaptroTeaConversation) -> Void) {
-    self.activities = activities; self.activityCursor = activityCursor; self.activitiesLoaded = activitiesLoaded
-    self.activityError = activityError; self.loadActivities = loadActivities; self.openActivity = openActivity
+  init(api: MIRAAPIClient, active: Bool, viewerID: String?, signIn: @escaping () -> Void, created: CaptroTeaConversation?,
+       query: CaptroNotesQuery, openActivity: @escaping (CaptroTeaEntry) -> Void, open: @escaping (CaptroTeaConversation) -> Void) {
+    self.query = query; self.openActivity = openActivity
     self.viewerID = viewerID; self.signIn = signIn
     self.api = api; self.active = active; self.created = created; self.open = open
     _model = StateObject(wrappedValue: api.teaConversations.notesList())
   }
 
-  private enum Row: Identifiable {
-    case note(CaptroTeaConversation), listing(CaptroTeaEntry)
-    var id: String { switch self { case .note(let n): return n.id; case .listing(let a): return a.id } }
-    var timestamp: String { switch self { case .note(let n): return n.createdAt; case .listing(let a): return a.timestamp } }
-  }
-  private var rows: [Row] {
+  private var rows: [CaptroDiscoveryRow] {
     let now = max(eligibilityDate, Date())
-    let rank = model.discovery
-    var byID: [String: Row] = [:]
-    var candidates: [CaptroTeaDiscoveryRanking.Candidate] = []
-    for post in model.items {
-      let created = captroTeaDate(post.createdAt) ?? .distantPast
-      let score = rank.noteScore(created: created, engaged: post.engagementCount ?? 0, replies: post.replyCount ?? 0)
-      byID[post.id] = .note(post)
-      candidates.append(.init(id: post.id, created: created, score: score, creatorID: post.author.id))
+    guard model.query == query else { return [] }
+    return model.rows.filter { row in
+      if let entry = row.listing {
+        return ["club", "open_call", "meetup"].contains(entry.kind) && entry.discoverable(at: now)
+      }
+      return row.note != nil && query.area == nil && query.filter == .all
     }
-    for listing in activities {
-      guard ["club", "offer", "event", "meetup"].contains(listing.kind),
-            ["active", "sold_out"].contains(listing.status),
-            listing.discoverable(at: now) else { continue }
-      let created = captroTeaDate(listing.timestamp) ?? .distantPast
-      let score = rank.listingScore(created: created, open: listing.status == "active", starts: listing.startsAt.flatMap(captroTeaDate))
-      byID[listing.id] = .listing(listing)
-      candidates.append(.init(id: listing.id, created: created, score: score, creatorID: listing.creatorID, isActivity: true))
-    }
-    return rank.order(candidates, freeze: active,
-      moreNotes: model.nextCursor != nil && model.error == nil,
-      moreActivities: activityCursor != nil && activityError == nil,
-      awaitingFirstPage: (!model.loaded && model.error == nil) || (!activitiesLoaded && activityError == nil)).compactMap { byID[$0] }
   }
-  private func prefetchEntries(in rows: [Row]) -> [CaptroTeaEntry] {
+
+  private func prefetchEntries(in rows: [CaptroDiscoveryRow]) -> [CaptroTeaEntry] {
     guard active, scenePhase == .active, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch else { return [] }
     return Array(rows.prefix(10).compactMap { row -> CaptroTeaEntry? in
-      guard case .listing(let activity) = row, activity.destination.source == "activity" else { return nil }
+      guard let activity = row.listing, activity.destination.source == "activity" else { return nil }
       return activity
     }.prefix(2))
   }
 
   var body: some View {
     let visibleRows = rows
+    let cityStart = visibleRows.first(where: \.cityFallback)?.id
     return List {
-      if visibleRows.isEmpty {
-        if (model.loading || !model.loaded || !activitiesLoaded) && activityError == nil && model.error == nil {
-          CaptroNotesPlaceholder(label: "Loading Notes")
-            .listRowSeparator(.hidden)
-            .listRowBackground(MIRATheme.Color.appBackground)
-            .accessibilityIdentifier("tea.conversations.loading")
-        }
-        else if model.error == nil, model.loaded && activitiesLoaded && model.nextCursor == nil && activityCursor == nil && activityError == nil { Text("No Notes yet. Tap the compose icon to start one.").font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden) }
+      if visibleRows.isEmpty, model.error == nil, !model.loaded {
+        CaptroNotesPlaceholder(label: "Loading Notes")
+          .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
+          .accessibilityIdentifier("tea.conversations.loading")
+      } else if model.loaded && model.error == nil && !visibleRows.contains(where: { !$0.cityFallback }) {
+        Text(query.area != nil ? "No Notes nearby yet" : "No Notes yet. Tap the compose icon to start one.")
+          .font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden)
+          .listRowBackground(MIRATheme.Color.appBackground)
       }
       ForEach(visibleRows) { row in
-        switch row {
-        case .listing(let activity):
+        if let area = query.area, row.id == cityStart {
+          Text("More in " + area.cityLabel).font(.headline)
+            .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
+        }
+        if let activity = row.listing {
           Button { openActivity(activity) } label: {
-            CaptroTeaRow(entry: activity, showsChevron: false)
-          }.buttonStyle(.plain).accessibilityIdentifier("tea.listing." + activity.id)
-            .background(CaptroFeedViewportMarker(owner: api.teaConversations.listViewport, postID: row.id, feed: "tea-list").allowsHitTesting(false))
+            CaptroTeaRow(entry: activity, showsChevron: false, placeLabel: row.placeLabel)
+          }.buttonStyle(.plain).accessibilityIdentifier((query.filter == .all ? "tea.listing." : "tea.row.") + activity.id)
+            .background(CaptroFeedViewportMarker(owner: api.teaConversations.listViewport, postID: row.id, feed: query.cacheKey).allowsHitTesting(false))
             .listRowInsets(EdgeInsets(top: 0, leading: MIRATheme.Layout.listInset, bottom: 0, trailing: MIRATheme.Layout.listInset))
             .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
-        case .note(let post):
-        VStack(alignment: .leading, spacing: 0) {
-          CaptroTeaConversationRow(post: post, signal: api.teaConversations.signal(for: post),
-            signedIn: viewerID != nil, signIn: signIn, open: { open(post) })
-          if post.primaryAction != nil {
-            CaptroTeaNoteActionView(note: post, api: api, viewerID: viewerID, signIn: signIn, compactFeed: true) { actionDestination = $0 }
-              .padding(.leading, MIRATheme.Layout.rowAvatar + MIRATheme.Layout.avatarGap)
-          }
-        }.padding(.top, 12).padding(.bottom, post.primaryAction == nil ? 10 : 6)
-          .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
-          .background(CaptroFeedViewportMarker(owner: api.teaConversations.listViewport,
-            postID: post.id, feed: "tea-list").allowsHitTesting(false))
-          .buttonStyle(.plain)
-          .listRowInsets(EdgeInsets(top: 0, leading: MIRATheme.Layout.listInset, bottom: 0, trailing: MIRATheme.Layout.listInset))
-          .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
-      }
-      }
-      if let activityError {
-        VStack(alignment: .leading) {
-          Text(activityError).font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary)
-          Button("Retry") { Task { await loadActivities(true) } }.frame(minHeight: 44)
-        }.listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
+        } else if let post = row.note {
+          VStack(alignment: .leading, spacing: 0) {
+            CaptroTeaConversationRow(post: post, signal: api.teaConversations.signal(for: post),
+              signedIn: viewerID != nil, signIn: signIn, open: { open(post) })
+            if post.primaryAction != nil {
+              CaptroTeaNoteActionView(note: post, api: api, viewerID: viewerID, signIn: signIn, compactFeed: true) { actionDestination = $0 }
+                .padding(.leading, MIRATheme.Layout.rowAvatar + MIRATheme.Layout.avatarGap)
+            }
+          }.padding(.top, 12).padding(.bottom, post.primaryAction == nil ? 10 : 6)
+            .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
+            .background(CaptroFeedViewportMarker(owner: api.teaConversations.listViewport,
+              postID: post.id, feed: query.cacheKey).allowsHitTesting(false))
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 0, leading: MIRATheme.Layout.listInset, bottom: 0, trailing: MIRATheme.Layout.listInset))
+            .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
+        }
       }
       if let error = model.error {
         VStack(alignment: .leading) {
@@ -186,15 +161,10 @@ struct CaptroTeaConversationsList: View {
           Button("Retry") { Task { await model.retry() } }.frame(minHeight: 44)
         }.listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
       }
-      if (model.nextCursor != nil && model.error == nil) || (activityCursor != nil && activityError == nil) {
+      if let cursor = model.nextCursor, model.error == nil {
         ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
-          .task(id: "\(model.nextCursor ?? "")-\(activityCursor ?? "")-\(active)") {
-            guard active else { return }
-            let fetchNotes = model.nextCursor != nil && model.error == nil
-            let fetchActivities = activityCursor != nil && activityError == nil
-            if fetchActivities && (!fetchNotes || activities.count <= model.items.count) {
-              await loadActivities(false)
-            } else if fetchNotes { await model.load(reset: false) }
+          .task(id: "\(cursor)-\(active)") {
+            if active { await model.load(reset: false) }
           }
       }
     }
@@ -218,13 +188,17 @@ struct CaptroTeaConversationsList: View {
     .navigationDestination(item: $actionDestination) { destination in
       CaptroTeaNoteDestinationView(destination: destination, api: api, viewerID: viewerID, signIn: signIn)
     }
-    .refreshable { await model.load(reset: true, force: true); await loadActivities(true); model.refreshDiscoveryOrder() }
+    .refreshable { await model.load(reset: true, force: true) }
     .task(id: "\(active)-\(model.revision)") {
       api.teaConversations.listViewport.setActive(active)
       if active { await model.load(reset: true) }
     }
     .onAppear {
-      api.teaConversations.listViewport.select("tea-list")
+      model.change(to: query)
+      if api.teaConversations.listViewport.savedAnchor(for: query.cacheKey) == nil {
+        CaptroTeaView.restorePosition(query, in: api.teaConversations.listViewport)
+      }
+      api.teaConversations.listViewport.select(query.cacheKey)
       api.teaConversations.listViewport.updateOrder(visibleRows.map(\.id))
       api.teaConversations.listViewport.setActive(active)
     }

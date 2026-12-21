@@ -18,8 +18,6 @@ final class TeaTests: XCTestCase {
   private func selectListings(_ app: XCUIApplication) {
     XCTAssertTrue(app.buttons["tea.compose"].waitForExistence(timeout: 8), app.debugDescription)
     app.buttons["tea.filter.clubs"].tap()
-    let activities = app.buttons["tea.activities"]
-    XCTAssertTrue(activities.waitForExistence(timeout: 5)); activities.tap()
 
   }
 
@@ -35,7 +33,7 @@ final class TeaTests: XCTestCase {
   func testMeetupIsTheOnlyScheduledCreationChoice() {
     let app = launch()
     app.buttons["tea.createActivity"].tap()
-    XCTAssertTrue(app.buttons["Meetup"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Host a Meetup"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Event"].exists)
   }
 
@@ -43,8 +41,17 @@ final class TeaTests: XCTestCase {
     assertActivityForm("Meetup", field: "Meetup name")
   }
 
-  func testDealCreationUsesExistingForm() {
-    assertActivityForm("Deal", field: "Deal title")
+  func testOpenCallReplacesDealInNotes() {
+    let app = launch()
+    XCTAssertTrue(app.buttons["tea.filter.open_call"].exists)
+    XCTAssertFalse(app.buttons["tea.filter.deal"].exists)
+    app.buttons["tea.createActivity"].tap()
+    XCTAssertTrue(app.buttons["Create an Open Call"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["Post a Deal"].exists)
+    app.buttons["Create an Open Call"].tap()
+    XCTAssertTrue(app.textFields["Title"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.textFields["Role"].exists)
+    XCTAssertFalse(app.buttons["composer.audience"].exists)
   }
 
   private func assertActivityForm(_ name: String, field: String) {
@@ -53,7 +60,7 @@ final class TeaTests: XCTestCase {
     let app = launch()
     let create = app.buttons["tea.createActivity"]
     XCTAssertTrue(create.waitForExistence(timeout: 8)); create.tap()
-    let choice = app.buttons[name]
+    let choice = app.buttons[name == "Club" ? "Create a Club" : "Host a Meetup"]
     XCTAssertTrue(choice.waitForExistence(timeout: 8)); choice.tap()
     guard app.textFields[field].waitForExistence(timeout: 20) else {
       XCTFail("Existing \(name) form did not open: " + app.debugDescription); return
@@ -119,7 +126,7 @@ final class TeaTests: XCTestCase {
   func testFreeClubPublicationReturnsToTeaAndNotHome() {
     let app = launch()
     app.buttons["tea.createActivity"].tap()
-    XCTAssertTrue(app.buttons["Club"].waitForExistence(timeout: 8)); app.buttons["Club"].tap()
+    XCTAssertTrue(app.buttons["Create a Club"].waitForExistence(timeout: 8)); app.buttons["Create a Club"].tap()
     let name = app.textFields["Club name"]
     XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 20)); name.tap()
     if let value = name.value as? String, value != name.placeholderValue, !value.isEmpty {
@@ -179,14 +186,14 @@ final class TeaTests: XCTestCase {
     let app = launch()
     app.buttons["tea.filter.clubs"].tap()
     XCTAssertTrue(row(1, in: app).waitForExistence(timeout: 8))
-    XCTAssertTrue(row(1, in: app).staticTexts["Club"].exists)
+    XCTAssertTrue(row(1, in: app).staticTexts["CLUB"].exists)
     XCTAssertFalse(row(3, in: app).exists)
     XCTAssertTrue(app.buttons["tea.filter.clubs"].isSelected)
     for retired in ["meet", "events", "following", "nearby"] {
       XCTAssertFalse(app.buttons["tea.filter." + retired].exists)
     }
-    app.buttons["tea.activities"].tap()
-    XCTAssertTrue(app.staticTexts["All activities"].waitForExistence(timeout: 8))
+    app.buttons["tea.filter.meetup"].tap()
+    XCTAssertTrue(row(2, in: app).waitForExistence(timeout: 8))
     app.buttons["tea.filter.clubs"].tap()
     XCTAssertTrue(row(1, in: app).waitForExistence(timeout: 8))
     app.buttons["tea.filter.all"].tap()
@@ -198,11 +205,11 @@ final class TeaTests: XCTestCase {
   func testContextLabelsUseActualTypeAndExplicitCityResults() {
     let app = launch(["--tea-nearby-fixture"])
     XCTAssertTrue(row(1, in: app).waitForExistence(timeout: 8))
-    XCTAssertTrue(row(1, in: app).staticTexts["Club"].exists)
-    XCTAssertTrue(row(2, in: app).staticTexts["Meetup"].exists)
-    XCTAssertTrue(row(3, in: app).staticTexts["Event"].exists)
-    XCTAssertTrue(row(5, in: app).staticTexts["Offer"].exists)
-    XCTAssertFalse(row(1, in: app).staticTexts["Nearby"].exists)
+    XCTAssertTrue(row(1, in: app).staticTexts["CLUB"].exists)
+    app.buttons["tea.filter.meetup"].tap()
+    XCTAssertTrue(row(2, in: app).waitForExistence(timeout: 8))
+    XCTAssertTrue(row(2, in: app).staticTexts["MEETUP"].exists)
+    XCTAssertFalse(row(5, in: app).exists)
     attach("tea-real-activity-context", from: app)
     XCTAssertFalse(app.buttons["tea.filter.nearby"].exists)
     app.buttons["tea.filter.all"].tap()

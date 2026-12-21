@@ -4,6 +4,7 @@ import { teaAuthorPhotos } from './tea-authors';
 import { mountAccountBadges } from './account-badges';
 import { makeBusinessOrdering } from './business-ordering';
 import { mountProfessionalAccounts, professionalHash, ProfessionalError, studioOrigin, studioPathAllowed } from './professional-accounts';
+import { notesDiscovery, openCallInput, readOpenCall, resolvedTag, workSample } from './notes-discovery';
 import { teaPage, teaDetail, teaNoteListings, teaInterestTarget, TeaInputError, TeaUnavailable } from './tea';
 import { mountTeaConversations } from './tea-conversations';
 import { mountTeaClubs } from './tea-clubs';
@@ -67,6 +68,7 @@ type MediaModerationJobMessage = {
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface Env {
+  NOTES_NEARBY_RADIUS_KM?: string;
   CAPTRO_CREATOR_SUPPORT?: string;
   CAPTRO_ACCOUNT_CLEANUP_MANIFEST?: string;
   CAPTRO_PAYMENT_RECOVERY_ACTIONS?: string;
@@ -5745,6 +5747,11 @@ function postPayload(post: any, likedBy: string[] = [], env?: Env) {
   delete payload.live_saves_count;
   // Topic hints are private ranking metadata, not part of a creator's post.
   delete payload.feed_ai_topics;
+  if (['club','open_call','meetup'].includes(payload.post_type)) {
+    // Older MapKit identifiers embedded coordinates in their suffix.
+    delete payload.place_provider_id;
+    delete payload.place_id;
+  }
   delete payload.place_lat;
   delete payload.place_lng;
   if (audioHidden) {
@@ -17133,7 +17140,7 @@ api.get('/posts/creation-capabilities', authMiddleware, async (c) => {
   if (restricted) return restricted;
   const user = await getSupabaseAppUserRowByAnyId(c, getUserId(c));
   if (!user) return c.json({ detail: 'User not found.' }, 404);
-  return c.json({ structured_types: ['club', 'meetup', 'deal'], media_writing_version: 2 }, 200,
+  return c.json({ structured_types: ['club', 'open_call', 'meetup', 'deal'], media_writing_version: 2 }, 200,
     { 'Cache-Control': 'no-store' });
 });
 
@@ -17172,10 +17179,22 @@ api.post('/posts', authMiddleware, async (c) => {
     if (previous) return previous;
   }
   if (publicListing && !publicListingAudience(b)) {
-    return c.json({ detail: 'New Clubs, Deals and Meetups must be public. Review the audience before posting.', code: 'LISTING_PUBLIC_REQUIRED' }, 400);
+    return c.json({ detail: 'New listings must be public. Review the audience before posting.', code: 'LISTING_PUBLIC_REQUIRED' }, 400);
   }
   if (publicListing && supabaseAuthorRow?.is_private !== false) {
-    return c.json({ detail: 'Clubs, Deals and Meetups require a public profile. Your account privacy has not changed.', code: 'LISTING_PUBLIC_PROFILE_REQUIRED' }, 403);
+    return c.json({ detail: 'Public listings require a public profile. Your account privacy has not changed.', code: 'LISTING_PUBLIC_PROFILE_REQUIRED' }, 403);
+  }
+  let notesCall: ReturnType<typeof openCallInput> | undefined;
+  if (postType === 'open_call') {
+    try {
+      if (!clientRequestId || (b.visibility && b.visibility !== 'public') || b.images?.length || b.image) throw new TeaInputError();
+      notesCall = openCallInput(b);
+    } catch {
+      return c.json({ detail: 'Enter a title, short description, role, spots, payment choice and future reply deadline.', code:'INVALID_OPEN_CALL' },400);
+    }
+  }
+  if (b.notes_origin === true && !['club','meetup','open_call'].includes(postType)) {
+    return c.json({detail:'Choose Club, Open Call or Meetup.'},400);
   }
   const retiredInput = retiredPostInputError(b, sanitizeMediaReferences(b.images, b.image).length);
   if (retiredInput) return c.json(retiredInput, 400);
@@ -17202,6 +17221,8 @@ api.post('/posts', authMiddleware, async (c) => {
   if ((placeName || placeFormattedAddress) && privatePlace(placeName, placeFormattedAddress, placeCategory)) {
     return c.json({ detail: 'Private home-style addresses cannot be added as public place tags.' }, 400);
   }
+  if ((b.notes_origin || notesCall) && (postType === 'meetup' || placeName || placeProviderId || b.place_lat != null || b.place_lng != null)
+      && !resolvedTag(b)) return c.json({detail:'Select a place from search results.'},400);
   const isCheckin = postType === 'check_in' && placeProviderId ? 1 : 0;
   const location = placeFormattedAddress || placeName || null;
   const displayCity = cleanText(b.display_city, 80);
@@ -17261,9 +17282,11 @@ api.post('/posts', authMiddleware, async (c) => {
     return c.json({ detail: 'Write a headline on the first cover item.', code: 'COVER_HEADLINE_REQUIRED' }, 400);
   }
   if (postTitle || postContent || mediaWriting.length || b.commerce?.title || b.commerce?.description) {
-    const activity = ['club', 'deal', 'meetup'].includes(postType);
+    const activity = ['club', 'deal', 'meetup', 'open_call'].includes(postType);
     const fields = [postTitle, postContent, ...mediaWriting.map(item => item.writing.text)];
     if (activity) fields.push(b.commerce?.title, b.commerce?.description);
+    if (notesCall) fields.push(notesCall.role, notesCall.payDetails);
+    if (b.notes_origin || notesCall) fields.push(placeName,placeFormattedAddress,b.place_neighborhood);
     if (postType === 'meetup') fields.push(creatorEvent?.venueName, creatorEvent?.address,
       b.commerce?.location_name, b.commerce?.locationName, b.commerce?.address);
     const textToScreen = [...new Set(fields.filter(value => typeof value === 'string' && value.trim()))].join('\n');
@@ -17460,7 +17483,15 @@ api.post('/posts', authMiddleware, async (c) => {
     clientRequestId,
     createdAt,
   };
-  const supabasePostRow = supabasePrimaryPostCreatePayload(supabaseInput);
+  if (notesCall && Date.parse(notesCall.deadline)<=Date.now()) return c.json({detail:'Choose a future reply deadline.'},400);
+  const supabasePostRow = {
+    ...supabasePrimaryPostCreatePayload(supabaseInput),
+    ...(notesCall ? {notes_call:notesCall} : {}),
+  };
+  if (notesCall || b.notes_origin) supabasePostRow.location ??= '';
+  if ((notesCall || b.notes_origin) && resolvedTag(b)) {
+    Object.assign(supabasePostRow.metadata.place,{neighborhood:cleanText(b.place_neighborhood,80)});
+  }
   let insertedPostRow = supabasePostRow;
   let createdCommerce: any = null;
   try {
@@ -19172,7 +19203,7 @@ async function sendDirectMessage(c: any, interest = false) {
   let attachment: ReturnType<typeof interestAttachment> | undefined;
   let deadline = Infinity;
   if (interest) {
-    const unknown = rejectUnknownFields(c, b, ['source', 'id', 'message', 'client_request_id']);
+    const unknown = rejectUnknownFields(c, b, ['source', 'id', 'message', 'client_request_id','work_sample_id','open_call']);
     if (unknown) return unknown;
     if (typeof b?.client_request_id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,120}$/.test(b.client_request_id)) {
       return c.json({ detail: 'Invalid send request ID.' }, 400);
@@ -19181,14 +19212,23 @@ async function sendDirectMessage(c: any, interest = false) {
     if (!message || message.length > 2000 || compositionCharacterCount(message) > 500) {
       return c.json({ detail: 'Enter a private message of up to 500 characters.' }, 400);
     }
-    const target = await teaInterestTarget(teaDependencies(c, userId, true), userId, b.source, b.id);
+    const deps = teaDependencies(c,userId,true);
+    if (b.open_call && (b.source!=='post' || typeof b.id!=='string')) throw new TeaInputError();
+    const call = b.open_call === true ? await readOpenCall(deps,b.id,userId) : null;
+    if (call && (call.item.creatorID===userId || call.item.destination.id!==b.id)) throw new TeaUnavailable();
+    if (!call && b.work_sample_id != null) throw new TeaInputError();
+    const sample = b.work_sample_id != null ? await workSample(deps,userId,b.work_sample_id) : null;
+    const target = call ? {id:call.item.destination.id, postID:call.postId, title:call.item.name, creatorID:call.item.creatorID,
+      deadline:call.item.status==='active' ? Date.parse(call.item.expiresAt) : 0}
+      : await teaInterestTarget(deps, userId, b.source, b.id);
     deadline = target.deadline;
     const title = cleanText(target.title, 180);
     if (!title || publicId(target.creatorID, 120) !== target.creatorID) {
       return c.json({ detail: 'This listing is unavailable for private replies.', code: 'TEA_UNAVAILABLE' }, 404);
     }
     attachment = interestAttachment(target.postID, title);
-    const content = 'Re: ' + title + '\n' + attachment.url + '\n' + message;
+    if (call) Object.assign(attachment,{call_id:target.id, ...(sample ? {sample_id:b.work_sample_id} : {})});
+    const content = 'Re: ' + title + '\n' + attachment.url + '\n' + message + (sample ? '\nWork sample: '+sample : '');
     if (content.length > 2000) return c.json({ detail: 'Please shorten your message.' }, 400);
     listingId = b.source + ':' + target.id;
     b = { content, receiver_id: target.creatorID, client_request_id: b.client_request_id };
@@ -19258,6 +19298,7 @@ async function sendDirectMessage(c: any, interest = false) {
       return sent(previous[0]);
     }
   }
+  if (interest && Date.now() >= deadline) throw new TeaUnavailable();
   if (content && !mediaUrl) {
     const recentDuplicate = await supabaseAdminQueryRows(c, 'app_messages', {
       select: 'id,body',
@@ -20687,6 +20728,33 @@ mountTeaClubs(api, {
   },
   restriction: c => enforceUserRestriction(c, getUserId(c), 'messaging'),
   site: path => 'https://captro-site.pages.dev/' + path,
+});
+
+// Use a request body to keep the reader's approximate area out of URLs.
+api.post('/tea/discovery',teaAuth,async c => {
+  const oversized=rejectLargeRequest(c,4096);
+  if (oversized) return oversized;
+  const body=await c.req.json().catch(()=>null);
+  return handleTea(c,(viewer,deps)=>notesDiscovery(deps,c.env.JWT_SECRET,viewer,body,
+    args=>supabaseAdminRpc(c,'captro_notes_discovery',args),
+    notes=>teaResponseAuthors(c,notes),c.env.NOTES_NEARBY_RADIUS_KM));
+});
+api.get('/tea/calls/:id',teaAuth,c=>handleTea(c,(viewer,deps)=>readOpenCall(deps,c.req.param('id'),viewer)));
+api.put('/tea/calls/:id',authMiddleware,async c=>{
+  c.header('Cache-Control','private, no-store');
+  const actor=getUserId(c);
+  const denied=await enforceUserRestriction(c,actor,'posting') || await enforceRateLimit(c,'notes_call_update',actor,30,60);
+  if (denied) return denied;
+  const body=await c.req.json().catch(()=>null);
+  if (!body || Object.keys(body).length!==1 || !Number.isInteger(body.spots) || body.spots<0 || body.spots>9999)
+    return c.json({detail:'Choose a valid number of spots.'},400);
+  return handleTea(c,async (viewer,deps)=>{
+    const call=await readOpenCall(deps,c.req.param('id'),viewer);
+    if (viewer!==call.item.creatorID) throw new TeaUnavailable();
+    const updated=await supabaseAdminRpc(c,'captro_notes_set_spots',{p_actor:viewer,p_id:call.item.destination.id,p_spots:body.spots});
+    if (!updated) throw new TeaUnavailable();
+    return readOpenCall(deps,c.req.param('id'),viewer);
+  });
 });
 
 api.get('/tea', teaAuth, c => handleTea(c, (viewer, deps) =>

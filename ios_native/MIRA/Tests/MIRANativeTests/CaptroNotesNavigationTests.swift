@@ -3,8 +3,8 @@ import XCTest
 
 final class CaptroNotesNavigationTests: XCTestCase {
   func testRetiredAndUnknownFiltersAlwaysReturnToAll() {
-    XCTAssertEqual(CaptroNotesFilter.tabs.map(\.rawValue), ["All", "Clubs"])
-    for previous in ["Meet", "Events", "Nearby", "", "unknown"] {
+    XCTAssertEqual(CaptroNotesFilter.tabs.map(\.rawValue), ["All", "Club", "Open Call", "Meetup"])
+    for previous in ["Meet", "Events", "Deal", "Deals", "Nearby", "", "unknown"] {
       XCTAssertEqual(CaptroNotesFilter.restore(previous), .all)
     }
   }
@@ -12,8 +12,54 @@ final class CaptroNotesNavigationTests: XCTestCase {
   func testExistingFiltersAndActivityNavigation() {
     XCTAssertEqual(CaptroNotesFilter.restore("All"), .all)
     XCTAssertEqual(CaptroNotesFilter.restore("Clubs"), .clubs)
-    XCTAssertEqual(CaptroNotesFilter.restore("Activities"), .activities)
-    XCTAssertEqual(CaptroNotesFilter.activities.selectedTab, .clubs)
+    XCTAssertEqual(CaptroNotesFilter.restore("Activities"), .all)
+    XCTAssertEqual(CaptroNotesFilter.tabs.map(\.kind), ["all","club","open_call","meetup"])
+    let area = CaptroNotesArea(label: "Fordham", city: "Bronx", region: "NY", lat: 40.86, lng: -73.89)
+    XCTAssertEqual(area.cityLabel, "NYC")
+  }
+
+  func testOpenCallRequiresRoleAndPayChoiceAndDoesNotInheritTheReaderArea() throws {
+    let now = Date()
+    var draft = CaptroCallDraft()
+    draft.title = "Poster collaboration"
+    draft.summary = "Help us illustrate a neighborhood print."
+    XCTAssertNotNil(draft.issue(at: now))
+    draft.role = "Illustrator"
+    XCTAssertNotNil(draft.issue(at: now))
+    draft.paid = false
+    XCTAssertNil(draft.issue(at: now))
+    XCTAssertEqual(draft.payload.openCall.spots, 1)
+    XCTAssertEqual(draft.payload.visibility, "public")
+    XCTAssertNil(draft.payload.placeLat)
+    XCTAssertNil(draft.payload.placeLng)
+    XCTAssertNotNil(draft.issue(at: draft.deadline))
+
+    let restored = try JSONDecoder().decode(CaptroCallDraft.self, from: JSONEncoder().encode(draft))
+    XCTAssertEqual(restored.requestID, draft.requestID)
+    let encoder = JSONEncoder()
+    encoder.keyEncodingStrategy = .convertToSnakeCase
+    let object = try JSONSerialization.jsonObject(with: encoder.encode(restored.payload)) as? [String: Any]
+    XCTAssertEqual(object?["post_type"] as? String, "open_call")
+    XCTAssertEqual(object?["client_request_id"] as? String, draft.requestID)
+    XCTAssertNil(object?["place_lat"])
+    let call = try XCTUnwrap(object?["open_call"] as? [String: Any])
+    XCTAssertEqual(call["role"] as? String, draft.role)
+    XCTAssertEqual(call["paid"] as? Bool, false)
+    XCTAssertEqual(call["deadline"] as? String, draft.deadline.ISO8601Format())
+  }
+
+  func testCallReplyIncludesOnlySelectedSampleAndRetriesSameOperation() throws {
+    let now = Date()
+    var reply = try XCTUnwrap(CaptroListingInterest(source: "post", id: "call", kind: "open_call",
+      scope: "account1", deadline: now.addingTimeInterval(60)))
+    XCTAssertNil(reply.request("", scope: "account1", at: now))
+    let original = try XCTUnwrap(reply.request("I illustrate", scope: "account1", at: now, workSampleId: "p1"))
+    XCTAssertEqual(original.openCall, true)
+    XCTAssertEqual(original.workSampleId, "p1")
+    XCTAssertEqual(reply.request("I illustrate", scope: "account1", at: now, workSampleId: "p1"), original)
+    XCTAssertNil(reply.request("I illustrate", scope: "account2", at: now))
+    XCTAssertNil(reply.request("I illustrate", scope: "account1", at: now.addingTimeInterval(60)))
+    XCTAssertNotEqual(reply.request("I illustrate", scope: "account1", at: now)?.clientRequestId, original.clientRequestId)
   }
 
   func testStoryTrayKeepsMusicAndDropsExpiredItems() throws {
