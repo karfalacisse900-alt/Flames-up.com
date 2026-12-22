@@ -33,6 +33,7 @@ cp "$root/Tests/MIRANativeTests/CaptroActivityCreationTests.swift" "$root/Tests/
   echo 'import Foundation'
   sed -n -E '/^struct (CaptroTeaDestination|CaptroTeaEntry|CaptroTeaPage):/,/^}/p' "$app/Screens/CaptroTeaView.swift"
   sed -n '/^struct CaptroOpenCall:/,/^}/p' "$app/Screens/CaptroOpenCall.swift"
+  sed -n '/^extension CaptroTeaReplyTarget {/,/^}/p' "$app/Screens/CaptroTeaSelectableText.swift"
   sed -n '/^enum CaptroListingTime {/,/^}/p' "$app/Models/CaptroCommerce.swift"
   sed -n '/^enum CaptroRefreshFailure {/,/^}/p' "$app/Services/CaptroRefreshState.swift"
   sed -n '/^@MainActor final class CaptroTeaNotesListModel:/,/^}/p' "$app/Services/CaptroTeaNotesState.swift"

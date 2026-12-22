@@ -79,7 +79,7 @@ import Foundation
 
   private func legacyPage(for selection: CaptroNotesQuery, after cursor: CaptroLegacyNotesCursor?) async throws -> CaptroDiscoveryPage {
     typealias Written = CaptroTeaConversationPage<CaptroTeaConversation>
-    @MainActor func read<Page: Decodable>(_ path: String, _ token: String?) async throws -> Page? {
+    @Sendable @MainActor func read<Page: Decodable>(_ path: String, _ token: String?) async throws -> Page? {
       try Task.checkCancellation()
       guard cursor == nil || token != nil else { return nil }
       let suffix = token.map { (path.contains("?") ? "&" : "?") + "cursor=" + $0 } ?? ""
