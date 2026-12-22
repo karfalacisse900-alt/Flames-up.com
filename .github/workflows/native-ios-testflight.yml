@@ -8,7 +8,7 @@ on:
         type: string
         default: ''
       review_action:
-        description: Inspect, select, submit, or replace the waiting 936.1 submission with 963.1
+        description: Inspect, select, submit, or replace the waiting 963.1 submission with 970.1
         type: choice
         options: [inspect, select_build, submit, replace_waiting]
         default: inspect

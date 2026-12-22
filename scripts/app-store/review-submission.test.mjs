@@ -31,7 +31,7 @@ function fixture(overrides = {}) {
       } else { assert.fail('Unexpected write to ' + endpoint); }
       return { data: { id: 'review' } };
     }
-    const version = { id: versionID, attributes: { platform: 'IOS', versionString: '1.0.1', releaseType: db.releaseType, appStoreState: db.versionState } };
+    const version = { id: versionID, attributes: { platform: 'IOS', versionString: '1.0.1', releaseType: db.releaseType, earliestReleaseDate: db.earliestReleaseDate, appStoreState: db.versionState } };
     switch (endpoint) {
       case 'apps': return { data: [{ id: '6777888591', attributes: { bundleId: 'com.captro.app' } }] };
       case 'apps/6777888591/appStoreVersions': return { data: [version] };
@@ -108,9 +108,10 @@ test('selection alone verifies the new build and leaves review resolution and su
 });
 
 const waiting = {
-  selected: '936.1', build: '963.1', sdk: '24A94232', buildID: '6669f10f-17c5-41dd-bdec-ceefd19f6a2e',
-  reviewID: '7eb63d39-8c75-429b-a700-eb592445c6d1', itemID: 'N2ViNjNkMzktOGM3NS00MjliLWE3MDAtZWI1OTI0NDVjNmQxfDZ8ODk2ODMyOTc4',
-  versionState: 'WAITING_FOR_REVIEW', reviewState: 'WAITING_FOR_REVIEW', items: ['READY_FOR_REVIEW'], releaseType: 'AFTER_APPROVAL',
+  selected: '963.1', build: '970.1', sdk: '24A94232', buildID: '27802034-e972-4ac5-94df-244087cff896',
+  reviewID: '2e3e76c5-e0ee-4874-84f6-5c2ac2f75eda', itemID: 'MmUzZTc2YzUtZTBlZS00ODc0LTg0ZjYtNWMyYWMyZjc1ZWRhfDZ8ODk2ODMyOTc4',
+  versionState: 'WAITING_FOR_REVIEW', reviewState: 'WAITING_FOR_REVIEW', items: ['READY_FOR_REVIEW'], releaseType: 'SCHEDULED',
+  earliestReleaseDate: '2026-12-14T15:00:00-08:00',
 };
 
 test('replaces the sole waiting build only on explicit request and waits for Apple to unlock the version', async () => {
@@ -125,7 +126,8 @@ test('replaces the sole waiting build only on explicit request and waits for App
   const result = await submit(request, waiting.build, waiting.sdk, options);
   assert.equal(result.state, 'WAITING_FOR_REVIEW');
   assert.equal(result.selected, waiting.build);
-  assert.equal(result.releaseType, 'AFTER_APPROVAL');
+  assert.equal(result.releaseType, 'SCHEDULED');
+  assert.equal(result.earliestReleaseDate, waiting.earliestReleaseDate);
   assert.equal(result.submissions.length, 1);
   assert.deepEqual(writes[0][2].attributes, { canceled: true });
   assert.deepEqual(writes[4][2].attributes, { submitted: true });
@@ -136,7 +138,8 @@ test('replaces the sole waiting build only on explicit request and waits for App
 test('never cancels an unexpected submission or a build in review, and never replaces with an unverified candidate', async () => {
   for (const diff of [{ selected: '937.1' }, { buildID: 'another' }, { reviewID: 'other' }, { itemID: 'other' },
     { reviewState: 'IN_REVIEW' }, { versionState: 'IN_REVIEW' }, { items: ['READY_FOR_REVIEW', 'READY_FOR_REVIEW'] },
-    { releaseType: 'MANUAL' }, { imageState: 'FAILED' }, { reviewState: 'UNRESOLVED_ISSUES', versionState: 'REJECTED' }]) {
+    { releaseType: 'MANUAL' }, { releaseType: 'AFTER_APPROVAL' }, { earliestReleaseDate: null },
+    { imageState: 'FAILED' }, { reviewState: 'UNRESOLVED_ISSUES', versionState: 'REJECTED' }]) {
     const { request, writes } = fixture({ ...waiting, ...diff });
     await assert.rejects(submit(request, waiting.build, waiting.sdk, { ...controls, replaceWaiting: true }));
     assert.equal(writes.length, 0);
