@@ -108,7 +108,8 @@ import Foundation
       return left == right ? $0.id > $1.id : left > right
     }
     let next = CaptroLegacyNotesCursor(notes: written?.nextCursor, activities: listings?.nextCursor)
-    if sorted.isEmpty, next.pageID == nil, cursor == nil { throw MIRAAPIError.emptyResponse }
+    if sorted.isEmpty, next.pageID == nil, cursor == nil, selection.filter == .all,
+       written == nil || listings == nil { throw MIRAAPIError.emptyResponse }
     return CaptroDiscoveryPage(items: sorted, nextCursor: nil, legacy: next)
   }
 
@@ -137,7 +138,13 @@ import Foundation
     let task = Task { [weak self] in
       guard let self, self.flightID == token, owner == self.api.presentationScope, self.revision == expectedRevision else { return }
       loading = true; error = nil
-      defer { if flightID == token { loading = false } }
+      defer {
+        if flightID == token {
+          flight = nil
+          flightID = nil
+          loading = false
+        }
+      }
       do {
         if reset, !loaded, rows.isEmpty,
            let cached = await MIRALocalJSONCache.load(CaptroDiscoveryPage.self,
@@ -204,7 +211,6 @@ import Foundation
       }
     }
     flight = task; await task.value
-    if flightID == token { flight = nil; flightID = nil }
   }
 }
 

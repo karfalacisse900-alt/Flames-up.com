@@ -35,6 +35,13 @@ cp "$root/Tests/MIRANativeTests/CaptroActivityCreationTests.swift" "$root/Tests/
   sed -n '/^struct CaptroOpenCall:/,/^}/p' "$app/Screens/CaptroOpenCall.swift"
   sed -n '/^extension CaptroTeaReplyTarget {/,/^}/p' "$app/Screens/CaptroTeaSelectableText.swift"
   sed -n '/^enum CaptroListingTime {/,/^}/p' "$app/Models/CaptroCommerce.swift"
+  # Decode the isolated Worker fixture with the released declarations too.
+  # The written Note and destination types are unchanged in these releases.
+  git show "651b7b5d:$app/Screens/CaptroTeaView.swift" | sed -n -E '/^struct (CaptroTeaEntry|CaptroTeaPage):/,/^}/p' |
+    sed 's/CaptroTeaEntry/LegacyEntry/g; s/CaptroTeaPage/LegacyPage/g'
+  git show "651b7b5d:$app/Models/CaptroListingInterest.swift" | sed -n '/^public struct CaptroInterestContext:/,/^}/p'
+  git show "d4bc46ef:$app/Models/CaptroNotesQuery.swift" | sed -n '/^struct CaptroDiscoveryRow:/,$p' |
+    sed 's/CaptroDiscoveryRow/PreviousRow/g; s/CaptroDiscoveryPage/PreviousPage/g'
   sed -n '/^enum CaptroRefreshFailure {/,/^}/p' "$app/Services/CaptroRefreshState.swift"
   sed -n '/^@MainActor final class CaptroTeaNotesListModel:/,/^}/p' "$app/Services/CaptroTeaNotesState.swift"
 } > "$work/NotesList.swift"

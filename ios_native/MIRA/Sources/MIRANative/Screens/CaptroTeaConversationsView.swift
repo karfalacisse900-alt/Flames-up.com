@@ -114,7 +114,7 @@ struct CaptroTeaConversationsList: View {
     let fartherStart = visibleRows.first { $0.displaySection == .farther }?.id
     let generalStart = visibleRows.first { $0.displaySection == .allPlaces }?.id
     return List {
-      if model.legacy != nil, !visibleRows.isEmpty {
+      if model.legacy != nil, model.error == nil {
         HStack {
           Text(query.area == nil ? "All places" : "Nearby temporarily unavailable · All places")
             .font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary)
@@ -176,8 +176,8 @@ struct CaptroTeaConversationsList: View {
       }
       if let cursor = model.loadMoreID, model.error == nil {
         ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
-          .task(id: "\(cursor)-\(active)") {
-            if active { await model.load(reset: false) }
+          .task(id: "\(cursor)-\(active)-\(model.loading)") {
+            if active, !model.loading { await model.load(reset: false) }
           }
       }
     }

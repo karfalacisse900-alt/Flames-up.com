@@ -1,0 +1,202 @@
+{
+  "legacy": {
+    "items": [
+      {
+        "id": "activity:00000000-0000-4000-8000-000000000103",
+        "kind": "club",
+        "name": "Queens club",
+        "status": "active",
+        "color": "sage",
+        "icon": "people",
+        "timestamp": "2026-12-22T00:41:58.252Z",
+        "destination": {
+          "source": "activity",
+          "id": "00000000-0000-4000-8000-000000000103"
+        },
+        "startsAt": null,
+        "endsAt": null,
+        "expiresAt": null,
+        "timeZone": null,
+        "locationName": null,
+        "address": null,
+        "city": null,
+        "paymentModel": "free",
+        "creatorID": "creator",
+        "creatorName": "Creator One",
+        "creatorPhoto": null,
+        "summary": "Create a neighborhood print."
+      }
+    ],
+    "nextCursor": null
+  },
+  "legacyNotes": {
+    "items": [
+      {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "body": "Walk?",
+        "links": [],
+        "title": "Untagged",
+        "author": {
+          "id": "creator",
+          "name": "Creator One",
+          "username": ""
+        },
+        "version": 1,
+        "isAuthor": false,
+        "createdAt": "2026-12-21T19:41:58.266-05:00",
+        "following": false,
+        "sentences": [
+          {
+            "id": "1:0:5",
+            "version": 1,
+            "start": 0,
+            "end": 5,
+            "quote": "Walk?"
+          }
+        ]
+      }
+    ],
+    "nextCursor": null
+  },
+  "legacyDM": {
+    "post_id": "00000000-0000-4000-8000-000000001004",
+    "title": "Previous deal",
+    "url": "https://captro.app/post/00000000-0000-4000-8000-000000001004",
+    "message": "Hello"
+  },
+  "discovery": {
+    "items": [
+      {
+        "note": {
+          "id": "00000000-0000-4000-8000-000000000009",
+          "body": "Walk?",
+          "links": [],
+          "title": "Untagged",
+          "author": {
+            "id": "creator",
+            "name": "Creator One",
+            "username": ""
+          },
+          "version": 1,
+          "isAuthor": false,
+          "createdAt": "2026-12-21T19:41:58.266-05:00",
+          "following": false,
+          "sentences": [
+            {
+              "id": "1:0:5",
+              "version": 1,
+              "start": 0,
+              "end": 5,
+              "quote": "Walk?"
+            }
+          ]
+        },
+        "section": "all_places",
+        "cityFallback": false
+      },
+      {
+        "listing": {
+          "id": "activity:00000000-0000-4000-8000-000000000103",
+          "kind": "club",
+          "name": "Queens club",
+          "status": "active",
+          "color": "sage",
+          "icon": "people",
+          "timestamp": "2026-12-22T00:41:58.252Z",
+          "destination": {
+            "source": "activity",
+            "id": "00000000-0000-4000-8000-000000000103"
+          },
+          "startsAt": null,
+          "endsAt": null,
+          "expiresAt": null,
+          "timeZone": null,
+          "locationName": null,
+          "address": null,
+          "city": null,
+          "paymentModel": "free",
+          "creatorID": "creator",
+          "creatorName": "Creator One",
+          "creatorPhoto": null,
+          "summary": "Create a neighborhood print."
+        },
+        "section": "all_places",
+        "cityFallback": false,
+        "placeLabel": "Queens"
+      },
+      {
+        "listing": {
+          "id": "post:00000000-0000-4000-8000-000000000002",
+          "kind": "open_call",
+          "name": "open_call 2",
+          "summary": "Create a neighborhood print.",
+          "color": "lilac",
+          "icon": "people",
+          "timestamp": "2026-12-22T00:41:58.249Z",
+          "status": "active",
+          "creatorID": "creator",
+          "creatorName": "Creator One",
+          "creatorPhoto": null,
+          "destination": {
+            "source": "post",
+            "id": "00000000-0000-4000-8000-000000000002"
+          },
+          "expiresAt": "2026-12-23T00:42:54.549Z",
+          "locationName": "Fordham",
+          "address": null,
+          "timeZone": "America/New_York",
+          "call": {
+            "paid": false,
+            "role": "Illustrator",
+            "when": null,
+            "spots": 1,
+            "deadline": "2026-12-23T00:42:54.549Z",
+            "timeZone": "America/New_York",
+            "payDetails": null
+          }
+        },
+        "section": "all_places",
+        "cityFallback": false,
+        "placeLabel": "Bronx"
+      },
+      {
+        "listing": {
+          "id": "post:00000000-0000-4000-8000-000000000001",
+          "kind": "meetup",
+          "name": "meetup 1",
+          "status": "active",
+          "color": "navy",
+          "icon": "people",
+          "timestamp": "2026-12-22T00:41:58.244Z",
+          "destination": {
+            "source": "post",
+            "id": "00000000-0000-4000-8000-000000000001"
+          },
+          "startsAt": "2026-12-22T00:42:54.550Z",
+          "endsAt": "2026-12-23T00:42:54.549Z",
+          "expiresAt": null,
+          "timeZone": "America/New_York",
+          "locationName": "Mott Haven Studio",
+          "address": "350 East 140th Street, Bronx, NY",
+          "city": "Bronx",
+          "paymentModel": "free",
+          "post": {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "title": "meetup 1",
+            "content": "Create a neighborhood print.",
+            "post_type": "meetup",
+            "user_id": "creator"
+          },
+          "creatorID": "creator",
+          "creatorName": "Creator One",
+          "creatorPhoto": null,
+          "summary": "Create a neighborhood print."
+        },
+        "section": "all_places",
+        "cityFallback": false,
+        "placeLabel": "Bronx"
+      }
+    ],
+    "nextCursor": null
+  }
+}
