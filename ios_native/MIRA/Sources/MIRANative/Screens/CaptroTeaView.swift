@@ -263,7 +263,9 @@ enum CaptroTeaPalette: String {
         MIRAHairline(color: CaptroTeaStyle.separator)
         CaptroTeaConversationsList(
           api: api, active: isActive && path.isEmpty, viewerID: viewerID, signIn: signIn,
-          created: created, query: query, openActivity: { if path.isEmpty { path.append($0) } }
+          created: created, query: query,
+          showAllTypes: { select(CaptroNotesQuery(filter: .all, area: query.area)) },
+          openActivity: { if path.isEmpty { path.append($0) } }
         ) { post in
           if path.isEmpty { path.append(post) }
         }

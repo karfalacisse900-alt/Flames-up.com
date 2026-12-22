@@ -14,6 +14,14 @@ struct CaptroNotesQuery: Codable, Equatable {
     guard let area else { return "timeline.notes.v2." + filter.kind }
     return "timeline.notes.v2.\(filter.kind).\(area.cacheID.uuidString)"
   }
+  func matches(_ row: CaptroDiscoveryRow, at date: Date) -> Bool {
+    if let entry = row.listing {
+      return ["club", "open_call", "meetup"].contains(entry.kind)
+        && (filter == .all || filter.kind == entry.kind) && entry.discoverable(at: date)
+    }
+    return row.note != nil && filter == .all
+  }
+
   struct Body: Encodable {
     struct Origin: Encodable {
       let city, region: String
@@ -28,15 +36,43 @@ struct CaptroNotesQuery: Codable, Equatable {
   }
 }
 
+enum CaptroNotesSection: String, Codable {
+  case nearby, farther, allPlaces = "all_places"
+
+  var title: String {
+    switch self {
+    case .nearby: return "Nearby"
+    case .farther: return "A little farther"
+    case .allPlaces: return "All places"
+    }
+  }
+}
+
 struct CaptroDiscoveryRow: Codable, Identifiable {
   var note: CaptroTeaConversation?
   var listing: CaptroTeaEntry?
   var cityFallback = false
   var placeLabel: String?
+  var section: CaptroNotesSection?
+
+  // Snapshots from 970.1 predate the section field.
+  var displaySection: CaptroNotesSection { section ?? (cityFallback ? .farther : .nearby) }
   var id: String { note?.id ?? listing?.id ?? "" }
 }
 
 struct CaptroDiscoveryPage: Codable {
   let items: [CaptroDiscoveryRow]
   let nextCursor: String?
+  var legacy: CaptroLegacyNotesCursor?
+}
+
+// The two legacy endpoints have independent cursors. Neither may be sent to discovery.
+struct CaptroLegacyNotesCursor: Codable {
+  let notes: String?
+  let activities: String?
+
+  var pageID: String? {
+    guard notes != nil || activities != nil else { return nil }
+    return (notes ?? "") + ":" + (activities ?? "")
+  }
 }

@@ -95,7 +95,9 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
   };
   const read=async args=>(await query('select captro_notes_discovery($1,$2,$3,$4,$5,$6,$7,$8,$9) as result',Object.values(args)))[0].result;
   const page=(area,kind='all',cursor,radius,viewer='reader')=>notesDiscovery(deps,'notes-local-testing-secret',viewer,{area,kind,cursor},read,async rows=>rows,radius);
-  const labels=p=>p.items.map(r=>(r.cityFallback?'far ':'')+(r.listing?.kind??'note'));
+  const labels=p=>p.items.map(r=>(r.section==='farther'?'far ':'')+(r.listing?.kind??'note'));
+  const fordham={lat:40.862,lng:-73.898,city:'Bronx',region:'NY'};
+  const distant={lat:41.765,lng:-72.673,city:'Hartford',region:'CT'};
   // Build 963.1 sends independent listing and written-Note requests. Use the
   // original paths, public activity payloads and cursors on the migrated schema.
   const secret='notes-local-testing-secret';
@@ -135,15 +137,27 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
   const deal=await query('select * from app_posts where id=$1',[id(4)]);
   for(const area of [bronx,harlem]) {
     const p=await page(area);
-    assert.deepEqual(labels(p).sort(),['far club','meetup','open_call']);
+    assert.deepEqual(labels(p).sort(),['far club','meetup','note','open_call']);
     assert.doesNotMatch(JSON.stringify(p),/"(lat|lng|latitude|longitude|rank|providerPlaceId)"|40\.813/);
     assert.deepEqual(labels(await page(area,'club')),['far club']);
     assert.deepEqual(labels(await page(area,'open_call')),['open_call']);
     assert.deepEqual(labels(await page(area,'meetup')),['meetup']);
   }
-  assert.deepEqual(labels(await page(queens)).sort(),['club','far meetup','far open_call']);
+  assert.deepEqual(labels(await page(queens)).sort(),['club','far meetup','far open_call','note']);
   assert.deepEqual(labels(await page(null)).sort(),['club','meetup','note','open_call']);
   assert.deepEqual(labels(await page(harlem,'meetup',null,'0.2')),['far meetup']);
+  for (const actor of ['', 'reader']) {
+    const emptyLocal=await page(fordham,'all',undefined,undefined,actor);
+    assert.deepEqual(emptyLocal.items.map(r=>r.section),['farther','farther','farther','all_places']);
+    assert.equal(emptyLocal.items[2].placeLabel,'Queens');
+    assert.equal(emptyLocal.items[3].note.title,'Untagged');
+    const onlyGeneral=await page(distant,'all',undefined,undefined,actor);
+    assert.deepEqual(onlyGeneral.items, (await page(null,'all',undefined,undefined,actor)).items);
+    assert.ok(onlyGeneral.items.every(r=>r.section==='all_places' && r.cityFallback===false));
+    const interstate=await page({city:'Fort Lee',region:'NJ',lat:40.85,lng:-73.97},'meetup');
+    assert.equal(interstate.items[0].section,'farther');
+    assert.equal(interstate.items[0].placeLabel,'Bronx');
+  }
   assert.deepEqual(await query('select * from app_users'),before);
   await assert.rejects(page(null,'deal'));await assert.rejects(page(null,'event'));
   await db.exec("insert into app_blocks values('reader','creator')");
@@ -177,9 +191,8 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
   for(let i=10;i<55;i++) await insert(i,'club',{place:place('Selected',i<20?bronx:queens)});
   const sufficient=await page(queens);
   const localTail=await page(queens,'all',sufficient.nextCursor);
-  assert.equal(localTail.nextCursor,null);
-  assert.equal(localTail.items.length,16);
-  assert.ok(!localTail.items.some(r=>r.cityFallback));
+  assert.ok(localTail.nextCursor);
+  assert.deepEqual(localTail.items.map(r=>r.section),[...Array(16).fill('nearby'),...Array(4).fill('farther')]);
   const first=await page(bronx);
   assert.equal(first.items.length,20);
   await assert.rejects(page(queens,'all',first.nextCursor));
@@ -189,11 +202,29 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
   while(cursor) {
     const next=await page(bronx,'all',cursor);
     all=all.concat(next.items);cursor=next.nextCursor;
-    assert.ok(all.length<=47);
+    assert.ok(all.length<=48);
   }
-  assert.equal(new Set(all.map(r=>r.listing.id)).size,47);
-  assert.equal(all.length,47);
-  assert.deepEqual(all.map(r=>r.cityFallback),all.map(r=>r.cityFallback).sort());
+  assert.equal(new Set(all.map(r=>(r.listing??r.note).id)).size,48);
+  assert.equal(all.length,48);
+  assert.deepEqual(all.map(r=>r.section),[...Array(11).fill('nearby'),...Array(36).fill('farther'),'all_places']);
+  assert.equal((await page(fordham,'open_call')).items.length,0);
+  for(let i=110;i<156;i++) {
+    const tag=i<123?fordham:i<143?queens:i<150?distant:null;
+    await insert(i,'open_call',tag?{place:place('Test place',tag)}:{},openCallInput(input));
+  }
+  const calls=[];
+  let c;
+  do {
+    const chunk=await page(fordham,'open_call',c);
+    calls.push(...chunk.items);
+    assert.ok(calls.length<=46);
+    c=chunk.nextCursor;
+  } while(c);
+  assert.equal(new Set(calls.map(r=>r.listing.id)).size,46);
+  assert.ok(calls.every(r=>r.listing.kind==='open_call' && r.listing.call.spots===1));
+  assert.deepEqual(calls.map(r=>r.section),[...Array(13).fill('nearby'),...Array(20).fill('farther'),...Array(13).fill('all_places')]);
+  assert.ok(calls.slice(0,13).every(r=>r.placeLabel==='Bronx'));
+  assert.ok(calls.slice(13,33).every(r=>r.placeLabel==='Queens'));
   assert.deepEqual(await query('select * from app_posts where id=$1',[id(4)]),deal);
 });
 

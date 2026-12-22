@@ -27,4 +27,18 @@ cp "$root/Tests/MIRANativeTests/CaptroActivityCreationTests.swift" "$root/Tests/
     sed -n -E "/^public (struct|enum) $name[ :]/,/^}/p" "$app/Models/MIRAModels.swift"
   done
 } > "$target/Stories.swift"
+# Exercise the shipping list and query without booting a simulator. Extract
+# declarations that share a file with SwiftUI screens and unrelated models.
+{
+  echo 'import Foundation'
+  sed -n -E '/^struct (CaptroTeaDestination|CaptroTeaEntry|CaptroTeaPage):/,/^}/p' "$app/Screens/CaptroTeaView.swift"
+  sed -n '/^struct CaptroOpenCall:/,/^}/p' "$app/Screens/CaptroOpenCall.swift"
+  sed -n '/^enum CaptroListingTime {/,/^}/p' "$app/Models/CaptroCommerce.swift"
+  sed -n '/^enum CaptroRefreshFailure {/,/^}/p' "$app/Services/CaptroRefreshState.swift"
+  sed -n '/^@MainActor final class CaptroTeaNotesListModel:/,/^}/p' "$app/Services/CaptroTeaNotesState.swift"
+} > "$work/NotesList.swift"
+swiftc "$work/NotesList.swift" "$app/Models/CaptroTeaConversation.swift" "$app/Models/CaptroNotesQuery.swift" \
+  "$app/Models/CaptroNotesFilter.swift" scripts/native/check-notes-discovery.swift -o "$work/check-discovery"
+"$work/check-discovery"
+
 swift test --package-path "$work" --filter 'CaptroNotesNavigationTests|CaptroActivityCreationTests'

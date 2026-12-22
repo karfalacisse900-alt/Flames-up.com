@@ -8,13 +8,6 @@ create unique index notes_call_retry on public.app_posts
 create index notes_public_activity_time on public.app_posts (created_at desc, id desc)
   where visibility='public' and status='active' and post_type in ('club','meetup','open_call');
 
-create function public.captro_notes_city(city text, region text)
-returns text language sql immutable security invoker set search_path='' as $$
-  select case when lower(trim(region)) in ('ny','new york') and lower(trim(city)) in
-    ('nyc','new york','new york city','manhattan','bronx','the bronx','queens','brooklyn','staten island')
-    then 'nyc' else lower(trim(city)) || '/' || lower(trim(region)) end
-$$;
-
 -- Older gatherings can carry the schedule on the linked object or post.
 -- A malformed historical date must never prevent the rest of Notes loading.
 create function public.captro_notes_end(schedule jsonb) returns timestamptz
@@ -39,7 +32,7 @@ create function public.captro_notes_discovery(
 with candidates as (
   select n.id, 'note' as source, 'note' as kind, n.created_at as at_time, null::jsonb as place
   from public.app_tea_conversations n join public.app_users u on u.id=n.author_id
-  where p_kind='all' and p_area is null and n.status='active' and n.created_at<=p_snapshot
+  where p_kind='all' and n.status='active' and n.created_at<=p_snapshot
     and u.is_private=false and public.captro_tea_author_visible(p_viewer,n.author_id)
   union all
   select coalesce(a.id,p.id),case when a.id is null then 'post' else 'activity' end,
@@ -82,14 +75,17 @@ with candidates as (
       *power(sin(radians((place->>'lng')::float8-(p_area->>'lng')::float8)/2),2)))) end as km
   from candidates c
 ), ranked as (
-  select *, case when km>p_radius then 1 else 0 end as lane,
-    at_time - coalesce(km,0)*interval '4 hours' as rank_at
-  from located where p_area is null or km<=p_radius or
-    -- Only supplement a local result set smaller than a full page.
-    (km is not null and (select count(*) from (select 1 from located where km<=p_radius limit 20) nearby)<20
-      and nullif(place->>'city','') is not null
-      and public.captro_notes_city(place->>'city',place->>'region') =
-          public.captro_notes_city(p_area->>'city',p_area->>'region'))
+  -- One disjoint ordering for the whole snapshot, including pages after the
+  -- last local result. Untagged and distant posts share the chronological tail.
+  select *, case when p_area is null then 2
+                 when km<=p_radius then 0
+                 when km<=greatest(50.0,p_radius*2) then 1 else 2 end as lane,
+    case when km<=p_radius then at_time - km*interval '4 hours'
+         -- Use the same microsecond timestamp key as the other lanes. The
+         -- snapshot is fixed across pages, so closer places sort first.
+         when km<=greatest(50.0,p_radius*2) then p_snapshot - km*interval '1 hour'
+         else at_time end as rank_at
+  from located
 ), page as (
   select * from ranked where p_rank is null or lane>p_lane
     or (lane=p_lane and (rank_at,id,source)<(p_rank,p_id,p_source))
@@ -97,7 +93,7 @@ with candidates as (
 )
 select coalesce(jsonb_agg(jsonb_build_object(
   'id',q.id,'source',q.source,'kind',q.kind,'lane',q.lane,'rank',q.rank_at,
-  'label',coalesce(nullif(q.place->>'neighborhood',''),nullif(q.place->>'name',''),q.place->>'city'),
+  'label',coalesce(nullif(q.place->>'neighborhood',''),nullif(q.place->>'city',''),q.place->>'name'),
   'note',case when q.source='note' then public.captro_tea_post_json(n,p_viewer) end
 ) order by q.lane,q.rank_at desc,q.id desc,q.source desc),'[]'::jsonb)
 from page q left join public.app_tea_conversations n on q.source='note' and n.id=q.id
@@ -132,11 +128,11 @@ end $$;
 create trigger notes_call_send before insert on public.app_messages for each row
   when (new.media#>>'{interest,call_id}' is not null) execute function public.captro_notes_check_send();
 
-revoke all on function public.captro_notes_end(jsonb),public.captro_notes_city(text,text),public.captro_notes_check_send(),
+revoke all on function public.captro_notes_end(jsonb),public.captro_notes_check_send(),
   public.captro_notes_set_spots(text,uuid,integer),
   public.captro_notes_discovery(text,text,jsonb,float8,timestamptz,integer,timestamptz,uuid,text)
   from public,anon,authenticated;
-grant execute on function public.captro_notes_end(jsonb),public.captro_notes_city(text,text),public.captro_notes_check_send(),
+grant execute on function public.captro_notes_end(jsonb),public.captro_notes_check_send(),
   public.captro_notes_set_spots(text,uuid,integer),
   public.captro_notes_discovery(text,text,jsonb,float8,timestamptz,integer,timestamptz,uuid,text)
   to service_role;

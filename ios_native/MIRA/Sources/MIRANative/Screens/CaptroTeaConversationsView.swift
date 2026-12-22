@@ -75,6 +75,7 @@ struct CaptroTeaConversationsList: View {
   let signIn: () -> Void
   let created: CaptroTeaConversation?
   let query: CaptroNotesQuery
+  let showAllTypes: () -> Void
   let openActivity: (CaptroTeaEntry) -> Void
   let open: (CaptroTeaConversation) -> Void
   @StateObject private var model: CaptroTeaNotesListModel
@@ -87,8 +88,8 @@ struct CaptroTeaConversationsList: View {
   @Environment(\.scenePhase) private var scenePhase
 
   init(api: MIRAAPIClient, active: Bool, viewerID: String?, signIn: @escaping () -> Void, created: CaptroTeaConversation?,
-       query: CaptroNotesQuery, openActivity: @escaping (CaptroTeaEntry) -> Void, open: @escaping (CaptroTeaConversation) -> Void) {
-    self.query = query; self.openActivity = openActivity
+       query: CaptroNotesQuery, showAllTypes: @escaping () -> Void, openActivity: @escaping (CaptroTeaEntry) -> Void, open: @escaping (CaptroTeaConversation) -> Void) {
+    self.query = query; self.showAllTypes = showAllTypes; self.openActivity = openActivity
     self.viewerID = viewerID; self.signIn = signIn
     self.api = api; self.active = active; self.created = created; self.open = open
     _model = StateObject(wrappedValue: api.teaConversations.notesList())
@@ -97,12 +98,7 @@ struct CaptroTeaConversationsList: View {
   private var rows: [CaptroDiscoveryRow] {
     let now = max(eligibilityDate, Date())
     guard model.query == query else { return [] }
-    return model.rows.filter { row in
-      if let entry = row.listing {
-        return ["club", "open_call", "meetup"].contains(entry.kind) && entry.discoverable(at: now)
-      }
-      return row.note != nil && query.area == nil && query.filter == .all
-    }
+    return model.rows.filter { query.matches($0, at: now) }
   }
 
   private func prefetchEntries(in rows: [CaptroDiscoveryRow]) -> [CaptroTeaEntry] {
@@ -115,20 +111,37 @@ struct CaptroTeaConversationsList: View {
 
   var body: some View {
     let visibleRows = rows
-    let cityStart = visibleRows.first(where: \.cityFallback)?.id
+    let fartherStart = visibleRows.first { $0.displaySection == .farther }?.id
+    let generalStart = visibleRows.first { $0.displaySection == .allPlaces }?.id
     return List {
-      if visibleRows.isEmpty, model.error == nil, !model.loaded {
-        CaptroNotesPlaceholder(label: "Loading Notes")
-          .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
-          .accessibilityIdentifier("tea.conversations.loading")
-      } else if model.loaded && model.error == nil && !visibleRows.contains(where: { !$0.cityFallback }) {
-        Text(query.area != nil ? "No Notes nearby yet" : "No Notes yet. Tap the compose icon to start one.")
-          .font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary).listRowSeparator(.hidden)
-          .listRowBackground(MIRATheme.Color.appBackground)
+      if model.legacy != nil, !visibleRows.isEmpty {
+        HStack {
+          Text(query.area == nil ? "All places" : "Nearby temporarily unavailable · All places")
+            .font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary)
+          Spacer()
+          Button("Retry") { Task { await model.load(reset: true, force: true) } }
+            .frame(minHeight: 44).disabled(model.loading)
+        }.listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
+      }
+      if visibleRows.isEmpty, model.error == nil {
+        if !model.loaded || model.loadMoreID != nil {
+          CaptroNotesPlaceholder(label: "Loading Notes")
+            .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
+            .accessibilityIdentifier("tea.conversations.loading")
+        } else {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(query.filter == .all ? "No Notes yet." : "No active posts of this type yet.")
+              .font(.subheadline).foregroundStyle(MIRATheme.Color.textSecondary)
+            if query.filter != .all {
+              Button("Show all types", action: showAllTypes)
+                .foregroundStyle(CaptroTeaStyle.accent).frame(minHeight: 44)
+            }
+          }.listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
+        }
       }
       ForEach(visibleRows) { row in
-        if let area = query.area, row.id == cityStart {
-          Text("More in " + area.cityLabel).font(.headline)
+        if query.area != nil, model.legacy == nil, row.id == fartherStart || row.id == generalStart {
+          Text(row.displaySection.title).font(.headline)
             .listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
         }
         if let activity = row.listing {
@@ -161,7 +174,7 @@ struct CaptroTeaConversationsList: View {
           Button("Retry") { Task { await model.retry() } }.frame(minHeight: 44)
         }.listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
       }
-      if let cursor = model.nextCursor, model.error == nil {
+      if let cursor = model.loadMoreID, model.error == nil {
         ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).listRowBackground(MIRATheme.Color.appBackground)
           .task(id: "\(cursor)-\(active)") {
             if active { await model.load(reset: false) }
