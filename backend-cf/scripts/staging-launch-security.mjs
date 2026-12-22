@@ -227,6 +227,34 @@ try {
    assert.equal(nearby.items[0].cityFallback,false);
    assert.equal(nearby.items[0].listing.name,openCall.title);
    assert.doesNotMatch(JSON.stringify(nearby),/"(lat|lng|rank|latitude|longitude)"/);
+   const fordham={city:'Bronx',region:'NY',lat:40.862,lng:-73.898};
+   const remote={city:'Hartford',region:'CT',lat:41.765,lng:-72.673};
+   // Replay the body and required decoder keys used by 970.1, with and
+   // without a user session. Verify public fallback on the same live handler.
+   const guest=body=>req(api+'/tea/discovery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   for(const load of [guest,body=>call('/tea/discovery',reader.token,'POST',body)]) {
+     const first=await load({kind:'all'});
+     assert.ok(first.items.some(r=>r.note?.title==='Updated staging draft'));
+     assert.ok(first.items.every(r=>typeof r.cityFallback==='boolean' && r.section==='all_places'));
+     const local=await load({kind:'all',area});
+     assert.equal(local.items[0].listing.name,openCall.title);
+     assert.equal(local.items[0].section,'nearby');
+     const further=await load({kind:'all',area:fordham});
+     assert.equal(further.items[0].section,'farther');
+     assert.equal(further.items[0].placeLabel,'Mott Haven');
+     assert.ok(further.items.some(r=>r.note && r.section==='all_places'));
+     const global=await load({kind:'all',area:remote});
+     assert.ok(global.items.every(r=>r.section==='all_places'));
+     assert.deepEqual(global.items.map(r=>(r.listing||r.note).id),first.items.map(r=>(r.listing||r.note).id));
+     assert.doesNotMatch(JSON.stringify(global),/"(lat|lng|rank|latitude|longitude)"/);
+     for(const kind of ['club','meetup','open_call']) {
+       const result=await load({kind,area:fordham});
+       assert.equal(result.items.length,1);
+       assert.equal(result.items[0].listing.kind,kind);
+     }
+   }
+   assert.ok((await call('/tea/conversations',reader.token)).items.some(n=>n.title==='Updated staging draft'));
+   console.log('PASS guest and authenticated 970.1 requests, local, farther, global, untagged, filters and legacy Notes');
    const target=nearby.items[0].listing.destination;
    const path='/tea/calls/'+target.id;
    await call(path,reader.token,'PUT',{spots:0},[404]);
@@ -254,6 +282,7 @@ try {
    assert.equal((await call('/tea/calls/'+second.id,reader.token)).item.status,'expired');
    await send({...note,id:other.destination.id,client_request_id:randomUUID()},[404]);
    assert.equal((await discover('open_call')).items.length,0);
+   assert.deepEqual((await guest({kind:'open_call',area:remote})).items,[]);
    console.log('PASS real Open Call create, local discovery, retry, notification and both inboxes, owner-only closing, expiry');
   });
   return;

@@ -85,12 +85,15 @@ export async function notesDiscovery(deps: Dependencies, secret: string, viewer:
     const byId=new Map(notes.map(n=>[n.id,n]));
     for (const row of batch) {
       cursor.boundary={id:row.id,source:row.source==='note'?undefined:row.source,createdAt:row.rank,legacyCreatedAt:null,lane:row.lane};
-      const cityFallback=row.lane===1;
+      // Keep the required Boolean for 970.1. Its "More in <city>" header
+      // cannot describe cross-city results. New clients read section instead.
+      const section = row.lane===0 ? 'nearby' : row.lane===1 ? 'farther' : 'all_places';
+      const location = {section, cityFallback:false};
       const note=byId.get(row.id);
-      if (row.source==='note' && note && !area && kind==='all') items.push({note,cityFallback});
+      if (row.source==='note' && note && kind==='all') items.push({note,...location});
       const listing=listings.get((row.source==='post'?'post:':'')+row.id);
       if (listing?.state==='active' && listing.entry.kind===row.kind && ['club','open_call','meetup'].includes(row.kind)
-          && (kind==='all'||kind===row.kind)) items.push({listing:listing.entry,cityFallback,placeLabel:row.label});
+          && (kind==='all'||kind===row.kind)) items.push({listing:listing.entry,...location,placeLabel:row.label});
     }
     more=rows.length>batch.length;
     if (!more || items.length===20) break;

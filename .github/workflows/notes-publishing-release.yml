@@ -61,7 +61,7 @@ jobs:
           if ! grep -q 'app_meet_invitations' "$schema"; then
             cp supabase/migrations/20261212164337_captro_meet_rooms.sql "$db/supabase/migrations/"
           fi
-          if ! grep -q 'FUNCTION public.captro_notes_discovery(' "$schema"; then
+          if ! grep -Eq 'FUNCTION ("?public"?\.)?"?captro_notes_discovery"?\(' "$schema"; then
             cp supabase/migrations/20261221025229_notes_open_calls_nearby.sql "$db/supabase/migrations/"
           fi
           supabase start --workdir "$RUNNER_TEMP/captro-sandbox" --exclude studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,mailpit > "$RUNNER_TEMP/supabase-start.log" 2>&1 || {
