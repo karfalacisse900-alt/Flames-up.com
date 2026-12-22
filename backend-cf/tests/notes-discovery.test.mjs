@@ -56,7 +56,7 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
       ('creator','${id(100)}','Creator One','{"city":"Manhattan"}'),('reader','${id(101)}','Reader','{}');
     grant all on all tables in schema public to service_role;`);
   await db.exec(sql('20261114230954_tea_conversations.sql'));
-  await db.exec(sql('20261221025229_notes_open_calls_nearby.sql'));
+  await db.exec(sql('20261222012412_notes_open_calls_nearby.sql'));
   // The deployed client sends window=100. The deployed API handles this via captro_tea_read.
   await db.exec('set role service_role');
   const insert=async(n,type,metadata={},details=null)=>query(`insert into app_posts
