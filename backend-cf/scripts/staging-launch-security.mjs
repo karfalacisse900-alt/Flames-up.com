@@ -326,15 +326,15 @@ try {
      title:'Save check',content:'Isolated example',visibility:'public',status:'active',post_type:'media',
      media:[{type:'image',url:'https://example.invalid/isolated.jpg'}]});
    const saves='/favorites/posts/'+sample;
-   const notices=async()=> (await call('/notifications',owner.token)).length;
-   const original=await notices();
+   const creatorNoticeCount=async()=> (await call('/notifications',owner.token)).length;
+   const original=await creatorNoticeCount();
    for(const saved of [true,false]){
      const state=(await call(saves,reader.token)).state;
      const body={saved,collection_ids:[],expected_revision:state.revision,request_id:randomUUID()};
      assert.equal((await call(saves,reader.token,'PUT',body)).state.saved,saved);
      assert.equal((await call(saves,reader.token)).state.saved,saved);
    }
-   assert.equal(await notices(),original);
+   assert.equal(await creatorNoticeCount(),original);
    console.log('PASS silent save and remove with no creator notice');
    console.log('PASS real Open Call create, local discovery, retry, notification and both inboxes, owner-only closing, expiry');
   });

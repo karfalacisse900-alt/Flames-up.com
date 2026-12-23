@@ -111,6 +111,8 @@ create table public.captro_nearby_preferences (
 alter table public.captro_nearby_preferences enable row level security;
 revoke all on public.captro_nearby_preferences from public, anon, authenticated;
 grant select, insert, update, delete on public.captro_nearby_preferences to service_role;
+create policy captro_nearby_service on public.captro_nearby_preferences
+  for all to service_role using (true) with check (true);
 create index captro_nearby_due on public.captro_nearby_preferences(due,user_id);
 create unique index captro_nearby_once on public.app_notifications(user_id,reference_id)
   where type='nearby_activity';
@@ -131,7 +133,8 @@ begin
     where e.km<=least(100,greatest(0,p_radius)) and e.kind=any(pref.kinds) and e.creator<>pref.user_id
       and exists(select from public.app_users u where u.id=pref.user_id and coalesce(u.metadata->>'status','active')='active')
       and not exists(select from public.app_notifications a where a.user_id=pref.user_id
-          and a.type='nearby_activity' and a.reference_id=e.source||':'||e.id::text)
+          and a.type='nearby_activity'
+          and (a.created_at>now()-interval '3 hours' or a.reference_id=e.source||':'||e.id::text))
     order by e.at_time-e.km*interval '4 hours' desc,e.id desc,e.source desc limit 1;
     update public.captro_nearby_preferences set since=cutoff,
       due=now()+case when hit.id is null then interval '4 minutes' else interval '3 hours' end,

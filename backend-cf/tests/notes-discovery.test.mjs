@@ -99,6 +99,9 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
   assert.equal(notice.is_read,false);
   assert.ok([id(1),id(2)].includes(notice.data.target_id));
   assert.doesNotMatch(JSON.stringify(notice.data),/lat|lng|Bronx/);
+  await reset(['open_call','meetup']);
+  assert.equal((await batch()).length,0,'opt-in changes do not bypass frequency cap');
+  await query("update app_notifications set created_at=now()-interval '4 hours'");
   await reset([notice.data.kind]);
   assert.equal((await batch()).length,0,'duplicate or expired');
   await reset(['note']);
