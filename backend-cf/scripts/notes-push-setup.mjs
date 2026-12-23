@@ -14,7 +14,11 @@ async function api(route, method='GET', body) {
     'content-type':method==='PATCH'?'application/merge-patch+json':'application/json'
   },redirect:'error',body:body && JSON.stringify(body)});
   const result=await response.json().catch(()=>null);
-  check(response.ok && result?.success, 'Cloudflare '+method+' failed, HTTP '+response.status+' code '+Number(result?.errors?.[0]?.code));
+  if (!response.ok || !result?.success) {
+    const error=result?.errors?.[0];
+    const explanation=String(error?.message||'').replace(/-----[\s\S]*$/,'').replace(/[a-zA-Z0-9+/_=-]{20,}/g,'[redacted]').slice(0,235);
+    throw Error('Cloudflare '+method+' HTTP '+response.status+' code '+Number(error?.code)+' '+explanation);
+  }
   return result.result;
 }
 async function liveVersion() {
