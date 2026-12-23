@@ -72,8 +72,26 @@ on:
         default: false
 
 jobs:
+  configure-apple-notifications:
+    if: ${{ github.ref_name == 'ops/captro-notifications-1223' && inputs.notes_publishing == true && inputs.tea_verify_source == 'captro-push-only' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency: captro-push-setup
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify live version and apply only explicitly requested push bindings
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CAPTRO_PUSH_SETUP: ${{ !inputs.reliability_dry_run && secrets.CAPTRO_PUSH_SETUP || '' }}
+          EXPECTED_VERSION: ${{ inputs.tea_expected_version }}
+          APPLY: ${{ !inputs.reliability_dry_run }}
+        run: node backend-cf/scripts/notes-push-setup.mjs
   notes-publishing:
-    if: ${{ inputs.notes_publishing == true }}
+    if: ${{ inputs.notes_publishing == true && inputs.tea_verify_source == '' }}
     uses: ./.github/workflows/notes-publishing-release.yml
     with:
       deploy: ${{ inputs.reliability_dry_run == false }}
