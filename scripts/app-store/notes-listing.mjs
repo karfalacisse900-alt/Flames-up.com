@@ -37,17 +37,21 @@ export async function checkDemo(request, versionID) {
     if(check.status!==status) throw Error('Review account access check failed for '+path+' HTTP '+check.status);
   }
   const matches=detail.attributes.demoAccountName===email && detail.attributes.demoAccountPassword===password;
-  console.log(JSON.stringify({verifiedDemo:true,configuredLoginMatched:matches}));
+  console.log(JSON.stringify({verifiedDemo:true,configuredLoginMatched:matches,usernameMatched:detail.attributes.demoAccountName===email}));
   return async () => {
-    if (matches) return;
     const current=(await request('appStoreVersions/'+versionID+'/appStoreReviewDetail')).data;
     if(current.id!==detail.id || !current.attributes.demoAccountRequired) throw Error('Review login requirements changed.');
-    await request('appStoreReviewDetails/'+detail.id,'PATCH',{type:'appStoreReviewDetails',id:detail.id,
-      attributes:{demoAccountRequired:true,demoAccountName:email,demoAccountPassword:password}});
+    const notes=current.attributes.notes || '';
+    const updatedNotes=notes.replaceAll('963.1','986.2');
+    if (matches && notes===updatedNotes) return;
+    const attributes={};
+    if (!matches) Object.assign(attributes,{demoAccountRequired:true,demoAccountName:email,demoAccountPassword:password});
+    if (notes!==updatedNotes) attributes.notes=updatedNotes;
+    await request('appStoreReviewDetails/'+detail.id,'PATCH',{type:'appStoreReviewDetails',id:detail.id,attributes});
     const saved=(await request('appStoreVersions/'+versionID+'/appStoreReviewDetail')).data;
-    if (!saved.attributes.demoAccountRequired || saved.attributes.demoAccountName!==email)
+    if (!saved.attributes.demoAccountRequired || saved.attributes.demoAccountName!==email || (saved.attributes.notes||"")!==updatedNotes)
       throw Error('Review account update not confirmed');
-    console.log(JSON.stringify({verifiedDemo:true,loginUpdated:true}));
+    console.log(JSON.stringify({verifiedDemo:true,loginUpdated:!matches,notesUpdated:notes!==updatedNotes}));
   };
 }
 
