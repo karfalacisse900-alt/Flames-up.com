@@ -237,6 +237,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const request = appleClient();
   if (process.env.CAPTRO_NOTES_LISTING === '1' && !mutate) {
     console.log(JSON.stringify({listing:await syncListing(request,appID,versionID)}));
+    process.env.VERIFY_CURRENT_APPLE_DEMO='1';
     await checkDemo(request,versionID);
   }
   const result = mutate ? await submit(request, values.build, values['sdk-build'], { updateListing: process.env.CAPTRO_NOTES_LISTING === '1', selectOnly: values['select-only'], replaceWaiting: values['replace-waiting'] })
