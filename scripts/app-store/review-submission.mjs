@@ -24,7 +24,7 @@ const resource = (type, id) => ({ type, id });
 const relationship = (type, id) => ({ data: resource(type, id) });
 const present = value => typeof value === 'string' && value.trim().length > 0;
 
-function appleClient() {
+export function appleClient() {
   const key = createPrivateKey(Buffer.from(process.env.APP_STORE_CONNECT_API_KEY_BASE64, 'base64'));
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   return async (path, method = 'GET', data) => {
