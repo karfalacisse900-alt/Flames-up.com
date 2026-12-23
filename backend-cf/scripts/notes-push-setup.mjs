@@ -35,7 +35,8 @@ if (process.env.APPLY!=='true') {
   console.log('Verified production revision, script digest, latest version and empty APNs bindings');
   process.exit(0);
 }
-const values=JSON.parse(Buffer.from(process.env.CAPTRO_PUSH_SETUP,'base64').toString('utf8'));
+const values={APNS_KEY_ID:'424NW95W59',APNS_TEAM_ID:'56C9MBK53P',APNS_BUNDLE_ID:'com.captro.app',
+  APNS_PRIVATE_KEY:process.env.CAPTRO_PUSH_SETUP.trim()};
 check(values.APNS_BUNDLE_ID==='com.captro.app' && values.APNS_TEAM_ID==='56C9MBK53P' &&
   /^[A-Z0-9]{10}$/.test(values.APNS_KEY_ID) &&
   createPrivateKey(values.APNS_PRIVATE_KEY).asymmetricKeyDetails?.namedCurve==='prime256v1','Wrong app or key type');
