@@ -2,6 +2,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { syncListing, checkDemo } from './notes-listing.mjs';
 import { findApp } from './find-app.mjs';
 
 const appID = '6777888591';
@@ -223,6 +224,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (values['replace-waiting'] && !values.apply) throw Error('Replacing a queued build requires --apply.');
   const mutate = values.apply || values['select-only'];
   if (mutate && !/^[0-9]{2}[A-Z][0-9]+[a-z]?$/.test(values['sdk-build'] ?? '')) throw Error('Provide the verified archive SDK build.');
+  const request = appleClient();
+  if (process.env.CAPTRO_NOTES_LISTING === '1' && !mutate) {
+    console.log(JSON.stringify({listing:await syncListing(request,appID,versionID)}));
+    await checkDemo(request,versionID);
+  }
   const result = mutate ? await submit(appleClient(), values.build, values['sdk-build'], { selectOnly: values['select-only'], replaceWaiting: values['replace-waiting'] })
     : await inspect(appleClient(), values.build, values['sdk-build']);
   console.log(JSON.stringify(result));

@@ -111,6 +111,9 @@ jobs:
           BUILD: ${{ steps.candidate.outputs.build }}
           SDK_BUILD: ${{ steps.candidate.outputs.sdk }}
           REVIEW_ACTION: ${{ inputs.review_action }}
+          CAPTRO_NOTES_LISTING: '1'
+          CAPTRO_REVIEW_EMAIL: ${{ secrets.CAPTRO_REVIEW_EMAIL }}
+          CAPTRO_REVIEW_PASSWORD: ${{ secrets.CAPTRO_REVIEW_PASSWORD }}
         run: |
           args=(--build "$BUILD" --sdk-build "$SDK_BUILD")
           case "$REVIEW_ACTION" in
