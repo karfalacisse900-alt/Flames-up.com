@@ -68,6 +68,8 @@ max_batch_timeout = 30
 name = "flames-up-api"
 
 [env.production.vars]
+# Reserve four bindings for APNs. Use built-in defaults for the bundle ID,
+# image transformations, image domain and 25 MB backup cap.
 ENVIRONMENT = "production"
 FRONTEND_URL = "https://flames-up.com"
 CLOUDFLARE_ACCOUNT_ID = "2ca88b3551321681a5f9434814f38ec8"
@@ -76,14 +78,10 @@ DATABASE_PRIMARY = "supabase_postgres"
 GOOGLE_OAUTH_CLIENT_IDS = "702354172189-dcg22qr9dqln7mqd1gi3q3bdbl9dajcd.apps.googleusercontent.com,702354172189-9gg83vd92n3s217n5pb4ddqqsnme8ocb.apps.googleusercontent.com"
 APPLE_OAUTH_AUDIENCES = "com.captro.app,com.karfala90.frontend,com.karfala90.frontend.auth"
 CLOUDFLARE_IMAGES_ACCOUNT_HASH = "DY-IgVdOm-0zb0K5ZFnpKA"
-CLOUDFLARE_IMAGE_TRANSFORMS_ENABLED = "true"
 CLOUDFLARE_IMAGES_PRESERVE_CONTENT_CREDENTIALS = "true"
-CLOUDFLARE_IMAGE_TRANSFORM_BASE_URL = "https://api.flames-up.com"
 CLOUDFLARE_STREAM_REQUIRE_SIGNED_URLS = "false"
-MEDIA_BACKUP_MAX_VIDEO_BYTES = "95000000"
 DATA_RESET_VERSION = "2026-06-15-production-reset-v1"
 DATA_RESET_AT = "2026-06-15T21:44:27Z"
-APP_STORE_BUNDLE_ID = "com.captro.app"
 RECEIPT_REWARD_CENTS = "10"
 INVOICE_REWARD_CENTS = "10"
 CAPTRO_SERVICE_FEE_BPS = "500"
