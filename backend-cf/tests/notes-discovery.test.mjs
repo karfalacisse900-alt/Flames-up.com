@@ -51,12 +51,15 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
     create table app_post_objects(post_id uuid primary key,kind text,public_data jsonb);
     create table app_purchasables(id uuid,post_id uuid,creator_id uuid,creator_app_user_id text,content_type text,visibility text,
       audience text,status text,expires_at timestamptz,starts_at timestamptz,ends_at timestamptz,address text,created_at timestamptz,title text);
+    create table app_notifications(id text primary key,user_id text,from_user_id text,type text,title text,body text,content text,reference_id text,data jsonb,is_read boolean,created_at timestamptz,updated_at timestamptz);
     create table app_messages(id text primary key, sender_id text,receiver_id text,body text,media jsonb);
     insert into app_users(id,supabase_user_id,full_name,metadata) values
       ('creator','${id(100)}','Creator One','{"city":"Manhattan"}'),('reader','${id(101)}','Reader','{}');
     grant all on all tables in schema public to service_role;`);
   await db.exec(sql('20261114230954_tea_conversations.sql'));
   await db.exec(sql('20261222012412_notes_open_calls_nearby.sql'));
+  await db.exec(sql('20261223175423_notes_nearby_alerts.sql'));
+  assert.equal((await query("select has_table_privilege('authenticated','captro_nearby_preferences','SELECT') as ok"))[0].ok,false);
   // The deployed client sends window=100. The deployed API handles this via captro_tea_read.
   await db.exec('set role service_role');
   const insert=async(n,type,metadata={},details=null)=>query(`insert into app_posts
@@ -77,6 +80,33 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
   await query("update app_posts set visibility='private' where id=$1",[id(7)]);
   await query("update app_posts set status='removed' where id=$1",[id(8)]);
   await query("insert into app_tea_conversations(id,author_id,title,body,created_at) values($1,'creator','Untagged','Walk?',now()-interval '1 min')",[id(9)]);
+  const batch=()=>query('select public.captro_nearby_batch(5) as delivery');
+  const reset=async(kinds)=>query("update captro_nearby_preferences set since=now()-interval '2 hours',due=now()-interval '10 min',kinds=$1 where user_id='reader'",[kinds]);
+  assert.equal((await batch()).length,0);
+  for(const user of ['creator','reader']) await query("insert into captro_nearby_preferences(user_id,area,kinds,since) values($1,$2,array['club','open_call','meetup','note'],now()-interval '2 hours')",[user,bronx]);
+  await query("insert into app_blocks values ('reader','creator')");
+  assert.equal((await batch()).length,0,'own posts or blocked');
+  await query('delete from app_blocks');
+  await reset(['club']);
+  assert.equal((await batch()).length,0,'distant clubs, removed or private');
+  await reset(['open_call','meetup']);
+  const delivered=await batch();
+  assert.equal(delivered.length,1);
+  assert.equal(delivered[0].delivery.userId,'reader');
+  assert.match(delivered[0].delivery.body,/1 more nearby/);
+  assert.equal((await batch()).length,0,'rate limit and retry');
+  const [notice]=await query('select * from app_notifications');
+  assert.equal(notice.is_read,false);
+  assert.ok([id(1),id(2)].includes(notice.data.target_id));
+  assert.doesNotMatch(JSON.stringify(notice.data),/lat|lng|Bronx/);
+  await reset([notice.data.kind]);
+  assert.equal((await batch()).length,0,'duplicate or expired');
+  await reset(['note']);
+  assert.equal((await batch()).length,0,'untagged');
+  await query("update app_tea_conversations set notes_place=$1 where id=$2",[place('Campus',bronx),id(9)]);
+  await reset(['note']);
+  assert.equal((await batch()).length,1,'explicit note area');
+  await query("update app_tea_conversations set notes_place=null where id=$1",[id(9)]);
   const users=await query('select * from app_users');
   const owners=new Map(users.flatMap(u=>[[u.id,u],[u.supabase_user_id,u]]));
   const deps={

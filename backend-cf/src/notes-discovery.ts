@@ -53,6 +53,20 @@ export async function workSample(deps: Dependencies, actor: string, id: unknown)
   return 'https://captro.app/post/'+id;
 }
 
+// Notification preferences are account-private. Do not persist GPS precision
+// or the transient identifiers used by the discovery cache.
+export function nearbyPreference(raw: any) {
+  if (raw?.enabled === false) return null;
+  const area=raw?.area;
+  const kinds=raw?.kinds;
+  if (raw?.enabled!==true || !Array.isArray(kinds) || !kinds.length || kinds.length>4 ||
+      !kinds.every(k=>['note','club','open_call','meetup'].includes(k)) ||
+      !coordinates(area?.lat,area?.lng) || typeof area.label!=='string' || !area.label.trim() || area.label.length>160)
+    throw new TeaInputError();
+  return {area:{label:area.label.trim(),lat:Math.round(area.lat*100)/100,lng:Math.round(area.lng*100)/100},
+    kinds:[...new Set<string>(kinds)].sort()};
+}
+
 function areaQuery(raw: any) {
   if (raw == null) return null;
   if (!coordinates(raw.lat,raw.lng) || !text(raw.city,80) || typeof raw.region!=='string' || raw.region.length>80) throw new TeaInputError();
@@ -90,7 +104,7 @@ export async function notesDiscovery(deps: Dependencies, secret: string, viewer:
       const section = row.lane===0 ? 'nearby' : row.lane===1 ? 'farther' : 'all_places';
       const location = {section, cityFallback:false};
       const note=byId.get(row.id);
-      if (row.source==='note' && note && kind==='all') items.push({note,...location});
+      if (row.source==='note' && note && kind==='all') items.push({note,...location,placeLabel:row.label});
       const listing=listings.get((row.source==='post'?'post:':'')+row.id);
       if (listing?.state==='active' && listing.entry.kind===row.kind && ['club','open_call','meetup'].includes(row.kind)
           && (kind==='all'||kind===row.kind)) items.push({listing:listing.entry,...location,placeLabel:row.label});

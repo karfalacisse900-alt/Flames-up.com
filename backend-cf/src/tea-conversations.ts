@@ -37,7 +37,7 @@ export function discussionLinks(value: unknown): string[] {
 
 export function discussionInput(action: string, value: any) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new DiscussionInputError('Invalid post.');
-  const allowed = action === 'create' ? ['request_id','title','body','links','borough','primary_action'] : action === 'edit'
+  const allowed = action === 'create' ? ['request_id','title','body','links','borough','primary_action','place'] : action === 'edit'
     ? ['title','body','links','version','borough','primary_action'] : action === 'reply' ? ['request_id','body','target'] : ['following'];
   if (Object.keys(value).some(k => !allowed.includes(k))) throw new DiscussionInputError('Unsupported field.');
   const text = (key: string, max: number) => {
@@ -62,7 +62,17 @@ export function discussionInput(action: string, value: any) {
     return { requestID: value.request_id, body: text('body', 4000), ...(t ? {target:t} : {}) };
   }
   if (action === 'edit' && (!Number.isSafeInteger(value.version) || value.version < 1)) throw new DiscussionInputError('Refresh this post before editing.');
-  return { title: text('title', 160), body: text('body', 8000), links: discussionLinks(value.links), ...noteOptions(value),
+  let place: Record<string,unknown> | undefined;
+  if (action==='create' && value.place != null) {
+    const {lat,lng,label}=value.place;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180 ||
+        typeof label!=='string' || !label.trim() || label.length>160 || /[\x00-\x1F]/.test(label))
+      throw new DiscussionInputError('Choose a valid area.');
+    // Explicitly selected public tag, never the account's discovery origin.
+    place={provider:'apple_mapkit',id:value.request_id,name:label.trim(),
+      lat:Math.round(lat*100)/100,lng:Math.round(lng*100)/100};
+  }
+  return { ...(place ? {place} : {}), title: text('title', 160), body: text('body', 8000), links: discussionLinks(value.links), ...noteOptions(value),
     ...(action === 'create' ? { requestID: value.request_id } : { version: value.version }) };
 }
 
@@ -209,7 +219,7 @@ export function mountTeaConversations(api: any, deps: Dependencies) {
             const current = await deps.rpc(c,'captro_tea_read',{p_viewer:viewer,p_kind:'detail',p_id:id});
             if (action === 'edit' && current?.author?.id !== viewer) throw new Error('TEA_DISCUSSION_FORBIDDEN');
           }
-          const denied = await deps.screen(c, [data.title, data.body].filter(Boolean).join('\n'), 'tea_' + action);
+          const denied = await deps.screen(c, [data.title, data.body, data.place?.name].filter(Boolean).join('\n'), 'tea_' + action);
           if (denied) return denied;
         }
         if (data.primaryAction?.kind === 'listing') {
@@ -228,7 +238,7 @@ export function mountTeaConversations(api: any, deps: Dependencies) {
           });
           if (!discussionTargetMatches(revision, data.target)) throw new DiscussionInputError('Select text from this post.');
         }
-        const result = await deps.rpc(c, ('borough' in data || 'primaryAction' in data) ? 'captro_tea_note_write' : 'captro_tea_write', {
+        const result = await deps.rpc(c, data.place ? 'captro_tea_create_located' : ('borough' in data || 'primaryAction' in data) ? 'captro_tea_note_write' : 'captro_tea_write', {
           p_actor: viewer, p_action: action, p_id: action === 'create' ? data.requestID : id, p_data: data,
         });
         // Return the authoritative union after the idempotent reply write.

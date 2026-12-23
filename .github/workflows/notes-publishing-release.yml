@@ -64,6 +64,9 @@ jobs:
           if ! grep -Eq 'FUNCTION ("?public"?\.)?"?captro_notes_discovery"?\(' "$schema"; then
             cp supabase/migrations/20261222012412_notes_open_calls_nearby.sql "$db/supabase/migrations/"
           fi
+          if ! grep -Eq 'FUNCTION ("?public"?\.)?"?captro_nearby_batch"?\(' "$schema"; then
+            cp supabase/migrations/20261223175423_notes_nearby_alerts.sql "$db/supabase/migrations/"
+          fi
           supabase start --workdir "$RUNNER_TEMP/captro-sandbox" --exclude studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,mailpit > "$RUNNER_TEMP/supabase-start.log" 2>&1 || {
             grep -E 'ERROR:|failed|unhealthy' "$RUNNER_TEMP/supabase-start.log" | head -n 10
             exit 1

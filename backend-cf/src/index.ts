@@ -5,6 +5,7 @@ import { mountAccountBadges } from './account-badges';
 import { makeBusinessOrdering } from './business-ordering';
 import { mountProfessionalAccounts, professionalHash, ProfessionalError, studioOrigin, studioPathAllowed } from './professional-accounts';
 import { notesDiscovery, openCallInput, readOpenCall, resolvedTag, workSample } from './notes-discovery';
+import { nearbyPreference } from './notes-discovery';
 import { teaPage, teaDetail, teaNoteListings, teaInterestTarget, TeaInputError, TeaUnavailable } from './tea';
 import { mountTeaConversations } from './tea-conversations';
 import { mountTeaClubs } from './tea-clubs';
@@ -3967,7 +3968,7 @@ async function insertNotificationOnce(c: any, input: {
       type,
       title: copy.title,
       body: copy.body,
-      data,
+      data: input.confirmedMessageID ? { ...data, notice_id: 'interest-' + input.confirmedMessageID } : data,
     });
     if (status.startsWith('apns_failed')) {
       await logSecurityEvent(c, 'alert_push_failed', input.userId, { type, status });
@@ -11507,7 +11508,8 @@ async function sendAlertPushForNotification(c: any, input: {
         'apns-topic': topic,
         'apns-push-type': 'alert',
         'apns-priority': '10',
-        'apns-expiration': String(Math.floor(Date.now() / 1000) + 3600),
+        'apns-expiration': input.type==='nearby_activity' ? '0' : String(Math.floor(Date.now() / 1000) + 3600),
+        ...(input.type==='nearby_activity' ? {'apns-collapse-id':String(input.data.notice_id)} : {}),
         'content-type': 'application/json',
       },
       body: JSON.stringify({
@@ -11517,6 +11519,7 @@ async function sendAlertPushForNotification(c: any, input: {
             body: cleanText(input.body, 180),
           },
           sound: 'default',
+          ...(input.type==='nearby_activity' ? {'thread-id':'captro-nearby'} : {}),
         },
         notification_type: cleanText(input.type, 60),
         data: safeNotificationData(input.data),
@@ -19653,6 +19656,56 @@ api.post('/group-chats/:groupId/messages', authMiddleware, async (c) => {
   return c.json(await messagePayload(c, supabaseMessageToLegacy({ id, group_id: groupId, sender_id: userId, body: content, media_url: mediaUrl || null, media_type: mediaType, media, created_at: ts, updated_at: ts, status: 'sent' })));
 });
 
+// This preference has its own consent and origin, independent of Notes browsing.
+api.get('/notifications/nearby',authMiddleware,async c=>{
+  c.header('Cache-Control','private, no-store');
+  const user=getUserId(c);
+  const limited=await enforceRateLimit(c,'nearby_settings',user,60,60);
+  if (limited) return limited;
+  const [pref]=await supabaseAdminQueryRows(c,'captro_nearby_preferences',{
+    select:'area,kinds',filters:{user_id:postgrestEqFilter(user)},limit:1});
+  return c.json(pref ? {enabled:true,area:pref.area,kinds:pref.kinds} : {enabled:false,kinds:[]});
+});
+api.put('/notifications/nearby',authMiddleware,async c=>{
+  c.header('Cache-Control','private, no-store');
+  const user=getUserId(c);
+  const limited=rejectLargeRequest(c,4096) || await enforceRateLimit(c,'nearby_preferences',user,20,60);
+  if (limited) return limited;
+  let pref;
+  try { pref=nearbyPreference(await c.req.json()); }
+  catch { return c.json({detail:'Choose an area and at least one type.'},400); }
+  if (!pref) {
+    await supabaseAdminDeleteRows(c,'captro_nearby_preferences',{user_id:postgrestEqFilter(user)});
+    return c.json({enabled:false,kinds:[]});
+  }
+  await supabaseAdminUpsert(c,'captro_nearby_preferences',[{user_id:user,...pref,since:new Date().toISOString()}],'user_id');
+  return c.json({enabled:true,...pref});
+});
+
+// A notification ID alone conveys no access. Resolve it under the current
+// session, including when iOS launches cold or a device has changed accounts.
+api.get('/notifications/open/:id',authMiddleware,async c=>{
+  c.header('Cache-Control','private, no-store');
+  const user=getUserId(c), id=c.req.param('id');
+  const limited=await enforceRateLimit(c,'notification_open',user,90,60);
+  if (limited) return limited;
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) return c.json({detail:'Unavailable.'},404);
+  const [row]=await supabaseAdminQueryRows(c,'app_notifications',{select:'type,data,from_user_id',
+    filters:{user_id:postgrestEqFilter(user),id:postgrestEqFilter(id)},limit:1});
+  const data=row?.data;
+  if (row?.type==='message' && row.from_user_id && data?.sender_id===row.from_user_id)
+    return c.json({peer:row.from_user_id,viewer:user});
+  if (row?.type!=='nearby_activity' || !/^[0-9a-f-]{36}$/i.test(data?.target_id))
+    return c.json({detail:'Unavailable.'},404);
+  if (data.source==='note') return c.json({noteId:data.target_id,viewer:user});
+  return handleTea(c,async (viewer,deps)=>{
+    const key=(data.source==='post'?'post:':'')+data.target_id;
+    const target=(await teaNoteListings(deps,[key],Date.now(),true)).get(key);
+    if (target?.state!=='active' || !target.entry) throw new TeaUnavailable();
+    return {entry:target.entry,viewer};
+  });
+});
+
 // Notifications
 api.get('/notifications', authMiddleware, async (c) => {
   try {
@@ -27157,6 +27210,25 @@ async function reconcileHostedPurchase(c: any, purchase: any, expireOpen = false
   });
 }
 
+async function deliverNearbyActivity(env: Env) {
+  const c:any={env};
+  if (reliabilityReleaseMode()==='maintenance' || !supabasePrimaryConfigured(c)) return;
+  const radius=Number(env.NOTES_NEARBY_RADIUS_KM);
+  const batch=await supabaseAdminRpc(c,'captro_nearby_batch',{p_radius:radius>0 && radius<=100 ? radius : 5});
+  // Rows commit before push. Never repeat a delivery on an ambiguous response.
+  if (!Array.isArray(batch) || !batch.length) return;
+  const failures: string[]=[];
+  for (let i=0;i<batch.length;i+=4) {
+    await Promise.all(batch.slice(i,i+4).map(async item=>{
+      const status=await sendAlertPushForNotification(c,{userId:item.userId,type:'nearby_activity',
+        title:'Nearby activity',body:item.body,data:{notice_id:item.id}}).catch(()=>'apns_failed');
+      if (status.startsWith('apns_failed') || status==='apns_not_configured' || status.startsWith('apns_partial'))
+        failures.push(status);
+    }));
+  }
+  if (failures.length) console.warn(JSON.stringify({event:'nearby_push_incomplete',count:failures.length}));
+}
+
 async function expireNativePaymentHolds(env: Env) {
   if (reliabilityReleaseMode() === 'maintenance') return;
   const c: any = { env };
@@ -27254,6 +27326,7 @@ export default {
   scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     if (controller.cron === '17 5 * * *') ctx.waitUntil(processAccountDeletionQueue(env));
     if (controller.cron === '*/5 * * * *') {
+      ctx.waitUntil(deliverNearbyActivity(env));
       ctx.waitUntil(expireNativePaymentHolds(env));
       ctx.waitUntil(recoverVoiceJobs(env));
     }

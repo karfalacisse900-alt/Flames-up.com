@@ -256,6 +256,42 @@ try {
    assert.ok((await call('/tea/conversations',reader.token)).items.some(n=>n.title==='Updated staging draft'));
    console.log('PASS guest and authenticated 970.1 requests, local, farther, global, untagged, filters and legacy Notes');
    const target=nearby.items[0].listing.destination;
+   const settings='/notifications/nearby';
+   assert.equal((await call(settings,reader.token)).enabled,false);
+   await call(settings,reader.token,'PUT',{enabled:true,area,kinds:['deal']},[400]);
+   const prefs=await call(settings,reader.token,'PUT',{enabled:true,area:{...area,label:'Mott Haven'},kinds:['note','open_call']});
+   assert.equal(prefs.area.lat,40.81);
+   assert.equal((await call(settings,owner.token)).enabled,false);
+   assert.deepEqual((await call(settings,reader.token)).kinds,['note','open_call']);
+   const tagged={...payload,request_id:randomUUID(),title:'Campus art group',place:{label:'University campus',lat:40.813,lng:-73.922}};
+   const published=await call('/tea/conversations',owner.token,'POST',tagged);
+   assert.equal((await call('/tea/conversations',owner.token,'POST',tagged)).id,published.id);
+   const taggedResult=(await discover('all',area)).items.find(row=>row.note?.id===published.id);
+   assert.equal(taggedResult?.section,'nearby');
+   assert.doesNotMatch(JSON.stringify(taggedResult),/"(lat|lng|notes_place)"/);
+   // Move only the disposable clock and publication time, leaving a real opted-in user and real post.
+   const earlier=new Date(Date.now()-120000).toISOString();
+   const backdate=(path,body)=>req(base+'/rest/v1/'+path,{method:'PATCH',headers:admin(),body:JSON.stringify(body)});
+   await backdate('captro_nearby_preferences?user_id=eq.'+reader.id,{since:new Date(Date.now()-180000).toISOString()});
+   await backdate('app_posts?id=eq.'+target.id,{created_at:earlier});
+   const flush=()=>req(base+'/rest/v1/rpc/captro_nearby_batch',{method:'POST',headers:admin(),body:JSON.stringify({p_radius:5})});
+   const count=async()=> (await call('/notifications/unread-count',reader.token)).count;
+   const before=await count();
+   const results=await Promise.all([flush(),flush()]);
+   assert.equal(results.flat().length,1);
+   const alert=results.flat()[0];
+   assert.equal(alert.userId,reader.id);
+   assert.equal(await count(),before+1);
+   const history=await call('/notifications',reader.token);
+   assert.equal(history.filter(n=>n.id===alert.id && n.type==='nearby_activity').length,1);
+   const route='/notifications/open/'+alert.id;
+   await call(route,owner.token,'GET',null,[404]);
+   assert.equal((await call(route,reader.token)).entry.destination.id,target.id);
+   await call('/notifications/mark-read',reader.token,'POST',{ids:[alert.id]});
+   assert.equal(await count(),before);
+   await call(settings,reader.token,'PUT',{enabled:false});
+   assert.equal((await call(settings,reader.token)).enabled,false);
+   console.log('PASS opt-in, public campus Note, grouped nearby inbox, unread, overlap, private routing and disable');
    const path='/tea/calls/'+target.id;
    await call(path,reader.token,'PUT',{spots:0},[404]);
    const note={...target,open_call:true,message:'I draw neighborhood scenes.',client_request_id:randomUUID()};
@@ -265,6 +301,7 @@ try {
    const notice=(await call('/notifications',owner.token)).filter(row=>row.data?.message_id===sent.message_id);
    assert.equal(notice.length,1);
    assert.equal(notice[0].data.conversation_id,reader.id);
+   assert.equal((await call('/notifications/open/'+notice[0].id,owner.token)).peer,reader.id);
    assert.equal((await call(path,reader.token)).item.call.spots,1);
    assert.equal((await call(path,owner.token,'PUT',{spots:0})).item.status,'filled');
    assert.equal((await discover('open_call',area)).items.length,0);
@@ -283,6 +320,22 @@ try {
    await send({...note,id:other.destination.id,client_request_id:randomUUID()},[404]);
    assert.equal((await discover('open_call')).items.length,0);
    assert.deepEqual((await guest({kind:'open_call',area:remote})).items,[]);
+   await call(route,reader.token,'GET',null,[404]);
+   const sample=randomUUID();
+   await insert('app_posts',{legacy_post_id:sample,app_user_id:owner.id,user_id:owner.id,
+     title:'Save check',content:'Isolated example',visibility:'public',status:'active',post_type:'media',
+     media:[{type:'image',url:'https://example.invalid/isolated.jpg'}]});
+   const saves='/favorites/posts/'+sample;
+   const notices=async()=> (await call('/notifications',owner.token)).length;
+   const original=await notices();
+   for(const saved of [true,false]){
+     const state=(await call(saves,reader.token)).state;
+     const body={saved,collection_ids:[],expected_revision:state.revision,request_id:randomUUID()};
+     assert.equal((await call(saves,reader.token,'PUT',body)).state.saved,saved);
+     assert.equal((await call(saves,reader.token)).state.saved,saved);
+   }
+   assert.equal(await notices(),original);
+   console.log('PASS silent save and remove with no creator notice');
    console.log('PASS real Open Call create, local discovery, retry, notification and both inboxes, owner-only closing, expiry');
   });
   return;
