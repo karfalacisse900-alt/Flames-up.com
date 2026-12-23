@@ -12,7 +12,7 @@ const versionString = '1.0.1';
 const previousBuild = '908.1';
 // Approval to replace a queued submission is specific to this pair of builds and review.
 const replacement = {
-  from: '963.1', to: '970.1', sdk: '24A94232', candidateID: '27802034-e972-4ac5-94df-244087cff896',
+  from: '963.1', to: '986.2', sdk: '24A94232', candidateID: 'ddfe0592-722c-40e5-af53-e9a53042e944',
   reviewID: '2e3e76c5-e0ee-4874-84f6-5c2ac2f75eda',
   itemID: 'MmUzZTc2YzUtZTBlZS00ODc0LTg0ZjYtNWMyYWMyZjc1ZWRhfDZ8ODk2ODMyOTc4',
 };
@@ -143,7 +143,7 @@ function checkReplacement(state) {
       ![null, replacement.from, replacement.to].includes(state.selected)) throw Error('Unexpected replacement target.');
 }
 
-export async function submit(request, build, sdkBuild, { selectOnly = false, replaceWaiting = false, pause = delay, report = console.log } = {}) {
+export async function submit(request, build, sdkBuild, { selectOnly = false, replaceWaiting = false, updateListing = false, pause = delay, report = console.log } = {}) {
   if (replaceWaiting && selectOnly) throw Error('Replacing a queued build requires submission.');
   let state = await inspect(request, build, sdkBuild);
   report(JSON.stringify(state));
@@ -158,6 +158,11 @@ export async function submit(request, build, sdkBuild, { selectOnly = false, rep
   if (state.submissions.length > 1) throw Error('Multiple active iOS reviews.');
   let review = state.submissions[0];
   if (state.selected === build && ['WAITING_FOR_REVIEW', 'IN_REVIEW'].includes(state.state) && soleTarget(review)) return state;
+  let syncDemo;
+  if (updateListing && replaceWaiting) {
+    report(JSON.stringify({listing:await syncListing(request,appID,versionID)}));
+    syncDemo=await checkDemo(request,versionID);
+  }
   if (replaceWaiting && state.state === 'WAITING_FOR_REVIEW') {
     if (state.selected !== replacement.from || review?.id !== replacement.reviewID || !soleTarget(review) ||
         review.state !== 'WAITING_FOR_REVIEW' || review.items[0].id !== replacement.itemID ||
@@ -186,6 +191,11 @@ export async function submit(request, build, sdkBuild, { selectOnly = false, rep
     throw Error('An existing review contains other items or is no longer editable.');
   }
   if (![null, replaceWaiting ? replacement.from : previousBuild, build].includes(state.selected)) throw Error('Unexpected currently selected build: ' + state.selected);
+  if (updateListing && replaceWaiting) {
+    report(JSON.stringify({listing:await syncListing(request,appID,versionID,true)}));
+    await syncDemo?.();
+    await reread();
+  }
   if (state.selected !== build) {
     await request('appStoreVersions/' + versionID + '/relationships/build', 'PATCH', resource('builds', state.candidateID));
     if (await selectedBuild(request) !== build) throw Error('Build selection was not confirmed.');
@@ -229,7 +239,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify({listing:await syncListing(request,appID,versionID)}));
     await checkDemo(request,versionID);
   }
-  const result = mutate ? await submit(appleClient(), values.build, values['sdk-build'], { selectOnly: values['select-only'], replaceWaiting: values['replace-waiting'] })
-    : await inspect(appleClient(), values.build, values['sdk-build']);
+  const result = mutate ? await submit(request, values.build, values['sdk-build'], { updateListing: process.env.CAPTRO_NOTES_LISTING === '1', selectOnly: values['select-only'], replaceWaiting: values['replace-waiting'] })
+    : await inspect(request, values.build, values['sdk-build']);
   console.log(JSON.stringify(result));
 }

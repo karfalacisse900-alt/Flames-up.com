@@ -19,7 +19,7 @@ export function validateListing() {
       Buffer.byteLength(fields.keywords)>100 || fields.whatsNew.length>4000 ||
       Object.values(listing).some(value=>!value.trim())) throw Error('Invalid listing length');
 }
-export async function checkDemo(request, versionID, write=false) {
+export async function checkDemo(request, versionID) {
   const detail=(await request('appStoreVersions/'+versionID+'/appStoreReviewDetail')).data;
   if(!detail.attributes.demoAccountRequired) return;
   const email=process.env.CAPTRO_REVIEW_EMAIL, password=process.env.CAPTRO_REVIEW_PASSWORD;
@@ -37,17 +37,24 @@ export async function checkDemo(request, versionID, write=false) {
     if(check.status!==status) throw Error('Review account access check failed for '+path+' HTTP '+check.status);
   }
   const matches=detail.attributes.demoAccountName===email && detail.attributes.demoAccountPassword===password;
-  if(write && !matches) {
+  console.log(JSON.stringify({verifiedDemo:true,configuredLoginMatched:matches}));
+  return async () => {
+    if (matches) return;
+    const current=(await request('appStoreVersions/'+versionID+'/appStoreReviewDetail')).data;
+    if(current.id!==detail.id || !current.attributes.demoAccountRequired) throw Error('Review login requirements changed.');
     await request('appStoreReviewDetails/'+detail.id,'PATCH',{type:'appStoreReviewDetails',id:detail.id,
       attributes:{demoAccountRequired:true,demoAccountName:email,demoAccountPassword:password}});
-  }
-  console.log(JSON.stringify({verifiedDemo:true,configuredLoginMatched:matches,loginUpdated:write && !matches}));
+    const saved=(await request('appStoreVersions/'+versionID+'/appStoreReviewDetail')).data;
+    if (!saved.attributes.demoAccountRequired || saved.attributes.demoAccountName!==email)
+      throw Error('Review account update not confirmed');
+    console.log(JSON.stringify({verifiedDemo:true,loginUpdated:true}));
+  };
 }
 
 export async function syncListing(request,appID,versionID,write=false) {
   validateListing();
   const infoList=(await request('apps/'+appID+'/appInfos?include=primaryCategory,secondaryCategory')).data;
-  const infos=infoList.filter(info=>eligible.has(info.attributes.appStoreState));
+  const infos=infoList.filter(info=>eligible.has(info.attributes.appStoreState) || (!write && info.attributes.appStoreState==='IN_REVIEW'));
   if(infos.length!==1) throw Error('No single candidate app info. States '+infoList.map(i=>i.attributes.appStoreState).join(', '));
   const info=infos[0];
   const locale=en((await request('appInfos/'+info.id+'/appInfoLocalizations')).data);

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { syncListing, listing } from './notes-listing.mjs';
 import { inspect, submit } from './review-submission.mjs';
 
 const versionID = '2c9fde3d-7976-45ce-b950-656a3eb5a5f6';
@@ -107,8 +108,35 @@ test('selection alone verifies the new build and leaves review resolution and su
   assert.equal(result.submissions[0].items[0].state, 'REJECTED');
 });
 
+test('reviews the en-US copy read-only, then writes only the requested text and categories to an unlocked version', async () => {
+  const info = { id: 'info', attributes: { appStoreState: 'WAITING_FOR_REVIEW' }, relationships: {} };
+  const localized = { id: 'us', attributes:{locale:'en-US', name:'Captroo'} };
+  const version = { id: 'version', attributes:{locale:'en-US',supportUrl:'support'} };
+  const writes = [];
+  const request = async (path,method,data) => {
+    if (!method) return {data:path.includes('/appInfos?') ? [info] : path.includes('/appInfoLocalizations') ? [localized] : [version]};
+    assert.equal(method,'PATCH');
+    writes.push(path);
+    if(path==='appInfos/info') info.relationships=data.relationships;
+    else if(path==='appInfoLocalizations/us') Object.assign(localized.attributes,data.attributes);
+    else if(path==='appStoreVersionLocalizations/version') Object.assign(version.attributes,data.attributes);
+    else assert.fail(path);
+  };
+  await syncListing(request,'app',versionID);
+  await assert.rejects(syncListing(request,'app',versionID,true),/locked/);
+  assert.equal(writes.length,0);
+  info.attributes.appStoreState='DEVELOPER_REJECTED';
+  await syncListing(request,'app',versionID,true);
+  await syncListing(request,'app',versionID,true);
+  assert.equal(writes.length,3);
+  assert.equal(info.relationships.secondaryCategory.data.id,'LIFESTYLE');
+  const {subtitle,...fields}=listing;
+  assert.deepEqual(localized.attributes,{locale:'en-US',name:'Captroo',subtitle});
+  assert.deepEqual(version.attributes,{locale:'en-US',supportUrl:'support',...fields});
+});
+
 const waiting = {
-  selected: '963.1', build: '970.1', sdk: '24A94232', buildID: '27802034-e972-4ac5-94df-244087cff896',
+  selected: '963.1', build: '986.2', sdk: '24A94232', buildID: 'ddfe0592-722c-40e5-af53-e9a53042e944',
   reviewID: '2e3e76c5-e0ee-4874-84f6-5c2ac2f75eda', itemID: 'MmUzZTc2YzUtZTBlZS00ODc0LTg0ZjYtNWMyYWMyZjc1ZWRhfDZ8ODk2ODMyOTc4',
   versionState: 'WAITING_FOR_REVIEW', reviewState: 'WAITING_FOR_REVIEW', items: ['READY_FOR_REVIEW'], releaseType: 'SCHEDULED',
   earliestReleaseDate: '2026-12-14T15:00:00-08:00',
