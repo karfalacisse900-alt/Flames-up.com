@@ -26,7 +26,15 @@ async function liveVersion() {
   check(live.length===1 && live[0].percentage===100,'Expected one active release');
   return live[0].version_id;
 }
-const summary = v=>v.resources.bindings.filter(b=>!bindings.includes(b.name)).map(b=>b.name+':'+b.type).sort().join(',');
+// The deployment limit counts both plaintext bindings and secrets. These
+// explicit defaults are equivalent to the code in the pinned release.
+const defaults={
+  "CLOUDFLARE_IMAGE_TRANSFORMS_ENABLED": "true",
+  "CLOUDFLARE_IMAGE_TRANSFORM_BASE_URL": "https://api.flames-up.com",
+  "APP_STORE_BUNDLE_ID": "com.captro.app",
+  "MEDIA_BACKUP_MAX_VIDEO_BYTES": "95000000"
+};
+const summary = v=>v.resources.bindings.filter(b=>!bindings.includes(b.name) && !(b.name in defaults)).map(b=>b.name+':'+b.type).sort().join(',');
 const complete = v=>bindings.every(key=>v.resources.bindings.some(b=>b.name===key && b.type==='secret_text'));
 const current=await liveVersion();
 const prior=await api(path+'/versions/'+current);
@@ -34,6 +42,10 @@ check(expected==='05e4d464-32b1-4640-bbed-5cb553419a83' && current===expected,'P
 check(prior.annotations['workers/message'].endsWith(source),'Unexpected code revision');
 check(!prior.resources.bindings.some(b=>bindings.includes(b.name)),'Refusing to replace an existing push key');
 check((await api(path+'/versions')).items[0].id===expected,'Newer version is pending');
+for (const [key,value] of Object.entries(defaults)) {
+  const item=prior.resources.bindings.find(b=>b.name===key);
+  check(item?.type==='plain_text' && item.text===value,'Unexpected production setting '+key);
+}
 if (process.env.APPLY!=='true') {
   check(prior.resources?.script?.etag,'Missing Worker script digest');
   console.log('Verified production revision, script digest, latest version and empty APNs bindings');
@@ -45,9 +57,11 @@ check(values.APNS_BUNDLE_ID==='com.captro.app' && values.APNS_TEAM_ID==='56C9MBK
   /^[A-Z0-9]{10}$/.test(values.APNS_KEY_ID) &&
   createPrivateKey(values.APNS_PRIVATE_KEY).asymmetricKeyDetails?.namedCurve==='prime256v1','Wrong app or key type');
 const env=Object.fromEntries(bindings.map(key=>[key,{type:'secret_text',text:values[key]}]));
+for(const key of Object.keys(defaults)) env[key]=null;
 const annotations={'workers/message':'Configure Captro production notifications '+source};
 const created=await api('workers/'+name+'/versions/latest','PATCH',{env,annotations});
 const candidate=await api(path+'/versions/'+created.id);
+check(!candidate.resources.bindings.some(b=>b.name in defaults),'Defaults were not removed');
 check(complete(candidate) && summary(candidate)===summary(prior),'Unexpected bindings');
 check(candidate.annotations['workers/message']===annotations['workers/message'],'Check version annotation');
 check(candidate.resources.script.etag && candidate.resources.script.etag===prior.resources.script.etag,'Worker code differs');
