@@ -58,7 +58,7 @@ test('Notes SQL, Worker hydration, private replies and keyset pagination use two
     grant all on all tables in schema public to service_role;`);
   await db.exec(sql('20261114230954_tea_conversations.sql'));
   await db.exec(sql('20261222012412_notes_open_calls_nearby.sql'));
-  await db.exec(sql('20261223175423_notes_nearby_alerts.sql'));
+  await db.exec(sql('20261223181933_notes_nearby_alerts.sql'));
   assert.equal((await query("select has_table_privilege('authenticated','captro_nearby_preferences','SELECT') as ok"))[0].ok,false);
   // The deployed client sends window=100. The deployed API handles this via captro_tea_read.
   await db.exec('set role service_role');
