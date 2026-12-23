@@ -26,6 +26,12 @@ export async function checkDemo(request, versionID) {
   const email=useApple?detail.attributes.demoAccountName:process.env.CAPTRO_REVIEW_EMAIL;
   const password=useApple?detail.attributes.demoAccountPassword:process.env.CAPTRO_REVIEW_PASSWORD;
   if(!email || !password) throw Error('Missing dedicated review login in release secrets.');
+  if (useApple) {
+    const hidden= /redact|^\*+$|^•+$/i;
+    const masked=hidden.test(email) || hidden.test(password);
+    console.log(JSON.stringify({demoAccess:{masked,emailFormat:email.includes('@'),matchesAddress:email.trim().toLowerCase()===process.env.CAPTRO_REVIEW_EMAIL.trim().toLowerCase(),matchesPassword:password.trim()===process.env.CAPTRO_REVIEW_PASSWORD.trim()}}));
+    if (masked || !email.includes('@')) return;
+  }
   const api='https://flames-up-api.karfalacisse900.workers.dev/api';
   const response=await fetch(api+'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({email,password}),redirect:'error',signal:AbortSignal.timeout(25000)});
