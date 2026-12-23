@@ -220,13 +220,7 @@ enum CaptroTeaPalette: String {
       }
 
       .navigationDestination(for: CaptroTeaEntry.self) { entry in
-        if entry.kind == "open_call" {
-          CaptroOpenCallDetail(id: entry.destination.id, api: api, seed: entry, signIn: signIn)
-        } else if entry.destination.source == "post", let post = entry.post {
-          CaptroListingPostDetail(post: post, entry: entry, api: api, viewerID: viewerID, signIn: signIn)
-        } else if entry.kind == "club", entry.destination.source == "activity" {
-          CaptroTeaClubDestination(entry: entry, api: api, viewerID: viewerID, signIn: signIn).tint(MIRATheme.Color.accent)
-        } else { CaptroTeaDetailView(entry: entry, api: api, viewerID: viewerID, signIn: signIn).tint(MIRATheme.Color.accent) }
+        CaptroListingDestination(entry: entry, api: api, viewerID: viewerID, signIn: signIn)
       }
       .navigationDestination(for: CaptroTeaConversation.self) { post in
         CaptroTeaConversationDetail(post: post, api: api, viewerID: viewerID, signIn: signIn)
@@ -409,6 +403,25 @@ private struct CaptroActivityTypePicker: View {
     }
   }
 
+}
+
+@MainActor struct CaptroListingDestination: View {
+  let entry: CaptroTeaEntry
+  let api: MIRAAPIClient
+  let viewerID: String?
+  let signIn: () -> Void
+
+  var body: some View {
+    if entry.kind == "open_call" {
+      CaptroOpenCallDetail(id: entry.destination.id, api: api, seed: entry, signIn: signIn)
+    } else if entry.destination.source == "post", let post = entry.post {
+      CaptroListingPostDetail(post: post, entry: entry, api: api, viewerID: viewerID, signIn: signIn)
+    } else if entry.kind == "club", entry.destination.source == "activity" {
+      CaptroTeaClubDestination(entry: entry, api: api, viewerID: viewerID, signIn: signIn).tint(MIRATheme.Color.accent)
+    } else {
+      CaptroTeaDetailView(entry: entry, api: api, viewerID: viewerID, signIn: signIn).tint(MIRATheme.Color.accent)
+    }
+  }
 }
 
 struct CaptroTeaRow: View {

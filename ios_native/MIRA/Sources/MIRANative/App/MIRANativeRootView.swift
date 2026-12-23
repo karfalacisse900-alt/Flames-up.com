@@ -155,6 +155,7 @@ public struct MIRANativeRootView: View {
   @State private var loadedTabs: Set<MIRATab> = [.main]
   @State private var isPrivacyShieldVisible = false
   @State private var featureStatusBarHidden = false
+  @ObservedObject private var alerts = CaptroPushInbox.shared
   @State private var profileLink: CaptroProfileLink?
   @State private var openSettingsFromLink = false
   @State private var teaInvite: CaptroTeaInviteRoute?
@@ -216,6 +217,16 @@ public struct MIRANativeRootView: View {
     .background((startup.isSplashMounted ? MIRATheme.Color.launchBackground : MIRATheme.Color.appBackground).ignoresSafeArea())
     .background(CaptroRecoveryPresenter(session: authSession, api: api,
       ready: startup.isRoutingReady && !startup.isSplashMounted).frame(width: 0, height: 0))
+    .sheet(item: Binding(get: {
+      startup.isRoutingReady && !startup.isSplashMounted && authSession.user != nil &&
+        authSession.passwordResetContext == nil && profileLink == nil && teaInvite == nil ? alerts.pending : nil
+    }, set: { alerts.pending = $0 })) { notice in
+      NavigationStack {
+        CaptroNoticeDetail(id: notice.id, api: api)
+          .id(api.presentationScope)
+          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { alerts.pending = nil } } }
+      }
+    }
     .sheet(item: Binding(get: { startup.isRoutingReady && !startup.isSplashMounted ? profileLink : nil },
       set: { profileLink = $0 })) { route in
       NavigationStack {
@@ -262,6 +273,7 @@ public struct MIRANativeRootView: View {
       registerCachedPushTokenIfPossible()
     }
     .onChange(of: authSession.user?.id) { oldUserID, userID in
+      if oldUserID != nil && oldUserID != userID { alerts.pending = nil }
       api.presentations.invalidate()
       api.teaConversations.invalidate()
       api.teaClubs.invalidate()

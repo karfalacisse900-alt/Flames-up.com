@@ -1,8 +1,12 @@
 import Foundation
 
 enum CaptroNotificationTarget: Hashable {
-  case post(String), profile(String), direct(String), group(String)
+  case post(String), profile(String), direct(String), group(String), nearby(String)
   static func resolve(_ notification: MIRANotification) -> Self? {
+    if notification.type == "nearby_activity" {
+      guard notification.id.hasPrefix("nearby-"), UUID(uuidString: String(notification.id.dropFirst(7))) != nil else { return nil }
+      return .nearby(notification.id)
+    }
     guard let raw = notification.data?.raw.data(using: .utf8),
           let data = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else { return nil }
     func id(_ names: String...) -> String? {

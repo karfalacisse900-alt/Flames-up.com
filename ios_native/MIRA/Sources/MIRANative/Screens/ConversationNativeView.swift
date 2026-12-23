@@ -993,7 +993,7 @@ public struct ConversationNativeView: View {
         Button("Conversation options", systemImage: "ellipsis") { showProfileOptions = true }
       } label: {
         Image(systemName: "ellipsis")
-          .font(.system(size: 19, weight: .heavy))
+          .font(.headline)
           .foregroundStyle(MIRATheme.Color.textSecondary)
           .frame(width: 44, height: 44)
           .contentShape(Rectangle())
@@ -1450,7 +1450,7 @@ private struct ChatProfileOptionRow: View {
   var body: some View {
     HStack(spacing: MIRATheme.Space.md) {
       Image(systemName: systemImage)
-        .font(.system(size: 17, weight: .semibold))
+        .font(.body.weight(.semibold))
         .foregroundStyle(tint)
         .frame(width: 38, height: 38)
         .background(tint.opacity(0.10))
@@ -1458,10 +1458,10 @@ private struct ChatProfileOptionRow: View {
 
       VStack(alignment: .leading, spacing: 3) {
         Text(title)
-          .font(.system(size: 16, weight: .semibold))
+          .font(.callout.weight(.semibold))
           .foregroundStyle(MIRATheme.Color.textPrimary)
         Text(subtitle)
-          .font(.system(size: 13, weight: .medium))
+          .font(.footnote.weight(.medium))
           .foregroundStyle(MIRATheme.Color.textSecondary)
           .lineLimit(1)
           .truncationMode(.tail)

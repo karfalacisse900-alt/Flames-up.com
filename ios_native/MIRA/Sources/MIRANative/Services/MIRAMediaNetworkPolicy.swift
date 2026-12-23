@@ -13,13 +13,16 @@ final class MIRAMediaNetworkPolicy: @unchecked Sendable {
   struct Budget: Equatable, Sendable {
     var dataSaver = false
     var constrained = false
+    var expensive = false
+    var slow = false
+    var lightweight: Bool { expensive || slow }
     var connected = true
     var memoryPressure = false
     var reducesData: Bool { dataSaver || constrained }
     var permitsPrefetch: Bool { connected && !reducesData && !memoryPressure }
     var maximumImageLoads: Int { reducesData || memoryPressure ? 3 : 6 }
     var maximumImagePrefetches: Int { permitsPrefetch ? 2 : 0 }
-    var maximumPreparedPlayers: Int { permitsPrefetch ? 2 : 0 }
+    var maximumPreparedPlayers: Int { permitsPrefetch ? (lightweight ? 1 : 2) : 0 }
     var imagePixelLimit: CGFloat { reducesData ? 720 : MIRAMediaSizing.feedTargetHeight }
     // An upper preference for adaptive HLS, not a promise for progressive MP4.
     var preferredVideoBitRate: Double { reducesData ? 700_000 : 0 }
@@ -36,7 +39,7 @@ final class MIRAMediaNetworkPolicy: @unchecked Sendable {
   private init() {
     budget = Budget(dataSaver: UserDefaults.standard.bool(forKey: Self.dataSaverKey))
     monitor.pathUpdateHandler = { [weak self] path in
-      self?.update { $0.constrained = path.isConstrained; $0.connected = path.status == .satisfied }
+      self?.update { $0.constrained = path.isConstrained; $0.expensive = path.isExpensive; $0.connected = path.status == .satisfied }
     }
     monitor.start(queue: DispatchQueue(label: "captro.media.network", qos: .utility))
     observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
@@ -49,6 +52,13 @@ final class MIRAMediaNetworkPolicy: @unchecked Sendable {
     // memory-pressure burst. Visible requests always retain admission slots.
     observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
       object: nil, queue: nil) { [weak self] _ in self?.update { $0.memoryPressure = false } })
+  }
+
+  func observedDownload(bytes: Int, seconds: TimeInterval) {
+    // Ignore tiny icons. Hysteresis avoids oscillating between preload windows.
+    guard bytes >= 64 * 1024, seconds > 0 else { return }
+    let rate = Double(bytes) / seconds
+    if rate < 180_000 || rate > 650_000 { update { $0.slow = rate < 180_000 } }
   }
 
   var current: Budget { lock.withLock { budget } }

@@ -29,14 +29,18 @@ enum CaptroFeedReconciliation {
   }
 }
 
+private struct HomeImageRequest: Hashable, Sendable {
+  let url: String
+  let pixels: CGFloat
+}
+
 private struct MainFeedMediaPreloadPlan: Sendable, Equatable {
-  var previewURLs: [String] = []
-  var feedImageURLs: [String] = []
+  var images: [HomeImageRequest] = []
   var videoPrewarmURLs: [String] = []
   var videoKeepAliveURLs: [String] = []
 
   var isEmpty: Bool {
-    previewURLs.isEmpty && feedImageURLs.isEmpty && videoPrewarmURLs.isEmpty
+    images.isEmpty && videoPrewarmURLs.isEmpty
   }
 }
 
@@ -74,7 +78,7 @@ final class MainFeedModel: ObservableObject {
   private var localContentVersion = 0
   private var lastRevalidationAttemptAt: Date?
   private var hasPreparedStartup = false
-  private var mediaPrefetchTask: Task<Void, Never>?
+  private var imageTasks: [HomeImageRequest: Task<Void, Never>] = [:]
   private var lastMediaPreloadPlan: MainFeedMediaPreloadPlan?
   private var publicationGeneration = 0
   private var eligiblePublishedPost: MIRAPost?
@@ -89,7 +93,7 @@ final class MainFeedModel: ObservableObject {
   private var likeMutationVersions: [String: Int] = [:]
   private let firstPageLimit = 12
   private let paginationTriggerRatio = 0.70
-  private let paginationTriggerWindow = 4
+  private let paginationTriggerWindow = 7
 
   init(api: MIRAAPIClient) {
     self.api = api
@@ -351,40 +355,28 @@ final class MainFeedModel: ObservableObject {
     guard let index = homePostIDs.firstIndex(of: post.id) else { return }
     mediaWindow.focus(index)
     let plan = makeMediaPreloadPlan(focusIndex: index, selectedMediaID: selectedMediaID)
-    guard lastMediaPreloadPlan != plan else { return }
-    lastMediaPreloadPlan = plan
-    guard !plan.isEmpty else {
-      mediaPrefetchTask?.cancel()
-      MIRAVideoPrewarmManager.shared.cancelPendingPrewarm()
+    guard MIRAMediaNetworkPolicy.shared.current.permitsPrefetch, !plan.isEmpty else {
+      cancelMediaPrefetch()
       return
     }
-    MIRAVideoPrewarmManager.shared.prewarm(
-      urls: plan.videoPrewarmURLs,
-      keepOnly: Set(plan.videoKeepAliveURLs)
-    )
-
-    mediaPrefetchTask?.cancel()
-    mediaPrefetchTask = Task.detached(priority: .utility) {
-      if !plan.previewURLs.isEmpty {
-        MIRAApplePerformanceLogger.event("media_prefetch_started", detail: "feed_previews=\(plan.previewURLs.count)")
-        await MIRAImagePrefetcher.prefetch(urls: plan.previewURLs, maxPixelSize: 560, limit: 28)
-        MIRAApplePerformanceLogger.event("media_prefetch_completed", detail: "feed_previews")
-      }
-      guard !Task.isCancelled else {
-        MIRAApplePerformanceLogger.event("media_prefetch_canceled", detail: "feed_full")
-        return
-      }
-      if !plan.feedImageURLs.isEmpty {
-        MIRAApplePerformanceLogger.event("media_prefetch_started", detail: "feed_full=\(plan.feedImageURLs.count)")
-        await MIRAImagePrefetcher.prefetch(urls: plan.feedImageURLs, maxPixelSize: MIRAMediaSizing.feedTargetHeight, limit: 22)
-        MIRAApplePerformanceLogger.event("media_prefetch_completed", detail: "feed_full")
+    guard lastMediaPreloadPlan != plan else { return }
+    lastMediaPreloadPlan = plan
+    MIRAVideoPrewarmManager.shared.prewarm(urls: plan.videoPrewarmURLs, keepOnly: Set(plan.videoKeepAliveURLs))
+    let wanted = Set(plan.images)
+    for key in Array(imageTasks.keys) where !wanted.contains(key) {
+      imageTasks.removeValue(forKey: key)?.cancel()
+    }
+    let scope = MIRALocalJSONCache.currentScopeIdentifier
+    for key in plan.images where imageTasks[key] == nil {
+      imageTasks[key] = Task.detached(priority: .utility) {
+        await MIRAImagePrefetcher.prefetchImage(key.url, maxPixelSize: key.pixels, scope: scope)
       }
     }
   }
 
   func cancelMediaPrefetch() {
-    mediaPrefetchTask?.cancel()
-    mediaPrefetchTask = nil
+    for task in imageTasks.values { task.cancel() }
+    imageTasks.removeAll()
     lastMediaPreloadPlan = nil
     MIRAVideoPrewarmManager.shared.cancelPendingPrewarm()
   }
@@ -495,21 +487,37 @@ final class MainFeedModel: ObservableObject {
   }
 
   private func makeMediaPreloadPlan(focusIndex: Int, selectedMediaID: String?) -> MainFeedMediaPreloadPlan {
-    let orderedIndices = mediaWindow.indices(around: focusIndex, count: homePosts.count).prefix(4)
-    var previewURLs: [String] = []
-    var feedImageURLs: [String] = []
+    let lightweight = MIRAMediaNetworkPolicy.shared.current.lightweight
+    let orderedIndices = mediaWindow.imageIndices(around: focusIndex, count: homePosts.count, lightweight: lightweight)
+    var previews: [HomeImageRequest] = []
+    var images: [HomeImageRequest] = []
     var videoPrewarmURLs: [String] = []
     var videoKeepAliveURLs: [String] = []
 
     for (rank, index) in orderedIndices.enumerated() {
       let post = homePosts[index]
       let mediaURLs = post.mediaURLs.isEmpty ? post.feedMediaURLs : post.mediaURLs
-      if post.homeSlideIsVideo(at: 0), let poster = post.posterMediaURLs.first { previewURLs.append(poster) }
-
-      if rank == 0, !mediaURLs.isEmpty {
-        // The feed owns the one global video neighborhood. A mounted offscreen
-        // carousel must not replace this desired set and evict active preloads.
-        let selected = selectedMediaID.flatMap { post.feedMediaIdentities.firstIndex(of: $0) } ?? 0
+      guard !mediaURLs.isEmpty else { continue }
+      let selected = rank == 0 ? (selectedMediaID.flatMap { post.feedMediaIdentities.firstIndex(of: $0) } ?? 0) : 0
+      guard mediaURLs.indices.contains(selected) else { continue }
+      if post.homeSlideIsVideo(at: selected) {
+        let posters = post.posterMediaURLs
+        let thumbs = post.thumbnailMediaURLs
+        let poster = posters.indices.contains(selected) ? posters[selected] : nil
+        let thumb = thumbs.indices.contains(selected) ? thumbs[selected] : nil
+        if let path = poster ?? thumb, !path.isEmpty {
+          previews.append(HomeImageRequest(url: path, pixels: MIRAMediaSizing.feedTargetHeight))
+        }
+      } else if let delivery = post.imageDelivery(at: selected, dataSaver: false) {
+        let pixels = post.homeMediaGeometry(at: selected).feedPixelTarget
+        if let preview = delivery.preview {
+          previews.append(HomeImageRequest(url: preview, pixels: min(pixels, 520)))
+        }
+        if rank < (lightweight ? 2 : 4) || delivery.preview == nil {
+          images.append(HomeImageRequest(url: delivery.display, pixels: pixels))
+        }
+      }
+      if rank == 0 {
         let nearby = [selected, selected + 1, selected - 1]
           .filter { mediaURLs.indices.contains($0) }
           .filter { post.homeSlideIsVideo(at: $0) }.map { mediaURLs[$0] }
@@ -517,11 +525,7 @@ final class MainFeedModel: ObservableObject {
         videoKeepAliveURLs.append(contentsOf: nearby)
       }
 
-      // Row-local prefetch handles adjacent images without owning players.
-      if let display = mediaURLs.indices.lazy.compactMap({ post.imageDelivery(at: $0, dataSaver: false)?.display }).first {
-        feedImageURLs.append(display)
-      }
-      if rank > 0 {
+      if rank > 0 && rank <= (lightweight ? 1 : 3) {
         let videoURLs = mediaURLs.indices.lazy.filter { post.homeSlideIsVideo(at: $0) }.prefix(2).map { mediaURLs[$0] }
         videoPrewarmURLs.append(contentsOf: videoURLs.prefix(1))
         videoKeepAliveURLs.append(contentsOf: videoURLs)
@@ -529,8 +533,7 @@ final class MainFeedModel: ObservableObject {
     }
 
     return MainFeedMediaPreloadPlan(
-      previewURLs: orderedMediaURLs(previewURLs),
-      feedImageURLs: orderedMediaURLs(feedImageURLs),
+      images: previews + images,
       videoPrewarmURLs: orderedMediaURLs(videoPrewarmURLs),
       videoKeepAliveURLs: orderedMediaURLs(videoKeepAliveURLs)
     )
@@ -1325,7 +1328,13 @@ public struct MainFeedView: View {
   private var activeFeed: some View {
       observingFeed
       .onReceive(NotificationCenter.default.publisher(for: MIRAMediaNetworkPolicy.didChange)) { _ in
-        if !MIRAMediaNetworkPolicy.shared.current.permitsPrefetch { CaptroNextSound.clear() }
+        if !MIRAMediaNetworkPolicy.shared.current.permitsPrefetch {
+          model.cancelMediaPrefetch()
+          CaptroNextSound.clear()
+        } else if !isMediaPlaybackSuppressed, displayedPosts.indices.contains(currentPostIndex) {
+          let focused = displayedPosts[currentPostIndex]
+          model.prefetchMedia(around: focused, selectedMediaID: rowStates.state(for: focused.id).selectedMediaID)
+        }
       }
       .onChange(of: scenePhase) { _, phase in
         guard phase == .active else { return }

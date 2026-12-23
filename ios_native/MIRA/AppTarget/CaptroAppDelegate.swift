@@ -33,7 +33,8 @@ final class MIRAAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     _ center: UNUserNotificationCenter,
     willPresent notification: UNNotification
   ) async -> UNNotificationPresentationOptions {
-    [.banner, .sound, .badge, .list]
+    await MainActor.run { CaptroPushInbox.shared.changed() }
+    return [.banner, .sound, .badge, .list]
   }
 
   func userNotificationCenter(
@@ -41,7 +42,11 @@ final class MIRAAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     didReceive response: UNNotificationResponse
   ) async {
     let userInfo = response.notification.request.content.userInfo
-    NotificationCenter.default.post(name: .miraNotificationOpened, object: nil, userInfo: userInfo)
+    if let data = userInfo["data"] as? [String: Any], let id = data["notice_id"] as? String {
+      await MainActor.run { CaptroPushInbox.shared.receive(id) }
+    } else {
+      NotificationCenter.default.post(name: .miraNotificationOpened, object: nil, userInfo: userInfo)
+    }
     MIRAApplePerformanceLogger.event("notification_opened")
   }
 }

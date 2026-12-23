@@ -7,7 +7,7 @@ struct CaptroOpenCall: Codable, Hashable {
   let deadline: String
   let when, payDetails: String?
   let timeZone: String
-  var spotLabel: String { spots == 1 ? "1 spot left" : "\(spots) spots left" }
+  var spotLabel: String { spots == 1 ? "1 spot open" : "\(spots) spots open" }
   func dateLabel(_ value: String) -> String {
     guard let date = captroTeaDate(value) else { return value }
     let format = DateFormatter()
@@ -68,6 +68,7 @@ struct CaptroCallDraft: Codable, Equatable {
   private let scope: String
   @State private var draft: CaptroCallDraft
   @State private var author: MIRAUser?
+  @State private var moreOptions = false
   @State private var saving = false
   @State private var locating = false
   @State private var issue: String?
@@ -107,6 +108,7 @@ struct CaptroCallDraft: Codable, Equatable {
           if draft.paid == true { TextField("Pay details (optional)", text: $draft.payDetails, axis: .vertical) }
           DatePicker("Reply by", selection: $draft.deadline, in: Date()...)
           Divider()
+          DisclosureGroup("More options", isExpanded: $moreOptions) {
           HStack {
             Button { locating = true } label: {
               Label(draft.place?.displayName ?? "Add area or place (optional)", systemImage: "mappin.and.ellipse")
@@ -119,6 +121,7 @@ struct CaptroCallDraft: Codable, Equatable {
           }
           Toggle("Add date and time", isOn: $draft.scheduled)
           if draft.scheduled { DatePicker("When", selection: $draft.when) }
+          }
           if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
         }
         .environment(\.timeZone, draft.place?.timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .current)
@@ -130,7 +133,10 @@ struct CaptroCallDraft: Codable, Equatable {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
         ToolbarItem(placement: .confirmationAction) { Button("Publish", action: send).disabled(saving) }
       }
-      .task { author = try? await api.get("/auth/me") }
+      .task {
+        moreOptions = draft.place != nil || draft.scheduled
+        author = try? await api.get("/auth/me")
+      }
       .sheet(isPresented: $locating) {
         PostLocationPickerSheet(meetingSpot: false, selectedPlace: $draft.place, onClose: nil)
       }
@@ -161,6 +167,14 @@ struct CaptroCallDraft: Codable, Equatable {
   }
 }
 
+struct CaptroCallAction: ViewModifier {
+  func body(content: Content) -> some View {
+    content.font(.headline).foregroundStyle(Color(uiColor: .systemBackground))
+      .padding(.horizontal, 20).frame(minHeight: 44)
+      .background(Color.primary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+  }
+}
+
 @MainActor struct CaptroOpenCallDetail: View {
   struct Response: Decodable {
     let item: CaptroTeaEntry
@@ -175,6 +189,7 @@ struct CaptroCallDraft: Codable, Equatable {
   @State private var busy = false
   @State private var failure: String?
   @State private var unavailable = false
+  @State private var managing = false
   @State private var confirm = false
   @Environment(\.scenePhase) private var phase
 
@@ -191,33 +206,30 @@ struct CaptroCallDraft: Codable, Equatable {
               TeaConversationTime(value: item.timestamp)
             }
           }
-          Text(item.name).font(.title2.bold())
-          Text(item.summary ?? "")
+          Text(item.name).font(.title.bold()).fixedSize(horizontal: false, vertical: true)
+          Text(item.summary ?? "").font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
           Divider()
-          LabeledContent("Role", value: call.role)
-          LabeledContent("Spots", value: String(call.spots))
-          if let place = item.locationName {
-            LabeledContent("Where", value: [place, item.address].compactMap { $0 }.joined(separator: "\n"))
+          VStack(alignment: .leading, spacing: 5) {
+            Text(call.role + " · " + (call.spots == 0 ? "Filled" : call.spotLabel)).font(.headline)
+            let place = [item.locationName, item.address].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            let context = [place, call.when.map(call.dateLabel)].compactMap { $0 }.filter { !$0.isEmpty }
+            if !context.isEmpty {
+              Text(context.joined(separator: " · ")).foregroundStyle(.secondary)
+            }
+            Text((call.paid ? "Paid" : "Unpaid") + " · Reply by " + call.dateLabel(call.deadline)).foregroundStyle(.secondary)
+            if let details = call.payDetails, call.paid { Text(details) }
+          }.font(.subheadline).fixedSize(horizontal: false, vertical: true)
+          if let response, failure == nil {
+            TimelineView(.explicit([Date()] + [item.discoveryDeadline].compactMap { $0 }.filter { $0 > Date() })) { _ in
+              controls(response)
+            }
           }
-          if let when = call.when { LabeledContent("When", value: call.dateLabel(when)) }
-          LabeledContent("Pay", value: call.paid ? "Paid" : "Unpaid")
-          if let details = call.payDetails { Text(details) }
-          LabeledContent("Reply by", value: call.dateLabel(call.deadline))
         } else if failure == nil { CaptroNotesPlaceholder(label: "Opening Open Call") }
         if let failure {
           Text(failure).font(.footnote)
           Button("Retry") { Task { await load() } }
         }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
-    }
-    .safeAreaInset(edge: .bottom) {
-      if let response, failure == nil, !unavailable {
-        TimelineView(.explicit([Date()] + [response.item.discoveryDeadline].compactMap { $0 }.filter { $0 > Date() })) { _ in
-          controls(response)
-            .frame(maxWidth: .infinity).padding(.horizontal, 18).padding(.vertical, 8)
-            .background(MIRATheme.Color.appBackground)
-        }
-      }
     }
     .navigationTitle("Open Call").navigationBarTitleDisplayMode(.inline).miraNavigationSurface()
     .background(MIRATheme.Color.appBackground).tint(CaptroTeaStyle.accent)
@@ -233,14 +245,19 @@ struct CaptroCallDraft: Codable, Equatable {
     if !item.discoverable(at: Date()) {
       Text(item.status == "filled" ? "Filled" : "This Open Call has expired").font(.headline)
     } else if let viewer = data.viewerId, viewer == item.creatorID {
-      VStack {
-        Stepper("Available spots · \(spots)", value: $spots, in: 1...9999)
-        HStack {
-          Button("Mark Filled") { confirm = true }
-          Spacer()
-          Button("Save spots") { Task { await load(update: spots) } }.disabled(spots == item.call?.spots)
-        }.frame(minHeight: 44)
-      }.disabled(busy)
+      Button { managing.toggle() } label: {
+        Text("Manage call").modifier(CaptroCallAction())
+      }.buttonStyle(.plain).disabled(busy)
+      if managing {
+        VStack {
+          Stepper("Available spots · \(spots)", value: $spots, in: 1...9999)
+          HStack {
+            Button("Mark Filled") { confirm = true }
+            Spacer()
+            Button("Save spots") { Task { await load(update: spots) } }.disabled(spots == item.call?.spots)
+          }.frame(minHeight: 44)
+        }.disabled(busy)
+      }
     } else if data.viewerId != nil || signIn != nil {
       CaptroInterestButton(entry: item, api: api, viewerID: data.viewerId, signIn: { signIn?() })
     } else { Text("Sign in to reply") }
@@ -257,6 +274,7 @@ struct CaptroCallDraft: Codable, Equatable {
       if let update { result = try await api.put(path, body: ["spots":update]) }
       else { result = try await api.getFresh(path) }
       guard owner == api.presentationScope else { return }
+      if update != nil { managing = false }
       response = result; spots = result.item.call?.spots ?? 1
       unavailable = false; failure = nil
       if update != nil || !result.item.discoverable(at: Date()) {

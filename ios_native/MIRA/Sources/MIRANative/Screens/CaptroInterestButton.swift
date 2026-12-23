@@ -34,12 +34,16 @@ import SwiftUI
         guard entry.discoverable(at: Date()), !sent else { return }
         if viewerID != nil { showing = true } else { signIn() }
       } label: {
-        Text(sent ? "Sent" : draft.isCall ? "I’m interested" : "Interested")
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(sent ? MIRATheme.Color.textSecondary : CaptroTeaStyle.accent)
-          .padding(.horizontal, 12).padding(.vertical, 5)
-          .overlay { Capsule().stroke(CaptroTeaStyle.accent.opacity(0.32), lineWidth: 1) }
-          .frame(minHeight: 44).contentShape(Rectangle())
+        if draft.isCall {
+          Text(sent ? "Sent" : "I’m interested").modifier(CaptroCallAction())
+        } else {
+          Text(sent ? "Sent" : "Interested")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(sent ? MIRATheme.Color.textSecondary : CaptroTeaStyle.accent)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .overlay { Capsule().stroke(CaptroTeaStyle.accent.opacity(0.32), lineWidth: 1) }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
       }
       .buttonStyle(.plain)
       .disabled(sent || !entry.discoverable(at: Date()))

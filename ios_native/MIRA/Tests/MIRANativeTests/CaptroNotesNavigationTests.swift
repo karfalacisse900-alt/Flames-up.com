@@ -126,6 +126,27 @@ final class CaptroNotesNavigationTests: XCTestCase {
     XCTAssertFalse(CaptroListingInterest.Confirmation(sent: false, messageId: "saved", receiverId: "creator").verifies(creator: "creator"))
   }
 
+  func testNearbyAlertResolvesByAccountScopedNoticeInsteadOfRawPostLink() throws {
+    let decoder = JSONDecoder()
+    let notice = try decoder.decode(MIRANotification.self, from: Data(
+      #"{"id":"nearby-00000000-0000-4000-8000-000000000001","type":"nearby_activity","data":{"post_id":"untrusted"}}"#.utf8))
+    XCTAssertEqual(CaptroNotificationTarget.resolve(notice), .nearby(notice.id))
+    let invalid = try decoder.decode(MIRANotification.self, from: Data(
+      #"{"id":"nearby-../other","type":"nearby_activity"}"#.utf8))
+    XCTAssertNil(CaptroNotificationTarget.resolve(invalid))
+  }
+
+  func testHomeWindowTracksDirectionAndReducesSpeculativeDownloads() {
+    var window = CaptroHomeMediaWindow()
+    window.focus(0)
+    XCTAssertEqual(window.imageIndices(around: 0, count: 9, lightweight: false), [0,1,2,3,4])
+    window.focus(7)
+    window.focus(6)
+    XCTAssertEqual(window.imageIndices(around: 6, count: 9, lightweight: false), [6,5,4,7,3,2,8])
+    XCTAssertEqual(window.imageIndices(around: 6, count: 9, lightweight: true), [6,5,7])
+    XCTAssertEqual(window.imageIndices(around: 0, count: 0, lightweight: false), [])
+  }
+
   func testInterestNotificationOpensSenderAndContextRoutesOnlyToThatPost() throws {
     let decoder = JSONDecoder()
     decoder.keyDecodingStrategy = .convertFromSnakeCase

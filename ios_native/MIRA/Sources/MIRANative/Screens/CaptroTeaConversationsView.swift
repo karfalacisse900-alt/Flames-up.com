@@ -79,7 +79,6 @@ struct CaptroTeaConversationsList: View {
   let openActivity: (CaptroTeaEntry) -> Void
   let open: (CaptroTeaConversation) -> Void
   @StateObject private var model: CaptroTeaNotesListModel
-  @State private var actionDestination: CaptroTeaNoteDestination?
   @State private var eligibilityDate = Date()
   private var nextDeadline: Date? {
     guard active else { return nil }
@@ -154,12 +153,8 @@ struct CaptroTeaConversationsList: View {
         } else if let post = row.note {
           VStack(alignment: .leading, spacing: 0) {
             CaptroTeaConversationRow(post: post, signal: api.teaConversations.signal(for: post),
-              signedIn: viewerID != nil, signIn: signIn, open: { open(post) })
-            if post.primaryAction != nil {
-              CaptroTeaNoteActionView(note: post, api: api, viewerID: viewerID, signIn: signIn, compactFeed: true) { actionDestination = $0 }
-                .padding(.leading, MIRATheme.Layout.rowAvatar + MIRATheme.Layout.avatarGap)
-            }
-          }.padding(.top, 12).padding(.bottom, post.primaryAction == nil ? 10 : 6)
+              placeLabel: row.placeLabel, open: { open(post) })
+          }.padding(.vertical, 12)
             .overlay(alignment: .bottom) { MIRAHairline(color: CaptroTeaStyle.separator) }
             .background(CaptroFeedViewportMarker(owner: api.teaConversations.listViewport,
               postID: post.id, feed: query.cacheKey).allowsHitTesting(false))
@@ -198,9 +193,6 @@ struct CaptroTeaConversationsList: View {
       catch { return }
       eligibilityDate = max(Date(), deadline)
     }
-    .navigationDestination(item: $actionDestination) { destination in
-      CaptroTeaNoteDestinationView(destination: destination, api: api, viewerID: viewerID, signIn: signIn)
-    }
     .refreshable { await model.load(reset: true, force: true) }
     .task(id: "\(active)-\(model.revision)") {
       api.teaConversations.listViewport.setActive(active)
@@ -235,8 +227,7 @@ private struct CaptroTeaConversationRow: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   let post: CaptroTeaConversation
   @ObservedObject var signal: CaptroTeaNoteSignal
-  let signedIn: Bool
-  let signIn: () -> Void
+  let placeLabel: String?
   let open: () -> Void
   private var metadataInk: Color { MIRATheme.Color.textSecondary }
   var body: some View {
@@ -263,24 +254,11 @@ private struct CaptroTeaConversationRow: View {
           .accessibilityIdentifier("tea.preview." + post.id)
         }
         }.buttonStyle(.plain).accessibilityIdentifier("tea.conversation." + post.id)
-        ViewThatFits(in: .horizontal) {
-          HStack(alignment: .center, spacing: 8) {
-            metadata.fixedSize(horizontal: true, vertical: false)
-            Spacer(minLength: 0)
-            interest
-          }
-          VStack(alignment: .leading, spacing: 2) {
-            metadata
-            HStack { Spacer(minLength: 0); interest }
-          }
-        }
-        if let error = signal.error { Text(error).miraText(.metadata).foregroundStyle(metadataInk) }
-
+        metadata
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.foregroundStyle(MIRATheme.Color.textPrimary)
       .contentShape(Rectangle())
   }
-  private var interest: some View { CaptroTeaInterestControl(model: signal, signedIn: signedIn, signIn: signIn) }
   private var metadata: some View {
     Button(action: open) {
     TeaLinkFlow(spacing: 5, intrinsicWidth: true) {
@@ -290,7 +268,7 @@ private struct CaptroTeaConversationRow: View {
             Text(date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
               .miraText(.metadata).foregroundStyle(metadataInk)
           }
-          if let borough = post.borough {
+          if let borough = placeLabel ?? post.borough {
             Text("\u{00B7}").miraText(.metadata).foregroundStyle(metadataInk).accessibilityHidden(true)
             Text(borough).miraText(.metadata).foregroundStyle(CaptroTeaStyle.accent)
           }
@@ -697,6 +675,9 @@ struct CaptroTeaComposer: View {
   private enum Panel { case borough, link, action }
   @State private var panel: Panel?
   @State private var linkDraft = ""
+  @State private var notePlace: CaptroTeaNotePayload.Place?
+  @State private var choosingPlace = false
+  @State private var chosenPlace: MIRAExactPostPlace?
   @State private var linkError: String?
 
   init(api: MIRAAPIClient, editing: CaptroTeaConversation? = nil, saved: @escaping (CaptroTeaConversation) -> Void) {
@@ -713,6 +694,7 @@ struct CaptroTeaComposer: View {
     _requestID = State(initialValue: draft?.payload.requestID ?? UUID().uuidString)
     _submitted = State(initialValue: draft?.pending)
     _linkDraft = State(initialValue: draft?.linkDraft ?? "")
+    _notePlace = State(initialValue: draft?.payload.place)
   }
   private var valid: Bool {
     !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.count <= 160 &&
@@ -725,6 +707,19 @@ struct CaptroTeaComposer: View {
         VStack(alignment: .leading, spacing: 16) {
           draftFields
           optionControls
+          if editing == nil {
+            HStack {
+              Button { choosingPlace = true } label: {
+                Label(notePlace?.label ?? "Tag an area", systemImage: "mappin.and.ellipse")
+                  .font(.subheadline).frame(minHeight: 44)
+              }
+              if notePlace != nil {
+                Button { notePlace = nil; chosenPlace = nil } label: {
+                  Image(systemName: "xmark.circle").frame(width: 44, height: 44)
+                }.accessibilityLabel("Remove area")
+              }
+            }
+          }
           selectedPanel
           configuredSummary
           if let error { Text(error).font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary) }
@@ -744,6 +739,13 @@ struct CaptroTeaComposer: View {
         }
       }.interactiveDismissDisabled(saving)
     }.tint(CaptroTeaStyle.accent)
+      .sheet(isPresented: $choosingPlace) {
+        PostLocationPickerSheet(meetingSpot: false, selectedPlace: $chosenPlace, onClose: nil, choosingArea: true)
+      }
+      .onChange(of: chosenPlace) { _, place in
+        guard let place, let lat = place.latitude, let lng = place.longitude else { return }
+        notePlace = .init(label: place.displayName, lat: (lat * 100).rounded() / 100, lng: (lng * 100).rounded() / 100)
+      }
       .onChange(of: snapshot) { _, _ in persistDraft() }
       .onDisappear { persistDraft() }
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in persistDraft() }
@@ -753,7 +755,7 @@ struct CaptroTeaComposer: View {
   }
   private var snapshot: TeaComposerDraft {
     TeaComposerDraft(payload: CaptroTeaNotePayload(title: title, body: bodyText, links: links,
-      requestID: requestID, version: editing?.version, borough: borough, primaryAction: action),
+      requestID: requestID, version: editing?.version, borough: borough, primaryAction: action, place: notePlace),
       pending: submitted, linkDraft: linkDraft)
   }
   private func persistDraft() {
@@ -858,7 +860,7 @@ struct CaptroTeaComposer: View {
     // Retain a request's exact payload after an ambiguous response; subsequent
     // retry resolves that operation instead of silently creating another post.
     let payload = submitted ?? CaptroTeaNotePayload(title: title.trimmingCharacters(in: .whitespacesAndNewlines), body: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
-      links: links.compactMap { CaptroTeaLink($0)?.url.absoluteString }, requestID: editing == nil ? requestID : nil, version: editing?.version, borough: borough.isEmpty ? nil : borough, primaryAction: action)
+      links: links.compactMap { CaptroTeaLink($0)?.url.absoluteString }, requestID: editing == nil ? requestID : nil, version: editing?.version, borough: borough.isEmpty ? nil : borough, primaryAction: action, place: editing == nil ? notePlace : nil)
     submitted = payload
     persistDraft()
     do {

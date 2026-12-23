@@ -270,6 +270,7 @@ public struct SettingsNativeView: View {
       SettingsCard(title: localization.string("settings.preferences")) {
         SettingsNavigationRow(title: "Appearance", systemImage: "circle.lefthalf.filled", destination: PreferenceSettingsNativeView())
         SettingsNavigationRow(title: "Data & storage", systemImage: "internaldrive", destination: StorageSettingsNativeView())
+        SettingsNavigationRow(title: "Notifications", systemImage: "bell", destination: NotificationSettingsNativeView(api: model.api))
         SettingsNavigationRow(title: "Location & permissions", systemImage: "location", destination: DevicePermissionsSettingsView())
         SettingsNavigationRow(title: "Accessibility", systemImage: "accessibility", destination: AccessibilitySettingsNativeView())
       }
@@ -482,6 +483,7 @@ private struct BlockedAccountsNativeView: View {
 }
 
 private struct NotificationSettingsNativeView: View {
+  let api: MIRAAPIClient
   @Environment(\.scenePhase) private var scenePhase
   @State private var pushEnabled = false
   @State private var hasRequested = false
@@ -490,6 +492,7 @@ private struct NotificationSettingsNativeView: View {
 
   var body: some View {
     SettingsDetailScaffold(title: "Notifications") {
+      CaptroNearbyPreferences(api: api).id(api.presentationScope)
       SettingsCard(title: "Device") {
         SettingsToggleRow(
           title: "Push notifications",
@@ -760,9 +763,6 @@ private struct DevicePermissionsSettingsView: View {
         LabeledContent("Location access", value: locationStatus)
         SettingsButtonRow(title: "Open iOS Settings", subtitle: "Location, camera, microphone and photos", systemImage: "gearshape") { openAppSettings() }
       } footer: { Text("Precise location is controlled by iOS. Captro does not publish your live location. Places you choose to tag can appear on your posts.") }
-      Section {
-        SettingsNavigationRow(title: "Notifications", systemImage: "bell", destination: NotificationSettingsNativeView())
-      }
     }.onAppear { refresh() }.onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
   }
   private func refresh() {

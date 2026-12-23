@@ -15,6 +15,7 @@ let package = Package(name: "NotesChecks", platforms: [.macOS(.v13)], targets: [
 ])
 EOF
 cp "$app/Models/CaptroNotificationTarget.swift" "$app/Models/CaptroActivityCreation.swift" "$app/Models/CaptroListingInterest.swift" "$target/"
+cp "$app/Components/CaptroHomeMediaWindow.swift" "$target/"
 cp "$app/Models/CaptroNotesFilter.swift" "$app/Services/CaptroStoryExpiry.swift" "$target/"
 cp "$root/Tests/MIRANativeTests/CaptroActivityCreationTests.swift" "$root/Tests/MIRANativeTests/CaptroNotesNavigationTests.swift" "$work/Tests/MIRANativeTests/"
 # Compile the shipping Story declarations without the unrelated iOS model dependencies.

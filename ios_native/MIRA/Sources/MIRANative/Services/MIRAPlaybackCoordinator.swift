@@ -79,7 +79,8 @@ public final class MIRAVideoPrewarmManager {
   private var wantedPlayers = Set<String>()
   private var accountGeneration = 0
   private let maxMetadataPreloads = 10
-  private let maxPreparedPlayers = 2
+  private var maxPreparedPlayers: Int { MIRAMediaNetworkPolicy.shared.current.maximumPreparedPlayers }
+  private var warmups: [String: Task<Void, Never>] = [:]
   private let resolve: (String) async throws -> MIRAStreamPlaybackInfo
   private var pauseObserver: NSObjectProtocol?
   private var policyObserver: NSObjectProtocol?
@@ -131,14 +132,16 @@ public final class MIRAVideoPrewarmManager {
     let candidates = Array(orderedUnique(urls).filter(\.isVideoURL).prefix(maxMetadataPreloads))
     let playerCandidates = Set(candidates.prefix(maxPreparedPlayers).map { normalized($0) })
     wantedMetadata = Set(candidates.map { normalized($0) })
-    wantedPlayers = playerCandidates.union(keepOnly.map { normalized($0) })
+    // Keep a retained player if possible, without letting late metadata evict
+    // the next selected video by starting a second, lower-priority warmup.
+    wantedPlayers = playerCandidates
     for key in Array(pending.keys) where !wantedMetadata.contains(key) {
       pending.removeValue(forKey: key)?.task.cancel()
     }
     // Bound metadata as well as players; signed playback URLs from distant
     // neighborhoods must not accumulate for the lifetime of the account.
     cachedStreamInfo = cachedStreamInfo.filter { wantedMetadata.contains($0.key) }
-    trimPreparedPlayers(keepOnly: wantedPlayers)
+    trimPreparedPlayers(keepOnly: wantedPlayers.union(keepOnly.map { normalized($0) }))
 
     for url in candidates {
       prewarm(url: url, shouldPreparePlayer: playerCandidates.contains(normalized(url)))
@@ -148,6 +151,8 @@ public final class MIRAVideoPrewarmManager {
   public func consumePreparedPlayer(for url: String) -> AVPlayer? {
     let key = normalized(url)
     guard let player = preparedPlayers.removeValue(forKey: key) else { return nil }
+    warmups.removeValue(forKey: key)?.cancel()
+    player.cancelPendingPrerolls()
     preparedOrder.removeAll { $0 == key }
     MIRAApplePerformanceLogger.event("video_prewarm_consumed", detail: key.videoPrewarmLogLabel)
     return player
@@ -223,6 +228,9 @@ public final class MIRAVideoPrewarmManager {
         if wantedPlayers.contains(key), let hls = info.hls, let hlsURL = URL(string: hls) {
           preparePlayer(for: key, playbackURL: hlsURL)
         }
+        if let poster = info.thumbnail {
+          await MIRAImagePrefetcher.prefetch(urls: [poster], limit: 1)
+        }
       } else {
         MIRAApplePerformanceLogger.event("video_prewarm_processing", detail: key.videoPrewarmLogLabel)
       }
@@ -252,7 +260,18 @@ public final class MIRAVideoPrewarmManager {
     preparedOrder.removeAll { $0 == key }
     preparedOrder.append(key)
     trimPreparedPlayers(keepOnly: Set(preparedOrder.suffix(maxPreparedPlayers)))
-    MIRAApplePerformanceLogger.event("video_prewarm_ready", detail: key.videoPrewarmLogLabel)
+    guard preparedPlayers[key] === player else { return }
+    warmups[key] = Task { @MainActor [weak self, weak player] in
+      for await status in MIRAVideoReadiness.statuses(of: item) {
+        guard !Task.isCancelled, let self, let player, self.preparedPlayers[key] === player else { return }
+        if status == .failed { return }
+        guard status == .readyToPlay, MIRAMediaNetworkPolicy.shared.current.permitsPrefetch else { continue }
+        player.preroll(atRate: 1) { ready in
+          if ready { MIRAApplePerformanceLogger.event("video_prewarm_ready") }
+        }
+        return
+      }
+    }
   }
 
   private func trimPreparedPlayers(keepOnly: Set<String>) {
@@ -264,6 +283,8 @@ public final class MIRAVideoPrewarmManager {
     }
     guard !keysToRemove.isEmpty else { return }
     for key in keysToRemove {
+      warmups.removeValue(forKey: key)?.cancel()
+      preparedPlayers[key]?.cancelPendingPrerolls()
       preparedPlayers[key]?.pause()
       preparedPlayers[key]?.replaceCurrentItem(with: nil)
       preparedPlayers.removeValue(forKey: key)

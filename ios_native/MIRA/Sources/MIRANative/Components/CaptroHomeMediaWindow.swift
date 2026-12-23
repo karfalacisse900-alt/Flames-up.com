@@ -10,6 +10,11 @@ struct CaptroHomeMediaWindow {
     previousIndex = index
   }
 
+  func imageIndices(around index: Int, count: Int, lightweight: Bool) -> [Int] {
+    let offsets = lightweight ? [0, 1, -1] : [0, 1, 2, -1, 3, 4, -2]
+    return offsets.map { index + step * $0 }.filter { (0..<count).contains($0) }
+  }
+
   func indices(around index: Int, count: Int) -> [Int] {
     guard (0..<count).contains(index) else { return [] }
     return [index, index + step, index - step, index + 2 * step, index - 2 * step]

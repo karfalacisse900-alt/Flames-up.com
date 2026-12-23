@@ -100,8 +100,12 @@ public struct NotificationNativeView: View {
     .miraHideTabBarOnAppear()
     .task { await model.load(force: true) }
     .refreshable { await model.load(force: true) }
+    .onReceive(NotificationCenter.default.publisher(for: .captroAlertsChanged)) { _ in
+      Task { await model.load(force: true) }
+    }
     .navigationDestination(item: $target) { destination in
       switch destination {
+      case .nearby(let id): CaptroNoticeDetail(id: id, api: model.api)
       case .post: if let targetPost { DiscoverPostDetailNativeView(post: targetPost, api: model.api) }
       case .profile(let id): UserProfileNativeView(userId: id, api: model.api)
       case .direct(let id): ConversationNativeView(peerId: id, title: "Conversation", api: model.api, currentUserId: currentUserID)
@@ -123,6 +127,7 @@ public struct NotificationNativeView: View {
     }
     do {
       switch destination {
+      case .nearby: break
       case .post(let id): targetPost = try await model.api.get("/posts/\(id)")
       case .profile(let id): let _: MIRAUser = try await model.api.get("/users/\(id)")
       case .direct, .group:
@@ -130,6 +135,7 @@ public struct NotificationNativeView: View {
       }
       guard model.api.presentationScope == owner else { return }
       target = destination
+      if case .nearby = destination { return }
       await model.markOpened(item.id)
     } catch { notice = "This activity couldn’t be opened. It may be unavailable, or your connection needs to recover. Try again." }
   }

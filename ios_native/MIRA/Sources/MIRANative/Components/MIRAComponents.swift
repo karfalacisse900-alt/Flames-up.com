@@ -503,7 +503,10 @@ actor MIRAImageLoadPipeline {
         let data: Data
         let response: URLResponse
         do {
+          let started = ProcessInfo.processInfo.systemUptime
           (data, response) = try await session.data(for: request)
+          MIRAMediaNetworkPolicy.shared.observedDownload(bytes: data.count,
+            seconds: ProcessInfo.processInfo.systemUptime - started)
         } catch {
           await metric.finish(status: "error")
           throw error
@@ -768,7 +771,7 @@ public enum MIRAImagePrefetcher {
     }
   }
 
-  private static func prefetchImage(_ value: String, maxPixelSize: CGFloat, scope: String) async {
+  static func prefetchImage(_ value: String, maxPixelSize: CGFloat, scope: String) async {
     guard !Task.isCancelled, scope == MIRALocalJSONCache.currentScopeIdentifier,
           MIRAMediaNetworkPolicy.shared.current.permitsPrefetch else { return }
     guard let remoteURL = URL(string: value) else { return }

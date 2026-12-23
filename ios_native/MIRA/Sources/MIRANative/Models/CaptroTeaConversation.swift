@@ -77,12 +77,18 @@ struct CaptroTeaNotePayload: Codable, Hashable {
   let version: Int?
   let borough: String?
   let primaryAction: CaptroTeaNoteAction?
-  enum CodingKeys: String, CodingKey { case title, body, links, requestID, version, borough, primaryAction }
+  struct Place: Codable, Hashable {
+    let label: String
+    let lat, lng: Double
+  }
+  var place: Place? = nil
+  enum CodingKeys: String, CodingKey { case title, body, links, requestID, version, borough, primaryAction, place }
   func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
     try c.encode(title, forKey: .title); try c.encode(body, forKey: .body); try c.encode(links, forKey: .links)
     try c.encodeIfPresent(requestID, forKey: .requestID); try c.encodeIfPresent(version, forKey: .version)
     // Explicit null removes an optional field; absence belongs to legacy clients.
+    try c.encodeIfPresent(place, forKey: .place)
     try c.encode(borough, forKey: .borough); try c.encode(primaryAction?.input, forKey: .primaryAction)
   }
 }

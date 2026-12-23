@@ -3,6 +3,7 @@ import CoreLocation
 
 /// This origin is used only in a discovery request. Never bind it to a post draft.
 @MainActor struct CaptroNotesAreaPicker: View {
+  var allowsAllPlaces = true
   let choose: (CaptroNotesArea?) -> Void
   @Environment(\.dismiss) private var dismiss
   @StateObject private var location = ApproximateArea()
@@ -21,7 +22,9 @@ import CoreLocation
         Button { location.cancel(); searching = true } label: {
           Label("Search for an area", systemImage: "magnifyingglass")
         }
-        Button { location.cancel(); choose(nil) } label: { Label("All places", systemImage: "globe") }
+        if allowsAllPlaces {
+          Button { location.cancel(); choose(nil) } label: { Label("All places", systemImage: "globe") }
+        }
         if let error = location.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
       }
       .listStyle(.plain)

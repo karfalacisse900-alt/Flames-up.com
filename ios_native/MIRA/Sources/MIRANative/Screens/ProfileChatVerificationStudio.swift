@@ -490,6 +490,7 @@ public struct ProfileNativeView: View {
       .toolbar {
         let tools = ToolbarItem(placement: .topBarTrailing) {
           HStack(spacing: 0) {
+            CaptroAlertsLink(api: model.api)
             ProfileToolbarDestinationButton(systemImage: "bookmark", accessibilityLabel: "Saved",
               destination: CaptroFavoritesView(api: model.api))
               .accessibilityIdentifier("profile.favorites")
@@ -2311,8 +2312,9 @@ private struct ChatConversationRow: View {
           .foregroundStyle(MIRATheme.Color.textSecondary)
           .lineLimit(1)
         if let unread = conversation.unreadCount, unread > 0 {
-          Text("\(min(unread, 99))")
-            .font(.caption2.weight(.semibold))
+          Text(unread > 99 ? "99+" : String(unread))
+            .font(.caption2.weight(.semibold)).monospacedDigit()
+            .accessibilityLabel("\(unread) unread messages").padding(.horizontal, 5)
             .foregroundStyle(MIRATheme.Color.onPrimary)
             .frame(minWidth: 22, minHeight: 22)
             .background(MIRATheme.Color.forest)

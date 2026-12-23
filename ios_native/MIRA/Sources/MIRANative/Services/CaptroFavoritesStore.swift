@@ -143,17 +143,6 @@ private struct FavoriteWrite: Encodable {
         changeVersion += 1
         MIRAPostEngagementSync.publish(.init(postId: postID, saved: confirmed.saved))
       }
-      if performedWrite, !confirmed.saved, baseline.saved {
-        let restoredIDs = baseline.collectionIds
-        let version = postVersions[postID, default: 0]
-        let previous = confirmed
-        show("Removed from Favorites", actionTitle: "Undo") { [weak self] in
-          guard let self, self.epoch == generation, self.postVersions[postID, default: 0] == version else { return }
-          _ = await self.write(previous: previous, saved: true, ids: restoredIDs, requestID: UUID().uuidString)
-        }
-      } else if performedWrite, confirmed.saved, !baseline.saved {
-        show("Saved to Favorites")
-      }
     } catch {
       guard generation == epoch else { return }
       let latestTarget = toggleTargets[postID] ?? confirmed.saved
@@ -225,17 +214,12 @@ private struct FavoriteWrite: Encodable {
       let result: FavoriteResponse = try await api.put(path(postID), body: FavoriteWrite(saved: saved,
         collectionIds: ids, expectedRevision: previous.revision, requestId: requestID))
       guard generation == epoch else { return false }
-      guard let confirmed = result.state, confirmed.postId == postID else { throw MIRAAPIError.badStatus(502) }
+      guard let confirmed = result.state, confirmed.postId == postID, confirmed.saved == saved else { throw MIRAAPIError.badStatus(502) }
       states[postID] = confirmed
       if collectionsAtStart == collectionVersion { collections = result.collections }
       busy.remove(postID); changeVersion += 1
       // Private save-only notification; never write a like/count from this response.
       MIRAPostEngagementSync.publish(.init(postId: postID, saved: confirmed.saved))
-      if !saved && previous.saved {
-        show("Removed from Favorites", actionTitle: "Undo") { [weak self] in
-          _ = await self?.write(previous: confirmed, saved: true, ids: previous.collectionIds, requestID: UUID().uuidString)
-        }
-      } else { show("Saved to Favorites") }
       return true
     } catch {
       guard generation == epoch else { return false }
