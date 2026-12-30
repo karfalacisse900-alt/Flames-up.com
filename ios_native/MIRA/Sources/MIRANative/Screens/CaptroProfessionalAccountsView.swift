@@ -161,7 +161,7 @@ struct CaptroProfessionalProfileHeader: View {
   var body: some View {
     let chosen = roles.first { $0.role == "creator" } ?? roles.first
     VStack(alignment: .leading, spacing: 12) {
-      CaptroProfileIntroduction(user: user, professionalRole: chosen)
+      CaptroProfileIntroduction(user: user)
       CaptroProfessionalProfileInfo(roles: roles, api: api)
       if chosen?.role == "creator", let gig = posts.first(where: { post in
         post.isProfilePlan && post.canDiscover(at: Date()) && (CaptroStoryExpiry.date(post.detail?.commerce?.startsAt ?? post.detail?.event?.startsAt) ?? .distantPast) > Date()

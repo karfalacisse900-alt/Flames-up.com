@@ -154,7 +154,6 @@ struct CaptroProfilePlans: View {
 
 struct CaptroProfileIntroduction: View {
   let user: MIRAUser?
-  var professionalRole: CaptroProfessionalPublicRole? = nil
   @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
@@ -166,7 +165,7 @@ struct CaptroProfileIntroduction: View {
         RemoteAvatar(url: user?.profileImage, size: 84)
         VStack(alignment: .leading, spacing: MIRATheme.Space.xxs) {
           HStack(spacing: 5) {
-            Text(professionalRole?.displayName ?? user?.fullName?.nonemptyProfileText ?? user?.displayName ?? "Profile")
+            Text(user?.fullName?.nonemptyProfileText ?? user?.displayName ?? "Profile")
             .miraText(.screenTitle).fixedSize(horizontal: false, vertical: true)
             CaptroVerifiedBadge(verified: user?.isVerified == true)
           }
