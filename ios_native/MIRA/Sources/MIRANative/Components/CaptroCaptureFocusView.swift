@@ -48,9 +48,12 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
       GeometryReader { geometry in
         let width = geometry.size.width
         VStack(alignment: .leading, spacing: 0) {
-          media
+          GeometryReader { mediaBounds in
+            media
+              .frame(width: mediaBounds.size.width, height: mediaBounds.size.height)
+              .offset(x: drag)
+          }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .offset(x: drag)
             .clipped()
             .contentShape(Rectangle())
             .simultaneousGesture(storySwipeGesture(width: width))
