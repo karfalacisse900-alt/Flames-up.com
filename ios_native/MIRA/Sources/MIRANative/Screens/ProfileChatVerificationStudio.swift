@@ -95,7 +95,7 @@ final class ProfileNativeModel: ObservableObject {
     // A returning user's creations need not wait for a repeated /auth/me call.
     // Both results are still authorized by the backend and generation-checked.
     let knownUserID = user?.id
-    async let freshUserRequest: MIRAUser? = try? await api.get("/auth/me")
+    async let freshUserRequest: MIRAUser = api.get("/auth/me")
     if let knownUserID {
       var fetchedPosts: [MIRAPost]?
       do { fetchedPosts = try await api.get("/users/\(knownUserID)/posts") }
@@ -120,9 +120,16 @@ final class ProfileNativeModel: ObservableObject {
       }
     }
 
-    let freshResult = await freshUserRequest
+    let freshUser: MIRAUser
+    do { freshUser = try await freshUserRequest }
+    catch {
+      guard generation == loadGeneration, !Task.isCancelled,
+            !CaptroRefreshFailure.isCancellation(error) else { return }
+      if CaptroRefreshFailure.deniesFeedAccess(error) { posts = []; user = nil }
+      profileError = CaptroRefreshFailure.message(error, content: "profile", cached: user != nil)
+      return
+    }
     guard loadGeneration == generation, !Task.isCancelled else { return }
-    guard let freshUser = freshResult else { profileError = "Could not refresh your profile. Try again."; return }
     if let knownUserID, knownUserID != freshUser.id {
       resetForAccountChange()
       profileError = "Your session changed. Please sign in again."
@@ -135,7 +142,9 @@ final class ProfileNativeModel: ObservableObject {
     guard loadGeneration == generation else { return }
 
     if knownUserID == nil {
-      if let fetchedPosts: [MIRAPost] = try? await api.get("/users/\(freshUser.id)/posts") {
+      do {
+        let fetchedPosts: [MIRAPost] = try await api.get("/users/\(freshUser.id)/posts")
+        guard generation == loadGeneration, !Task.isCancelled else { return }
         nextOffset = fetchedPosts.count; canLoadMore = fetchedPosts.count == 60
         let mergedPosts = await MIRAAppCacheStore.shared.mergeFreshPostsPreservingViewerState(
           existing: posts,
@@ -146,7 +155,11 @@ final class ProfileNativeModel: ObservableObject {
         if posts != mergedPosts { posts = mergedPosts }
         await MIRAAppCacheStore.shared.saveProfilePosts(mergedPosts, userId: freshUser.id)
         await MIRALocalJSONCache.save(mergedPosts, key: postsCacheKey(for: freshUser.id))
-      } else { profileError = "Could not load your posts. Try again." }
+      } catch {
+        guard generation == loadGeneration, !Task.isCancelled,
+              !CaptroRefreshFailure.isCancellation(error) else { return }
+        profileError = CaptroRefreshFailure.message(error, content: "posts", cached: !posts.isEmpty)
+      }
     }
     guard loadGeneration == generation else { return }
     await loadShowcase()

@@ -18,6 +18,7 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
   let identity: Identity
   let actions: Actions
   @State private var drag: CGFloat = 0
+  @State private var downwardDrag: CGFloat = 0
   @GestureState private var touching = false
   @State private var began: Date?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,6 +29,7 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
       storyPanel
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .offset(y: reduceMotion ? 0 : downwardDrag)
         .environment(\.colorScheme, .light)
         .frame(maxWidth: 600)
         .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 12 : min(40, viewport.size.height * 0.045))
@@ -35,7 +37,9 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
     }
     .background(Color.black.ignoresSafeArea())
     .preferredColorScheme(.dark)
-    .onChange(of: captureID) { _, _ in drag = 0 }
+    .onChange(of: captureID) { _, _ in
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { drag = 0; downwardDrag = 0 }
+    }
   }
 
   private var storyPanel: some View {
@@ -105,7 +109,11 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
       .onChanged { swipe in
         if began == nil { began = swipe.time }
         if abs(swipe.translation.width) > abs(swipe.translation.height) * 1.2 {
-          drag = swipe.translation.width
+          drag = reduceMotion ? 0 : max(-64, min(64, swipe.translation.width * 0.28))
+          downwardDrag = 0
+        } else if swipe.translation.height > 0 {
+          downwardDrag = swipe.translation.height * 0.65
+          drag = 0
         }
       }
       .onEnded { swipe in
@@ -118,7 +126,7 @@ struct CaptroCaptureFocusView<Media: View, Identity: View, Actions: View>: View 
            abs(x) > width * 0.16 || abs(swipe.predictedEndTranslation.width) > width * 0.4 {
           if x < 0 { onNext() } else { onPrevious() }
         }
-        withAnimation(.easeOut(duration: reduceMotion ? 0 : 0.18)) { drag = 0 }
+        withAnimation(.easeOut(duration: reduceMotion ? 0 : 0.18)) { drag = 0; downwardDrag = 0 }
       }
   }
 }
