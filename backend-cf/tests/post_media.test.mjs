@@ -124,7 +124,8 @@ test('post creation accepts both kinds; Home scrolls vertically with in-media ca
   assert.doesNotMatch(worker, /FEED_POSTS_PHOTO_ONLY/);
   const home = ios('Screens/MainFeedView.swift');
   const topBar = home.slice(home.indexOf('private var homeTopBar'), home.indexOf('private func homeStoryAvatar'));
-  assert.match(topBar, /square\.and\.pencil/);
+  assert.match(topBar, /plus\.circle\.fill/);
+  assert.match(topBar, /accessibilityLabel\("Create post"\)/);
   assert.doesNotMatch(topBar, /bell|NotificationNativeView/);
   assert.match(home, /private func verticalPostStream[\s\S]*?ScrollView\(\.vertical\)/);
   assert.match(ios('Screens/CaptroFeedPostView.swift'), /showsCoverMediaOnly: false/);
