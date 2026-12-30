@@ -1599,9 +1599,12 @@ public struct MainFeedView: View {
           if let error = model.paginationError {
             Text(error).font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
           }
-          Button(model.paginationNeedsRefresh ? "Refresh feed" : model.paginationError == nil ? "Load more posts" : "Try again") { Task { await model.retryPagination() } }
-            .frame(minHeight: 44)
-            .disabled(model.isLoadingMore)
+          if model.paginationError != nil {
+            Button(model.paginationNeedsRefresh ? "Refresh feed" : "Try again") { Task { await model.retryPagination() } }
+              .frame(minHeight: 44).disabled(model.isLoadingMore)
+          } else {
+            ProgressView().accessibilityLabel("Loading posts")
+          }
         }
       }
       .frame(width: size.width, height: size.height)
