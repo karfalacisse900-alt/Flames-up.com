@@ -43,6 +43,15 @@ export async function checkDemo(request, versionID) {
   for (const [path,options,status] of [['/auth/me',{},200],['/tea/discovery',{method:'POST',body:'{"kind":"all"}'},200],['/admin/reports',{},403]]) {
     const check=await fetch(api+path,{...options,headers,redirect:'error',signal:AbortSignal.timeout(20000)});
     if(check.status!==status) throw Error('Review account access check failed for '+path+' HTTP '+check.status);
+    if(path==='/auth/me') {
+      const user=await check.json();
+      if(!user.id) throw Error('Review profile has no account ID');
+      const posts=await fetch(api+'/users/'+encodeURIComponent(user.id)+'/posts',{headers,redirect:'error',signal:AbortSignal.timeout(20000)});
+      if(!posts.ok) throw Error('Review profile posts HTTP '+posts.status);
+      const rows=await posts.json();
+      if(!Array.isArray(rows)) throw Error('Review profile posts contract mismatch');
+      console.log(JSON.stringify({reviewProfilePosts:true,count:rows.length}));
+    }
   }
   const matches=detail.attributes.demoAccountName===email && detail.attributes.demoAccountPassword===password;
   console.log(JSON.stringify({verifiedDemo:true,configuredLoginMatched:matches,usernameMatched:detail.attributes.demoAccountName===email}));

@@ -133,7 +133,6 @@ struct CaptroProfessionalProfileInfo: View {
   var body: some View {
     ForEach(roles) { role in
       VStack(alignment: .leading, spacing: 6) {
-        Text(CaptroProfessionalKind.label(role.category)).font(.subheadline.weight(.medium))
         if !role.description.isEmpty { Text(role.description).font(.subheadline) }
         if role.role == "business", !role.area.isEmpty { Text(role.area).font(.caption).foregroundStyle(.secondary) }
         ForEach(role.links, id: \.self) { raw in

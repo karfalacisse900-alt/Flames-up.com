@@ -50,7 +50,7 @@ final class ProfileNativeModel: ObservableObject {
     commerceDashboard = nil
     profileError = nil
     showcase = CaptroProfileShowcase(); showcaseError = nil
-    hasLoadedProfile = false; canLoadMore = false; nextOffset = 0
+    hasLoadedProfile = false; canLoadMore = false; nextOffset = 0; isLoadingMore = false
   }
 
   func requestRefresh() {
@@ -97,8 +97,15 @@ final class ProfileNativeModel: ObservableObject {
     let knownUserID = user?.id
     async let freshUserRequest: MIRAUser? = try? await api.get("/auth/me")
     if let knownUserID {
-      let fetchedPosts: [MIRAPost]? = try? await api.get("/users/\(knownUserID)/posts")
-      guard loadGeneration == generation else { return }
+      var fetchedPosts: [MIRAPost]?
+      do { fetchedPosts = try await api.get("/users/\(knownUserID)/posts") }
+      catch {
+        guard generation == loadGeneration, !Task.isCancelled,
+              !CaptroRefreshFailure.isCancellation(error) else { return }
+        if CaptroRefreshFailure.deniesFeedAccess(error) { posts = [] }
+        profileError = CaptroRefreshFailure.message(error, content: "posts", cached: !posts.isEmpty)
+      }
+      guard loadGeneration == generation, !Task.isCancelled else { return }
       if let fetchedPosts {
         nextOffset = fetchedPosts.count; canLoadMore = fetchedPosts.count == 60
         let mergedPosts = await MIRAAppCacheStore.shared.mergeFreshPostsPreservingViewerState(
@@ -110,11 +117,11 @@ final class ProfileNativeModel: ObservableObject {
         if posts != mergedPosts { posts = mergedPosts }
         await MIRAAppCacheStore.shared.saveProfilePosts(mergedPosts, userId: knownUserID)
         await MIRALocalJSONCache.save(mergedPosts, key: postsCacheKey(for: knownUserID))
-      } else { profileError = "Could not refresh your posts. Your saved view is unchanged." }
+      }
     }
 
     let freshResult = await freshUserRequest
-    guard loadGeneration == generation else { return }
+    guard loadGeneration == generation, !Task.isCancelled else { return }
     guard let freshUser = freshResult else { profileError = "Could not refresh your profile. Try again."; return }
     if let knownUserID, knownUserID != freshUser.id {
       resetForAccountChange()
@@ -166,7 +173,11 @@ final class ProfileNativeModel: ObservableObject {
       let ids = Set(posts.map(\.id))
       posts += profileVisiblePosts(page).filter { !ids.contains($0.id) }
       nextOffset += page.count; canLoadMore = page.count == 60; profileError = nil
-    } catch { if generation == loadGeneration { profileError = "Could not load more posts. Try again." } }
+    } catch {
+      guard generation == loadGeneration, !Task.isCancelled,
+            !CaptroRefreshFailure.isCancellation(error) else { return }
+      profileError = CaptroRefreshFailure.message(error, content: "posts", cached: !posts.isEmpty)
+    }
   }
 
   func displayClub(_ post: MIRAPost) async {

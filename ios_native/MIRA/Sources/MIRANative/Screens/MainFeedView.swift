@@ -1454,9 +1454,9 @@ public struct MainFeedView: View {
           CaptroHaptics.light()
           isShowingCreatePost = true
         } label: {
-          Image(systemName: "square.and.pencil")
-            .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(MIRATheme.Color.textPrimary)
+          Image(systemName: "plus.circle.fill")
+            .font(.system(size: 28, weight: .medium))
+            .foregroundStyle(CaptroTeaStyle.accent)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
@@ -1638,6 +1638,10 @@ public struct MainFeedView: View {
             if model.refreshError != nil { await model.load(forceRefresh: true) }
             else { await model.retryPagination() }
           } })
+          .task(id: model.posts.last?.id) {
+            guard model.canLoadMore, model.paginationError == nil, model.refreshError == nil else { return }
+            await model.loadPastNonMediaPage()
+          }
       }
     }
     // Respect the native TabView's safe region. Extending this scroll viewport

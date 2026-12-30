@@ -28,11 +28,11 @@ struct CaptroFeedPaginationFooter: View {
       if !canLoadMore {
         Text("You're all caught up").font(.footnote).foregroundStyle(MIRATheme.Color.textSecondary)
       } else if isLoading {
-        ProgressView("Loading more posts")
+        ProgressView().accessibilityLabel("Loading more posts")
       } else if error != nil {
         retryRow()
       } else {
-        Button("Load more posts", action: retry).frame(minHeight: 44)
+        Color.clear.frame(height: 44).accessibilityHidden(true)
       }
     }
     .frame(maxWidth: .infinity, minHeight: 60)

@@ -239,17 +239,16 @@ enum CaptroTeaPalette: String {
       VStack(spacing: 0) {
         Button { choosingArea = true } label: {
           HStack(spacing: 5) {
-            if let area = query.area {
-              Text("Nearby · " + area.label).lineLimit(1)
-              Image(systemName: "chevron.down").font(.caption2)
-            } else {
-              Text("All places")
-              Text("Choose area").foregroundStyle(CaptroTeaStyle.accent)
-            }
+            Image(systemName: "mappin.and.ellipse").foregroundStyle(CaptroTeaStyle.accent)
+              .accessibilityHidden(true)
+            Text(query.area?.label ?? "All places").lineLimit(1)
+            Image(systemName: "chevron.down").font(.caption2).accessibilityHidden(true)
             Spacer()
           }.font(.subheadline).contentShape(Rectangle())
             .frame(minHeight: 44).padding(.horizontal, MIRATheme.Layout.listInset)
-        }.buttonStyle(.plain)
+        }.buttonStyle(.miraPress)
+          .accessibilityLabel("Choose Notes area")
+          .accessibilityValue(query.area?.label ?? "All places")
         ViewThatFits(in: .horizontal) {
           filterTabs(expanded: true)
           ScrollView(.horizontal, showsIndicators: false) { filterTabs(expanded: false) }
@@ -319,7 +318,7 @@ enum CaptroTeaPalette: String {
       if viewerID == nil { signIn() }
       else { choosingActivity = true }
     } label: {
-      Image(systemName: "square.and.pencil").font(.system(size: 20, weight: .medium))
+      Image(systemName: "plus.circle.fill").font(.system(size: 28, weight: .medium))
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
