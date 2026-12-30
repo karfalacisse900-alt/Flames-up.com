@@ -297,6 +297,28 @@ final class CaptroScreenLoadingTests: XCTestCase {
     }
   }
 
+  func testCancelledOwnProfileRefreshKeepsPostsWithoutErrorAndRetryWorks() async throws {
+    MIRALocalJSONCache.setAccountScope(userId: "profile-cancel-\(UUID())")
+    defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
+    let model = ProfileNativeModel(api: api())
+    PolishLoadingProtocol.fullProfilePage = true
+    await model.load()
+    XCTAssertNil(model.profileError)
+    let visible = model.posts.map(\.id)
+    XCTAssertFalse(visible.isEmpty)
+    PolishLoadingProtocol.cancelNextRead()
+    await model.load()
+    XCTAssertNil(model.profileError, "Screen cancellation must not report a failed refresh")
+    XCTAssertEqual(model.posts.map(\.id), visible)
+    await model.load()
+    XCTAssertNil(model.profileError)
+    XCTAssertEqual(model.posts.map(\.id), visible)
+    PolishLoadingProtocol.fail = true
+    await model.load()
+    XCTAssertNotNil(model.profileError, "Real network failures keep retry feedback")
+    XCTAssertEqual(model.posts.map(\.id), visible)
+  }
+
   func testProfileIdentityMismatchEndsLoadingInsteadOfSpinningBesideError() async throws {
     MIRALocalJSONCache.setAccountScope(userId: "polish-\(UUID())")
     defer { MIRALocalJSONCache.setAccountScope(userId: nil) }

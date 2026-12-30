@@ -60,7 +60,7 @@
   <key>NSPhotoLibraryAddUsageDescription</key>
   <string>Save edited media from Captro to your photo library.</string>
   <key>NSLocationWhenInUseUsageDescription</key>
-  <string>Captro uses your location to help you tag nearby places and show local content near you. For example, you can tag a nearby place when creating a post.</string>
+  <string>When you choose Use my approximate location, Captro uses your location to find nearby Notes. You can also choose an area manually.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>
