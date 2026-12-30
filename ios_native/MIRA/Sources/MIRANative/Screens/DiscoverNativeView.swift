@@ -1399,7 +1399,8 @@ struct StoryViewerNativeView: View {
     if let story = currentStory, let url = story.mediaURL {
       ZStack {
         RemoteMediaView(url: url, isVideo: video(story), placeholderURL: storyPosterURL(for: url),
-          contentMode: .fit, shouldPlay: shouldPlayCurrentStory, videoMuted: story.suppressesOriginalAudio || isStorySoundMuted,
+          contentMode: video(story) ? .fill : .fit,
+          shouldPlay: shouldPlayCurrentStory, videoMuted: story.suppressesOriginalAudio || isStorySoundMuted,
           maxPixelSize: 1920, placeholderColor: .white, placeholderTint: .gray, plainBackground: true,
           onDecodedPreview: { _ in if currentStory?.id == story.id { readyID = story.id } },
           onMediaFailure: { skipUnavailable(story.id) },

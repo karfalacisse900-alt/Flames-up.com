@@ -19,7 +19,7 @@ struct CaptroTeaHeading: View {
   @Environment(\.colorScheme) private var colorScheme
   var body: some View {
     CaptroBrandLogo(onDark: colorScheme == .dark)
-      .frame(width: 86, height: 23)
+      .frame(width: 108, height: 29)
       .accessibilityIdentifier("tea.heading")
   }
 }

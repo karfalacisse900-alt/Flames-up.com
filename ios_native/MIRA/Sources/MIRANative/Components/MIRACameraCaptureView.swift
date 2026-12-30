@@ -31,6 +31,8 @@ struct MIRAStoryLiveCameraView: UIViewControllerRepresentable {
   var dismissesOnCancel = true
   var maximumVideoSeconds = CaptroPostVideoLimits.maxDurationSeconds
   var simpleCaptureUI = false
+  var allowsMultiplePhotoCapture = false
+  var maximumPhotoCount = 10
   var showsEditButton = true
   let onCapture: (MIRAPickedMedia) -> Void
   let onCancel: () -> Void
@@ -49,6 +51,8 @@ struct MIRAStoryLiveCameraView: UIViewControllerRepresentable {
     dismissesOnCapture: Bool = true,
     dismissesOnCancel: Bool = true,
     simpleCaptureUI: Bool = false,
+    allowsMultiplePhotoCapture: Bool = false,
+    maximumPhotoCount: Int = 10,
     maximumVideoSeconds: Double = CaptroPostVideoLimits.maxDurationSeconds,
     showsEditButton: Bool = true,
     onCapture: @escaping (MIRAPickedMedia) -> Void,
@@ -66,6 +70,8 @@ struct MIRAStoryLiveCameraView: UIViewControllerRepresentable {
     self.dismissesOnCancel = dismissesOnCancel
     self.maximumVideoSeconds = maximumVideoSeconds
     self.simpleCaptureUI = simpleCaptureUI
+    self.allowsMultiplePhotoCapture = allowsMultiplePhotoCapture
+    self.maximumPhotoCount = maximumPhotoCount
     self.showsEditButton = showsEditButton
     self.onCapture = onCapture
     self.onCancel = onCancel
@@ -82,6 +88,8 @@ struct MIRAStoryLiveCameraView: UIViewControllerRepresentable {
     controller.showsGridOverlay = showsGridOverlay
     controller.maximumVideoSeconds = maximumVideoSeconds
     controller.simpleCaptureUI = simpleCaptureUI
+    controller.allowsMultiplePhotoCapture = allowsMultiplePhotoCapture
+    controller.maximumPhotoCount = maximumPhotoCount
     controller.showsEditButton = showsEditButton
     controller.delegate = context.coordinator
     return controller
@@ -234,6 +242,9 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
   }
   var maximumVideoSeconds = CaptroPostVideoLimits.maxDurationSeconds
   var simpleCaptureUI = false
+  var allowsMultiplePhotoCapture = false
+  var maximumPhotoCount = 10
+  private var capturedPhotos: [MIRAPickedMedia] = []
   var showsEditButton = true {
     didSet { if isViewLoaded { editRailButton.isHidden = simpleCaptureUI || !showsEditButton } }
   }
@@ -874,7 +885,7 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
     shutterFill.isHidden = false
     shutterFill.backgroundColor = isReviewing ? UIColor.white.withAlphaComponent(0.34) : UIColor.white.withAlphaComponent(0.82)
     shutterButton.accessibilityLabel = isReviewing ? "Retake" : "Capture"
-    nextButton.isHidden = !isReviewing
+    nextButton.isHidden = !isReviewing && capturedPhotos.isEmpty
     modeStack.isHidden = availableCameraModes.count <= 1
     galleryButton.isHidden = simpleCaptureUI
     galleryRailButton.isHidden = simpleCaptureUI
@@ -1182,9 +1193,13 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
 
   @objc private func openGallery() {
     guard !simpleCaptureUI else { return }
+    guard capturedPhotos.isEmpty else {
+      showTransientMessage("Tap Next to use the photos you took.")
+      return
+    }
     var configuration = PHPickerConfiguration(photoLibrary: .shared())
     configuration.filter = captureMode == .videoOnly ? .videos : captureMode == .photoOnly ? .images : .any(of: [.images, .videos])
-    configuration.selectionLimit = captureMode == .photoOnly ? 10 : 1
+    configuration.selectionLimit = allowsMultiplePhotoCapture || captureMode == .photoOnly ? maximumPhotoCount : 1
     configuration.preferredAssetRepresentationMode = .current
     let picker = PHPickerViewController(configuration: configuration)
     picker.delegate = self
@@ -1209,6 +1224,10 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
       return
     }
     guard captureService.state == .ready || captureService.state == .recording else { return }
+    if allowsMultiplePhotoCapture && selectedMode == .photo && capturedPhotos.count >= maximumPhotoCount {
+      showTransientMessage("You can add up to \(maximumPhotoCount) photos here.")
+      return
+    }
     if captureService.state == .recording {
       captureService.shutter()
       return
@@ -1338,6 +1357,12 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
   }
 
   @objc private func confirmCapturedMedia() {
+    if !capturedPhotos.isEmpty {
+      guard deliveryGate.handOff() else { return }
+      delegate?.storyCameraDidPickGalleryMedia(capturedPhotos)
+      capturedPhotos.removeAll()
+      return
+    }
     guard let capturedMedia, deliveryGate.acceptsResult else { return }
     let recipe = currentEditRecipe(for: capturedMedia)
     guard recipe.hasEdits else {
@@ -1365,6 +1390,17 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
 
   private func showCapturedMedia(_ media: MIRAPickedMedia, thumbnail: UIImage? = nil) {
     guard deliveryGate.acceptsResult else { return }
+    if allowsMultiplePhotoCapture && media.kind == .image {
+      capturedPhotos.append(media)
+      captureService.discardResult()
+      captureService.resume()
+      nextButton.setTitle("Next (\(capturedPhotos.count))", for: .normal)
+      nextButton.accessibilityLabel = "Continue with \(capturedPhotos.count) photos"
+      nextButton.isHidden = false
+      modeStack.isHidden = true
+      showTransientMessage("\(capturedPhotos.count) of \(maximumPhotoCount) photos")
+      return
+    }
     captureService.suspend()
     if simpleCaptureUI {
       guard deliveryGate.handOff() else { return }
@@ -1617,6 +1653,13 @@ final class MIRAStoryCameraViewController: UIViewController, PHPickerViewControl
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
+    if results.count > 1 && results.contains(where: { result in
+      [UTType.movie.identifier, UTType.mpeg4Movie.identifier, UTType.quickTimeMovie.identifier]
+        .contains(where: result.itemProvider.hasItemConformingToTypeIdentifier)
+    }) {
+      showTransientMessage("Choose photos together, or one video at a time.")
+      return
+    }
     guard let provider = results.first?.itemProvider else { return }
     let videoTypes = [UTType.movie.identifier, UTType.mpeg4Movie.identifier, UTType.quickTimeMovie.identifier]
     if captureMode != .photoOnly, let type = videoTypes.first(where: { provider.hasItemConformingToTypeIdentifier($0) }) {

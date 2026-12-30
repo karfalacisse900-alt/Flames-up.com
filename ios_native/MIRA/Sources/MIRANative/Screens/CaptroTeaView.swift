@@ -209,7 +209,12 @@ enum CaptroTeaPalette: String {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .toolbar {
-        ToolbarItem(placement: .principal) { CaptroTeaHeading() }
+        ToolbarItem(placement: .principal) {
+          HStack(spacing: 8) {
+            CaptroTeaHeading()
+            areaButton
+          }
+        }
         if #available(iOS 26.0, *) {
           ToolbarItem(placement: .topBarTrailing) { postButton }.sharedBackgroundVisibility(.hidden)
           if !rootTab { ToolbarItem(placement: .topBarLeading) { backButton }.sharedBackgroundVisibility(.hidden) }
@@ -237,18 +242,6 @@ enum CaptroTeaPalette: String {
 
   private var listContent: some View {
       VStack(spacing: 0) {
-        Button { choosingArea = true } label: {
-          HStack(spacing: 5) {
-            Image(systemName: "mappin.and.ellipse").foregroundStyle(CaptroTeaStyle.accent)
-              .accessibilityHidden(true)
-            Text(query.area?.label ?? "All places").lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption2).accessibilityHidden(true)
-            Spacer()
-          }.font(.subheadline).contentShape(Rectangle())
-            .frame(minHeight: 44).padding(.horizontal, MIRATheme.Layout.listInset)
-        }.buttonStyle(.miraPress)
-          .accessibilityLabel("Choose Notes area")
-          .accessibilityValue(query.area?.label ?? "All places")
         ViewThatFits(in: .horizontal) {
           filterTabs(expanded: true)
           ScrollView(.horizontal, showsIndicators: false) { filterTabs(expanded: false) }
@@ -304,6 +297,19 @@ enum CaptroTeaPalette: String {
     }
     .animation(reduceMotion ? nil : .easeOut(duration: CaptroMotion.Duration.pageTab), value: filter)
     .padding(.horizontal, 12)
+  }
+
+  private var areaButton: some View {
+    Button { choosingArea = true } label: {
+      Image(systemName: "mappin.and.ellipse")
+        .font(.system(size: 19, weight: .regular))
+        .foregroundStyle(CaptroTeaStyle.accent)
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Choose Notes area")
+    .accessibilityValue(query.area?.label ?? "All places")
   }
 
   private func select(_ newQuery: CaptroNotesQuery) {

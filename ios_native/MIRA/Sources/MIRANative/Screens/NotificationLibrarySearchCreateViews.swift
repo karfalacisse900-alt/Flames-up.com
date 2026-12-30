@@ -75,7 +75,7 @@ public struct NotificationNativeView: View {
 
   public var body: some View {
     ScrollView {
-      LazyVStack(spacing: MIRATheme.Space.sm) {
+      LazyVStack(spacing: 0) {
         if model.isLoading && model.notifications.isEmpty {
           ForEach(0..<6, id: \.self) { _ in notificationSkeleton }
         } else if let error = model.errorMessage, model.notifications.isEmpty {
@@ -87,11 +87,11 @@ public struct NotificationNativeView: View {
           ForEach(model.notifications) { item in
             Button { Task { await open(item) } } label: { notificationRow(item) }
               .buttonStyle(.plain).disabled(opening)
+            Divider().padding(.leading, 64)
           }
           if let error = model.errorMessage { Text(error).font(.footnote) }
         }
       }
-      .padding(MIRATheme.Space.md)
     }
     .background(MIRATheme.Color.appBackground)
     .miraScreenEnter(.push)
@@ -141,46 +141,55 @@ public struct NotificationNativeView: View {
   }
 
   private func notificationRow(_ item: MIRANotification) -> some View {
-    HStack(spacing: MIRATheme.Space.md) {
+    HStack(alignment: .top, spacing: 12) {
       Image(systemName: icon(for: item.type))
-        .font(.system(size: 18, weight: .semibold))
+        .font(.system(size: 16, weight: .medium))
         .foregroundStyle(MIRATheme.Color.forest)
-        .frame(width: 44, height: 44)
+        .frame(width: 36, height: 36)
         .background(MIRATheme.Color.forestSoft)
         .clipShape(Circle())
-      VStack(alignment: .leading, spacing: 4) {
-        Text(item.title ?? "New activity")
-          .font(.body.weight(.semibold))
-          .foregroundStyle(MIRATheme.Color.textPrimary)
-        if let body = item.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
-        Text(body)
-          .font(.subheadline)
-          .foregroundStyle(MIRATheme.Color.textSecondary)
-          .fixedSize(horizontal: false, vertical: true)
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text(item.title ?? "New activity")
+            .font(.subheadline.weight(item.isRead?.value == false ? .semibold : .medium))
+            .foregroundStyle(MIRATheme.Color.textPrimary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          if let created = CaptroStoryExpiry.date(item.createdAt) {
+            Text(created, style: .relative)
+              .font(.caption2)
+              .foregroundStyle(MIRATheme.Color.textMuted)
+              .fixedSize()
+          }
         }
-        if let created = CaptroStoryExpiry.date(item.createdAt) {
-          Text(created, style: .relative).font(.caption).foregroundStyle(.secondary)
+        if let body = item.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
+          Text(body)
+            .font(.subheadline)
+            .foregroundStyle(MIRATheme.Color.textSecondary)
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
-      Spacer()
       if item.isRead?.value == false {
-        Circle().fill(MIRATheme.Color.accent).frame(width: 8, height: 8)
+        Circle().fill(MIRATheme.Color.accent).frame(width: 7, height: 7).padding(.top, 6)
       }
     }
-    .padding(MIRATheme.Space.md)
-    .miraCardSurface()
+    .padding(.horizontal, 16)
+    .padding(.vertical, 13)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
+    .background(item.isRead?.value == false ? MIRATheme.Color.forestSoft.opacity(0.22) : .clear)
   }
 
   private var notificationSkeleton: some View {
-    HStack(spacing: MIRATheme.Space.md) {
-      Circle().fill(MIRATheme.Color.surfaceSoft).frame(width: 44, height: 44)
+    HStack(spacing: 12) {
+      Circle().fill(MIRATheme.Color.surfaceSoft).frame(width: 36, height: 36)
       VStack(alignment: .leading, spacing: 8) {
         RoundedRectangle(cornerRadius: 6).fill(MIRATheme.Color.surfaceSoft).frame(width: 180, height: 14)
         RoundedRectangle(cornerRadius: 6).fill(MIRATheme.Color.surfaceSoft).frame(width: 250, height: 12)
       }
     }
-    .padding(MIRATheme.Space.md)
-    .miraCardSurface()
+    .padding(.horizontal, 16)
+    .padding(.vertical, 13)
     .redacted(reason: .placeholder)
   }
 
@@ -1281,7 +1290,9 @@ public struct CreatePostNativeView: View {
       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
     .fullScreenCover(isPresented: presentationBinding(.camera)) {
       MIRAStoryLiveCameraView(captureMode: .photoAndVideo, showsMusicButton: false,
-        showsGridOverlay: false, simpleCaptureUI: true, maximumVideoSeconds: maximumVideoSeconds,
+        showsGridOverlay: false, simpleCaptureUI: true, allowsMultiplePhotoCapture: true,
+        maximumPhotoCount: max(1, CaptroComposerMediaHandoff.maximumItems - mediaItems.count),
+        maximumVideoSeconds: maximumVideoSeconds,
         onCapture: { media in addCapturedMediaAndContinue(media); presentation = nil },
         onCancel: { presentation = nil },
         onGallerySelection: { media in addGalleryMedia(media); presentation = nil })
@@ -4360,10 +4371,11 @@ public struct CreateStoryNativeView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var showCamera = true
   @State private var isPosting = false
-  @State private var storyUploadStage = "Posting status"
+  @State private var storyUploadStage = "Posting story"
   @State private var storyUploadFraction: Double?
   @State private var errorMessage: String?
   @State private var pendingStoryMedia: MIRAPickedMedia?
+  @State private var pendingStoryPhotos: [MIRAPickedMedia] = []
   @State private var selectedAudioTrack: MIRAAudiusTrack?
   @State private var showMusicPicker = false
   @State private var storyCaption = ""
@@ -4382,6 +4394,7 @@ public struct CreateStoryNativeView: View {
     self.onClose = onClose
     _showCamera = State(initialValue: initialMedia == nil)
     _pendingStoryMedia = State(initialValue: initialMedia)
+    _pendingStoryPhotos = State(initialValue: initialMedia.map { $0.kind == .image ? [$0] : [] } ?? [])
   }
 
   public var body: some View {
@@ -4466,10 +4479,12 @@ public struct CreateStoryNativeView: View {
         showsGridOverlay: false,
         dismissesOnCapture: false,
         dismissesOnCancel: false,
+        allowsMultiplePhotoCapture: true,
         showsEditButton: false,
         onCapture: { media in
           closeCamera()
           pendingStoryMedia = media
+          pendingStoryPhotos = media.kind == .image ? [media] : []
         },
         onCancel: {
           closeCamera()
@@ -4479,6 +4494,12 @@ public struct CreateStoryNativeView: View {
         },
         onMusic: {
           showMusicPicker = true
+        },
+        onGallerySelection: { media in
+          guard let first = media.first else { return }
+          closeCamera()
+          pendingStoryMedia = first
+          pendingStoryPhotos = media.filter { $0.kind == .image }
         }
       )
       .ignoresSafeArea()
@@ -4505,7 +4526,7 @@ public struct CreateStoryNativeView: View {
           .accessibilityLabel("Back to story camera")
           .disabled(isPosting)
           Spacer()
-          Text("New status")
+          Text("Story")
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(MIRATheme.Color.textPrimary)
           Spacer()
@@ -4542,7 +4563,7 @@ public struct CreateStoryNativeView: View {
                   .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
               }
-              .accessibilityLabel(media == nil ? "Text status preview" : "Selected status media")
+              .accessibilityLabel(media == nil ? "Text story preview" : "Selected story media")
               ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 10)
                   .stroke(MIRATheme.Color.editorialBorder, lineWidth: 1)
@@ -4565,10 +4586,38 @@ public struct CreateStoryNativeView: View {
                   }
               }
               .frame(height: 156)
-              .accessibilityLabel("Status text")
+                .accessibilityLabel("Story text")
             }
             .padding(.top, 28)
             .padding(.bottom, 28)
+
+            if pendingStoryPhotos.count > 1 {
+              VStack(alignment: .leading, spacing: 8) {
+                Text("\(pendingStoryPhotos.count) photos")
+                  .font(.subheadline.weight(.semibold))
+                ScrollView(.horizontal, showsIndicators: false) {
+                  HStack(spacing: 10) {
+                    ForEach(pendingStoryPhotos, id: \.localID) { photo in
+                      LocalMediaThumb(media: photo, width: 62, height: 82, cornerRadius: 6)
+                        .overlay(alignment: .topTrailing) {
+                          Button {
+                            pendingStoryPhotos.removeAll { $0.localID == photo.localID }
+                            pendingStoryMedia = pendingStoryPhotos.first
+                          } label: {
+                            Image(systemName: "xmark.circle.fill")
+                              .foregroundStyle(.white, .black.opacity(0.75))
+                              .frame(width: 32, height: 32)
+                          }
+                          .accessibilityLabel("Remove photo")
+                          .disabled(isPosting)
+                        }
+                    }
+                  }
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.bottom, 18)
+            }
 
             Divider()
             if !managedClubs.isEmpty {
@@ -4629,7 +4678,7 @@ public struct CreateStoryNativeView: View {
           } label: {
             HStack(spacing: 8) {
               if isPosting { ProgressView().tint(MIRATheme.Color.onPrimary) }
-              Text(isPosting ? storyUploadStage : "Post Status")
+              Text(isPosting ? storyUploadStage : "Post Story")
                 .font(.system(size: 16, weight: .semibold))
             }
             .foregroundStyle(MIRATheme.Color.onPrimary)
@@ -4641,7 +4690,7 @@ public struct CreateStoryNativeView: View {
                 ProgressView(value: storyUploadFraction)
                   .tint(MIRATheme.Color.onPrimary)
                   .padding(.horizontal, 8)
-                  .accessibilityLabel("Status upload progress")
+                  .accessibilityLabel("Story upload progress")
               }
             }
           }
@@ -4704,7 +4753,7 @@ public struct CreateStoryNativeView: View {
       return
     }
     isPosting = true
-    storyUploadStage = "Preparing status"
+    storyUploadStage = "Preparing story"
     storyUploadFraction = nil
     errorMessage = nil
     MIRAPerformanceTimeline.mark("post_upload_start", detail: "story")
@@ -4713,55 +4762,64 @@ public struct CreateStoryNativeView: View {
       storyUploadFraction = nil
     }
     do {
-      var uploaded: String?
-      let capturedVideoDuration = try await media?.validatedVideoDuration()
-      // Back to camera can replace a photo with a video, or shorten the recording.
-      let clipLimit = capturedVideoDuration.map { max(1, Int(min($0, 60))) } ?? MIRAStatusPreview.photoSeconds
-      let music = selection?.adjustedForPost(videoSeconds: clipLimit)
-      if let media {
-        uploaded = try await MIRAMediaUploadService(api: api, target: .story).upload(
-          media,
-          onUploadProgress: { fraction in
-            Task { @MainActor in
-              guard isPosting, storyUploadStage == "Preparing status" || storyUploadStage == "Uploading status" else { return }
-              storyUploadStage = "Uploading status"
-              storyUploadFraction = fraction
+      let items: [MIRAPickedMedia?] = pendingStoryPhotos.count > 1
+        ? pendingStoryPhotos.map(Optional.some) : [media]
+      for (index, item) in items.enumerated() {
+        if items.count > 1 { storyUploadStage = "Posting photo \(index + 1) of \(items.count)" }
+        var uploaded: String?
+        let capturedVideoDuration = try await item?.validatedVideoDuration()
+        let clipLimit = capturedVideoDuration.map { max(1, Int(min($0, 60))) } ?? MIRAStatusPreview.photoSeconds
+        let music = selection?.adjustedForPost(videoSeconds: clipLimit)
+        if let item {
+          uploaded = try await MIRAMediaUploadService(api: api, target: .story).upload(
+            item,
+            onUploadProgress: { fraction in
+              Task { @MainActor in
+                guard isPosting else { return }
+                storyUploadStage = items.count > 1 ? "Posting photo \(index + 1) of \(items.count)" : "Uploading status"
+                storyUploadFraction = fraction
+              }
+            },
+            onProcessing: {
+              Task { @MainActor in
+                guard isPosting else { return }
+                storyUploadStage = "Checking media"
+                storyUploadFraction = nil
+              }
             }
-          },
-          onProcessing: {
-            Task { @MainActor in
-              guard isPosting else { return }
-              storyUploadStage = "Checking media"
-              storyUploadFraction = nil
-            }
-          }
+          )
+        }
+        storyUploadStage = "Publishing status"
+        storyUploadFraction = nil
+        let _: MIRAStatusPreview = try await api.post(
+          "/statuses",
+          body: CreateStatusBody(
+            content: content,
+            image: uploaded,
+            backgroundColor: item == nil ? "#F5F1E8" : "#202020",
+            textColor: item == nil ? "#111111" : "#FFFFFF",
+            locationName: storyLocation.isEmpty ? nil : storyLocation,
+            linkedItem: linkedItem,
+            clubId: selectedClub?.id,
+            visibility: "public",
+            mediaType: item?.kind == .video ? "video" : item == nil ? "text" : "image",
+            duration: CaptroCaptureReview.storyDuration(for: capturedVideoDuration),
+            editorMetadata: item?.editorMetadata,
+            audioProvider: music == nil ? nil : "audius",
+            audioTrackId: music?.resolvedTrackId,
+            audioTitle: music?.displayTitle,
+            audioArtist: music?.displayArtist,
+            audioArtworkUrl: music?.artworkUrl,
+            audioStartTime: music?.clipStart,
+            audioDuration: music?.clipDuration
+          )
         )
+        // A retry after a later photo fails continues with only unpublished photos.
+        if items.count > 1 {
+          pendingStoryPhotos.removeAll { $0.localID == item?.localID }
+          pendingStoryMedia = pendingStoryPhotos.first
+        }
       }
-      storyUploadStage = "Publishing status"
-      storyUploadFraction = nil
-      let _: MIRAStatusPreview = try await api.post(
-        "/statuses",
-        body: CreateStatusBody(
-          content: content,
-          image: uploaded,
-          backgroundColor: media == nil ? "#F5F1E8" : "#202020",
-          textColor: media == nil ? "#111111" : "#FFFFFF",
-          locationName: storyLocation.isEmpty ? nil : storyLocation,
-          linkedItem: linkedItem,
-          clubId: selectedClub?.id,
-          visibility: "public",
-          mediaType: media?.kind == .video ? "video" : media == nil ? "text" : "image",
-          duration: CaptroCaptureReview.storyDuration(for: capturedVideoDuration),
-          editorMetadata: media?.editorMetadata,
-          audioProvider: music == nil ? nil : "audius",
-          audioTrackId: music?.resolvedTrackId,
-          audioTitle: music?.displayTitle,
-          audioArtist: music?.displayArtist,
-          audioArtworkUrl: music?.artworkUrl,
-          audioStartTime: music?.clipStart,
-          audioDuration: music?.clipDuration
-        )
-      )
       MIRAPerformanceTimeline.mark("post_upload_complete", detail: "story")
       NotificationCenter.default.post(name: Notification.Name("captroStoryDidChange"), object: nil)
       close()
