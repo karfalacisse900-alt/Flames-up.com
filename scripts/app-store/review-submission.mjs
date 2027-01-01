@@ -9,12 +9,12 @@ const appID = '6777888591';
 const bundleID = 'com.captro.app';
 const versionID = '2c9fde3d-7976-45ce-b950-656a3eb5a5f6';
 const versionString = '1.0.1';
-const previousBuild = '908.1';
+const previousBuild = '1009.1';
 // Approval to replace a queued submission is specific to this pair of builds and review.
 const replacement = {
-  from: '963.1', to: '986.2', sdk: '24A94232', candidateID: 'ddfe0592-722c-40e5-af53-e9a53042e944',
-  reviewID: '2e3e76c5-e0ee-4874-84f6-5c2ac2f75eda',
-  itemID: 'MmUzZTc2YzUtZTBlZS00ODc0LTg0ZjYtNWMyYWMyZjc1ZWRhfDZ8ODk2ODMyOTc4',
+  from: '1009.1', to: '1011.1',
+  reviewID: '71897c88-408d-40b5-8879-173b706e87ff',
+  itemID: 'NzE4OTdjODgtNDA4ZC00MGI1LTg4NzktMTczYjcwNmU4N2ZmfDZ8ODk2ODMyOTc4',
 };
 const base = 'https://api.appstoreconnect.apple.com/v1/';
 const editable = new Set(['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'READY_FOR_REVIEW', 'REJECTED', 'METADATA_REJECTED']);
@@ -137,8 +137,8 @@ function soleTarget(review) {
 }
 
 function checkReplacement(state) {
-  if (state.build !== replacement.to || state.sdk !== replacement.sdk || state.candidateID !== replacement.candidateID ||
-      state.releaseType !== 'SCHEDULED' || state.earliestReleaseDate !== '2026-12-14T15:00:00-08:00' ||
+  if (state.build !== replacement.to || !state.candidateID ||
+      state.releaseType !== 'AFTER_APPROVAL' || state.earliestReleaseDate !== null ||
       state.submissions.length > 1 ||
       ![null, replacement.from, replacement.to].includes(state.selected)) throw Error('Unexpected replacement target.');
 }

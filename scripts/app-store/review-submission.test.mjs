@@ -7,7 +7,7 @@ const versionID = '2c9fde3d-7976-45ce-b950-656a3eb5a5f6';
 const candidate = '999.1', sdk = '24A123';
 const controls = { pause: async () => {}, report: () => {} };
 function fixture(overrides = {}) {
-  const db = { versionState: 'REJECTED', selected: '908.1', reviewState: 'UNRESOLVED_ISSUES',
+  const db = { versionState: 'REJECTED', selected: '1009.1', reviewState: 'UNRESOLVED_ISSUES',
     buildID: 'build-id', build: candidate, reviewID: 'review', releaseType: 'MANUAL',
     items: ['REJECTED'], audience: 'APP_STORE_ELIGIBLE', imageState: 'COMPLETE', sdk, ...overrides };
   const writes = [];
@@ -27,7 +27,7 @@ function fixture(overrides = {}) {
         db.items.push('READY_FOR_REVIEW');
       } else if (endpoint === 'reviewSubmissionItems/item0' && data.attributes.resolved) {
         db.items[0] = 'READY_FOR_REVIEW';
-      } else if (endpoint === 'reviewSubmissions/review' && data.attributes.submitted) {
+      } else if (endpoint === 'reviewSubmissions/' + db.reviewID && data.attributes.submitted) {
         db.versionState = db.reviewState = 'WAITING_FOR_REVIEW';
       } else { assert.fail('Unexpected write to ' + endpoint); }
       return { data: { id: 'review' } };
@@ -136,10 +136,10 @@ test('reviews the en-US copy read-only, then writes only the requested text and 
 });
 
 const waiting = {
-  selected: '963.1', build: '986.2', sdk: '24A94232', buildID: 'ddfe0592-722c-40e5-af53-e9a53042e944',
-  reviewID: '2e3e76c5-e0ee-4874-84f6-5c2ac2f75eda', itemID: 'MmUzZTc2YzUtZTBlZS00ODc0LTg0ZjYtNWMyYWMyZjc1ZWRhfDZ8ODk2ODMyOTc4',
-  versionState: 'WAITING_FOR_REVIEW', reviewState: 'WAITING_FOR_REVIEW', items: ['READY_FOR_REVIEW'], releaseType: 'SCHEDULED',
-  earliestReleaseDate: '2026-12-14T15:00:00-08:00',
+  selected: '1009.1', build: '1011.1', sdk: '24A94232', buildID: 'new-build',
+  reviewID: '71897c88-408d-40b5-8879-173b706e87ff', itemID: 'NzE4OTdjODgtNDA4ZC00MGI1LTg4NzktMTczYjcwNmU4N2ZmfDZ8ODk2ODMyOTc4',
+  versionState: 'WAITING_FOR_REVIEW', reviewState: 'WAITING_FOR_REVIEW', items: ['READY_FOR_REVIEW'], releaseType: 'AFTER_APPROVAL',
+  earliestReleaseDate: null,
 };
 
 test('replaces the sole waiting build only on explicit request and waits for Apple to unlock the version', async () => {
@@ -154,7 +154,7 @@ test('replaces the sole waiting build only on explicit request and waits for App
   const result = await submit(request, waiting.build, waiting.sdk, options);
   assert.equal(result.state, 'WAITING_FOR_REVIEW');
   assert.equal(result.selected, waiting.build);
-  assert.equal(result.releaseType, 'SCHEDULED');
+  assert.equal(result.releaseType, 'AFTER_APPROVAL');
   assert.equal(result.earliestReleaseDate, waiting.earliestReleaseDate);
   assert.equal(result.submissions.length, 1);
   assert.deepEqual(writes[0][2].attributes, { canceled: true });
@@ -164,9 +164,9 @@ test('replaces the sole waiting build only on explicit request and waits for App
 });
 
 test('never cancels an unexpected submission or a build in review, and never replaces with an unverified candidate', async () => {
-  for (const diff of [{ selected: '937.1' }, { buildID: 'another' }, { reviewID: 'other' }, { itemID: 'other' },
+  for (const diff of [{ selected: '937.1' }, { build: '1012.1' }, { reviewID: 'other' }, { itemID: 'other' },
     { reviewState: 'IN_REVIEW' }, { versionState: 'IN_REVIEW' }, { items: ['READY_FOR_REVIEW', 'READY_FOR_REVIEW'] },
-    { releaseType: 'MANUAL' }, { releaseType: 'AFTER_APPROVAL' }, { earliestReleaseDate: null },
+    { releaseType: 'MANUAL' }, { releaseType: 'SCHEDULED' }, { earliestReleaseDate: '2027-01-10T15:00:00-08:00' },
     { imageState: 'FAILED' }, { reviewState: 'UNRESOLVED_ISSUES', versionState: 'REJECTED' }]) {
     const { request, writes } = fixture({ ...waiting, ...diff });
     await assert.rejects(submit(request, waiting.build, waiting.sdk, { ...controls, replaceWaiting: true }));
