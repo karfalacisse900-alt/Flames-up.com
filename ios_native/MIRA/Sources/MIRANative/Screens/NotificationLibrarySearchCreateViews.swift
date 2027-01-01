@@ -2053,6 +2053,12 @@ public struct CreatePostNativeView: View {
         }
         mediaTypes.append(item.kind.rawValue)
         var dimensions = await item.postMediaDimension()
+        if item.kind == .image, let width = upload.uploadedWidth, let height = upload.uploadedHeight,
+           width > 0, height > 0 {
+          dimensions.width = width
+          dimensions.height = height
+          dimensions.ratio = width / height
+        }
         dimensions.framing?.mediaId = MIRAPost.mediaIdentity(upload.url)
         mediaDimensions.append(dimensions)
       }

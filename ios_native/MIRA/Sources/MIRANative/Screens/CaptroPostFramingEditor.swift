@@ -75,10 +75,13 @@ struct CaptroPostFramingEditor: View {
                 .gesture(DragGesture(minimumDistance: 3).onChanged { value in
                   let start = origin ?? geometry
                   if origin == nil { origin = start }
-                  let rect = start.sourceRect(in: size)
+                  var crop = start
+                  crop.version = 1
+                  let rect = crop.sourceRect(in: size)
                   var updated = start
                   if rect.width > size.width + 0.5 { updated.cropX = min(1, max(0, start.cropX - value.translation.width / (rect.width - size.width))) }
                   if rect.height > size.height + 0.5 { updated.cropY = min(1, max(0, start.cropY - value.translation.height / (rect.height - size.height))) }
+                  if updated.cropX != start.cropX || updated.cropY != start.cropY { updated.version = 1 }
                   items[selected].postFraming = updated
                 }.onEnded { _ in origin = nil })
                 .accessibilityElement(children: .ignore)
@@ -100,7 +103,10 @@ struct CaptroPostFramingEditor: View {
               }.font(.subheadline).labelStyle(.iconOnly).frame(minHeight: 44)
               if showingCrop {
               Picker("Post format", selection: Binding(get: { geometry.displayAspectRatio }, set: { ratio in
-                for index in items.indices { items[index].postFraming?.displayAspectRatio = ratio }
+                for index in items.indices {
+                  items[index].postFraming?.displayAspectRatio = ratio
+                  items[index].postFraming?.version = 1
+                }
               })) {
                 Text("4:5").tag(0.8); Text("1:1").tag(1.0); Text("3:4").tag(0.75); Text("16:9").tag(16.0 / 9)
               }.pickerStyle(.segmented).accessibilityIdentifier("post.crop.format")
@@ -216,6 +222,7 @@ struct CaptroPostFramingEditor: View {
 
   private func adjust(vertical: Bool, direction: AccessibilityAdjustmentDirection) {
     var next = geometry
+    next.version = 1
     let delta = direction == .increment ? 0.05 : -0.05
     if vertical { next.cropY = min(1, max(0, next.cropY + delta)) }
     else { next.cropX = min(1, max(0, next.cropX + delta)) }

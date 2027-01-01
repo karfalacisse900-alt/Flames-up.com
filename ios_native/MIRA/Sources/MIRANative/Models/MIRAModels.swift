@@ -644,9 +644,9 @@ public enum MIRASupportedPostAspectRatio: String, CaseIterable, Codable, Hashabl
 
 public struct MIRAMediaDimension: Codable, Hashable {
   public var framing: CaptroPostMediaGeometry? = nil
-  public let width: Double?
-  public let height: Double?
-  public let ratio: Double?
+  public var width: Double?
+  public var height: Double?
+  public var ratio: Double?
   public let format: String?
   public let type: String?
   public let originalWidth: Double?

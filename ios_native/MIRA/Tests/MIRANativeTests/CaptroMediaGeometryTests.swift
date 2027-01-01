@@ -149,13 +149,40 @@ final class CaptroMediaGeometryTests: XCTestCase {
     for index in 0..<2 {
       let frame = post.homeMediaGeometry(at: index)
       XCTAssertEqual(frame.displayAspectRatio, 0.8)
-      let size = frame.size(width: 400)
-      XCTAssertEqual(frame.viewport(in: size, isVideo: index == 1), size)
-      XCTAssertTrue(frame.sourceRect(in: size).contains(CGRect(origin: .zero, size: size)))
+      XCTAssertEqual(frame.size(width: 400).height, 500)
     }
+    let photo = post.homeMediaGeometry(at: 0)
+    let photoViewport = photo.viewport(in: photo.size(width: 400), isVideo: false)
+    XCTAssertEqual(photo.version, 2)
+    XCTAssertEqual(photoViewport.width, 281.25, accuracy: 0.01)
+    XCTAssertEqual(photoViewport.height, 500)
+    XCTAssertEqual(photo.sourceRect(in: photoViewport), CGRect(origin: .zero, size: photoViewport))
+    let video = post.homeMediaGeometry(at: 1)
+    let videoSize = video.size(width: 400)
+    XCTAssertEqual(video.viewport(in: videoSize, isVideo: true), videoSize)
+    XCTAssertTrue(video.sourceRect(in: videoSize).contains(CGRect(origin: .zero, size: videoSize)))
     XCTAssertEqual(post.homeMediaGeometry(at: 0).cropY, 0.98)
     XCTAssertEqual(post.homeMediaGeometry(at: 1).cropX, 0.03)
     XCTAssertEqual(post.mediaGeometry(at: 0).displayAspectRatio, 0.5625)
+  }
+  func testWholePhotoFitsSupportedAlbumFrameAcrossSourceRatios() {
+    for sourceRatio in [16.0 / 9, 9.0 / 16, 1, 0.75, 0.8] {
+      let photo = CaptroPostMediaGeometry.photo(sourceAspectRatio: sourceRatio).homeFrame(albumRatio: 0.8)
+      XCTAssertEqual(photo.version, 2)
+      for width: CGFloat in [320, 390, 430] {
+        let frame = photo.size(width: width)
+        let visible = photo.viewport(in: frame, isVideo: false)
+        XCTAssertLessThanOrEqual(visible.width, frame.width + 0.001)
+        XCTAssertLessThanOrEqual(visible.height, frame.height + 0.001)
+        XCTAssertEqual(Double(visible.width / visible.height), sourceRatio, accuracy: 0.00001)
+        XCTAssertEqual(photo.sourceRect(in: visible), CGRect(origin: .zero, size: visible))
+      }
+    }
+    var intentionalCrop = CaptroPostMediaGeometry.photo(sourceAspectRatio: 16.0 / 9)
+    intentionalCrop.version = 1
+    let frame = intentionalCrop.homeFrame(albumRatio: 0.8).size(width: 390)
+    XCTAssertEqual(intentionalCrop.viewport(in: frame, isVideo: false), frame)
+    XCTAssertGreaterThan(intentionalCrop.sourceRect(in: frame).width, frame.width)
   }
 
   func testSingleMediaIdentityMatchesExistingCanonicalIDs() throws {

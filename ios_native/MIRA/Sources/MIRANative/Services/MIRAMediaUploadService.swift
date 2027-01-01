@@ -184,6 +184,8 @@ public enum MIRAMediaUploadTarget: Hashable {
 public struct MIRAMediaUploadResult: Hashable {
   public let url: String
   public let mediaAssetId: String?
+  public let uploadedWidth: Double?
+  public let uploadedHeight: Double?
 }
 
 public final class MIRAMediaUploadService {
@@ -326,9 +328,8 @@ public final class MIRAMediaUploadService {
       dimensions = await media.mediaDimension()
     }
     let uploadedImageSize = mediaType == "image" ? await imagePixelSize(uploadData) : nil
-    let uploadPreservesSourceBytes = mediaType == "image" && uploadData == media.data
-    let actualWidth = uploadPreservesSourceBytes ? dimensions.width : uploadedImageSize.map { Double($0.width) } ?? dimensions.width
-    let actualHeight = uploadPreservesSourceBytes ? dimensions.height : uploadedImageSize.map { Double($0.height) } ?? dimensions.height
+    let actualWidth = uploadedImageSize.map { Double($0.width) } ?? dimensions.width
+    let actualHeight = uploadedImageSize.map { Double($0.height) } ?? dimensions.height
     return try await performUpload(kind: mediaType, bytes: uploadData.count) {
       if let pending = pendingUploads[media] {
         return try await finishPendingUpload(media, completion: pending)
@@ -400,7 +401,8 @@ public final class MIRAMediaUploadService {
   private func finishPendingUpload(_ media: MIRAPickedMedia, completion: MIRAMediaUploadCompleteBody) async throws -> MIRAMediaUploadResult {
     let complete: MIRAMediaStatusResponse = try await api.post("/media/complete", body: completion)
     let approved = try await waitForModeratedMediaApproval(mediaId: completion.mediaId, initial: complete, completion: completion, isVideo: media.kind == .video)
-    let result = MIRAMediaUploadResult(url: approved, mediaAssetId: completion.mediaId)
+    let result = MIRAMediaUploadResult(url: approved, mediaAssetId: completion.mediaId,
+      uploadedWidth: completion.width, uploadedHeight: completion.height)
     approvedUploads[media] = result
     pendingUploads[media] = nil
     return result

@@ -38,7 +38,8 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
 
   func homeFrame(albumRatio: Double? = nil) -> Self {
     var frame = self
-    frame.version = 1
+    // Version 2 means the creator kept the whole photo. Changing the outer
+    // carousel format must not turn that choice into a destructive crop.
     frame.displayAspectRatio = Self.selectedRatio(for: albumRatio ?? displayAspectRatio)
     return frame
   }
@@ -51,8 +52,8 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
 
   public func viewport(in size: CGSize, isVideo: Bool) -> CGSize {
     guard version == 2, !isVideo else { return size }
-    let width = min(size.width, size.height * displayAspectRatio)
-    return self.size(width: width)
+    let width = min(size.width, size.height * sourceAspectRatio)
+    return CGSize(width: width, height: width / sourceAspectRatio)
   }
 
   public var isValid: Bool {
@@ -62,6 +63,7 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
   }
   public func size(width: CGFloat) -> CGSize { CGSize(width: width, height: width / displayAspectRatio) }
   public func sourceRect(in container: CGSize) -> CGRect {
+    if version == 2 { return CGRect(origin: .zero, size: container) }
     if !usesSourceCoordinates { return CGRect(origin: .zero, size: container) }
     let width = max(container.width, container.height * sourceAspectRatio)
     let height = width / sourceAspectRatio
