@@ -132,6 +132,35 @@ final class CaptroFeedPageTests: XCTestCase {
     XCTAssertNil(query(requests.values[1], "cursor"))
     await MIRALocalJSONCache.remove(key: "native.main.feed.v7.cache_first")
   }
+
+  func testHomeOwnerCanDeleteUsingTheExistingPostRoute() async throws {
+    MIRALocalJSONCache.setAccountScope(userId: "delete-home-\(UUID().uuidString)")
+    defer { MIRALocalJSONCache.setAccountScope(userId: nil) }
+    let original = try JSONSerialization.data(withJSONObject: ["posts": [
+      ["id": "mine", "userId": "feed-page-fixture", "images": ["https://example.invalid/photo.jpg"]],
+      ["id": "other", "userId": "another-account", "images": ["https://example.invalid/other.jpg"]]
+    ], "hasMore": false])
+    let (model, requests) = fixture([original, Data("{}".utf8)])
+    await model.load()
+    XCTAssertTrue(model.canDelete(model.posts[0]))
+    XCTAssertFalse(model.canDelete(model.posts[1]))
+    await model.deletePost(model.posts[0])
+    XCTAssertEqual(model.posts.map(\.id), ["other"])
+    XCTAssertEqual(requests.values.last?.httpMethod, "DELETE")
+    XCTAssertTrue(requests.values.last?.url?.path.hasSuffix("/posts/mine") == true)
+    await MIRALocalJSONCache.remove(key: "native.main.feed.v7.cache_first")
+  }
+
+  func testSoundSheetFavoriteUsesPublishedTrackIdentity() throws {
+    let post = try JSONDecoder().decode(MIRAPost.self, from: Data(
+      #"{"id":"music-post","audioProvider":"audius","audioTrackId":"song-123","audioTitle":"Song","audioArtist":"Artist","audioArtworkUrl":"https://example.invalid/art.jpg"}"#.utf8))
+    let encoder = JSONEncoder()
+    encoder.keyEncodingStrategy = .convertToSnakeCase
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(MIRAAudiusFavoriteBody(post: post))) as? [String: Any])
+    XCTAssertEqual(body["track_id"] as? String, "song-123")
+    XCTAssertEqual(body["title"] as? String, "Song")
+    XCTAssertEqual(body["artist"] as? String, "Artist")
+  }
 }
 
 private final class FeedPageResponses: @unchecked Sendable {

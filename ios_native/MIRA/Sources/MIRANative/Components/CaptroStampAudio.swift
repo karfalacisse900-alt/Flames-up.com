@@ -530,6 +530,13 @@ struct CaptroSoundSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @StateObject private var preview = CaptroStampMusicPlayback()
+  @State private var favoriteTracks: [MIRAAudiusTrack] = []
+  @State private var isFavorite = false
+  @State private var isUpdatingFavorite = false
+  @State private var favoriteError: String?
+  @State private var favoriteRevision = 0
+
+  private var trackId: String { post.audioTrackId ?? "" }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 15) {
@@ -546,6 +553,19 @@ struct CaptroSoundSheet: View {
           Text(post.audioDisplayTitle ?? "Music").font(.headline)
           if let artist = post.audioDisplayArtist { Text(artist).foregroundStyle(.secondary) }
         }
+        Spacer(minLength: 8)
+        Button {
+          Task { await toggleFavorite() }
+        } label: {
+          Image(systemName: isFavorite ? "heart.fill" : "heart")
+            .font(.system(size: 21))
+            .foregroundStyle(isFavorite ? MIRATheme.Color.textPrimary : MIRATheme.Color.textSecondary)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .disabled(trackId.isEmpty || isUpdatingFavorite)
+        .accessibilityLabel(isFavorite ? "Remove song from favorites" : "Add song to favorites")
+        .accessibilityIdentifier("home.sound.favorite")
       }
       Button {
         if preview.playing || preview.loading { preview.stop() }
@@ -562,17 +582,74 @@ struct CaptroSoundSheet: View {
       Text("\(Self.time(start)) – \(Self.time(start + (track?.loops == false ? length : min(30, length))))")
         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary).frame(maxWidth: .infinity)
       if let error = preview.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+      if let favoriteError { Text(favoriteError).font(.footnote).foregroundStyle(.secondary) }
     }
     .buttonStyle(.plain).padding(.horizontal, 20).padding(.vertical, 12)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .presentationBackground(.white).presentationDetents([.height(270), .medium, .large])
     .presentationDragIndicator(.visible)
     .onDisappear { preview.stop() }
+    .task(id: trackId) { await loadFavorite() }
     .onChange(of: scenePhase) { _, phase in if phase != .active { preview.stop() } }
     .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in preview.stop() }
   }
 
   private static func time(_ seconds: Int) -> String { String(format: "%d:%02d", seconds / 60, seconds % 60) }
+
+  @MainActor
+  private func loadFavorite() async {
+    guard !trackId.isEmpty else { return }
+    let scope = MIRALocalJSONCache.currentScopeIdentifier
+    let revision = favoriteRevision
+    if let cached = MIRALocalJSONCache.draft([MIRAAudiusTrack].self,
+      key: "music.favorites.v1", scope: scope) {
+      favoriteTracks = cached
+      isFavorite = cached.contains { $0.resolvedTrackId == trackId }
+    }
+    do {
+      let response: MIRAAudiusTrackResponse = try await api.getFresh("/music/audius/favorites")
+      guard scope == MIRALocalJSONCache.currentScopeIdentifier, revision == favoriteRevision else { return }
+      favoriteTracks = response.tracks
+      isFavorite = response.tracks.contains { $0.resolvedTrackId == trackId }
+      MIRALocalJSONCache.writeDraft(response.tracks, key: "music.favorites.v1", scope: scope)
+    } catch {
+      // Cached favorites remain visible when the library is temporarily unavailable.
+    }
+  }
+
+  @MainActor
+  private func toggleFavorite() async {
+    guard !trackId.isEmpty, !isUpdatingFavorite else { return }
+    let scope = MIRALocalJSONCache.currentScopeIdentifier
+    let wasFavorite = isFavorite
+    favoriteRevision += 1
+    isUpdatingFavorite = true
+    isFavorite.toggle()
+    favoriteError = nil
+    defer { isUpdatingFavorite = false }
+    do {
+      if wasFavorite {
+        let encoded = trackId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? trackId
+        let _: EmptyResponse = try await api.delete("/music/audius/favorites/\(encoded)")
+        guard scope == MIRALocalJSONCache.currentScopeIdentifier else { return }
+        favoriteTracks.removeAll { $0.resolvedTrackId == trackId }
+      } else {
+        let result: MIRAAudiusFavoriteSaveResponse = try await api.post(
+          "/music/audius/favorites", body: MIRAAudiusFavoriteBody(post: post))
+        guard scope == MIRALocalJSONCache.currentScopeIdentifier else { return }
+        if let saved = result.track {
+          favoriteTracks.removeAll { $0.resolvedTrackId == trackId }
+          favoriteTracks.insert(saved, at: 0)
+        }
+      }
+      MIRALocalJSONCache.writeDraft(favoriteTracks, key: "music.favorites.v1", scope: scope)
+      CaptroHaptics.light()
+    } catch {
+      guard scope == MIRALocalJSONCache.currentScopeIdentifier else { return }
+      isFavorite = wasFavorite
+      favoriteError = wasFavorite ? "Couldn't remove this favorite. Try again." : "Couldn't save this favorite. Try again."
+    }
+  }
 }
 
 struct CaptroTrackArtwork: View {

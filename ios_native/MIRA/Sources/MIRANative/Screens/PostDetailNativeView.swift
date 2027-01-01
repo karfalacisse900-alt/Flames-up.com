@@ -234,6 +234,10 @@ final class PostDetailModel: ObservableObject {
       && currentUserId != nil && currentUserId == post.userId
   }
 
+  var canDeletePost: Bool {
+    currentUserId != nil && currentUserId == post.userId
+  }
+
   func applyPostRecord(_ record: MIRAPost) {
     guard record.id == post.id else { return }
     let current = post
@@ -646,6 +650,8 @@ public struct PostDetailNativeView: View {
   @State private var reportComment: MIRAComment?
   @State private var isReportSheetPresented = false
   @State private var isPostOptionsPresented = false
+  @State private var isDeletePostConfirmationPresented = false
+  @State private var isDeletingPost = false
   @State private var isEditingEvent = false
   @State private var supportPresentation: CaptroSupportPresentation?
   @FocusState private var isCommentFocused: Bool
@@ -736,8 +742,18 @@ public struct PostDetailNativeView: View {
     .miraHideTabBarOnAppear()
     .confirmationDialog("Post", isPresented: $isPostOptionsPresented, titleVisibility: .hidden) {
       if model.canEditEvent { Button("Edit meetup") { isEditingEvent = true } }
+      if model.canDeletePost {
+        Button("Delete post", role: .destructive) { isDeletePostConfirmationPresented = true }
+      }
       Button("Report post", role: .destructive) { presentPostReport() }
       Button("Cancel", role: .cancel) {}
+    }
+    .confirmationDialog("Delete this post?", isPresented: $isDeletePostConfirmationPresented,
+      titleVisibility: .visible) {
+      Button("Delete post", role: .destructive) { Task { await deleteOwnedPost() } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This post will be removed from Captro.")
     }
     .sheet(isPresented: $isEditingEvent) { CaptroEventEditSheet(model: model) }
     .sheet(item: $supportPresentation) { presentation in
@@ -802,6 +818,9 @@ public struct PostDetailNativeView: View {
       Menu {
         CaptroFavoriteMenuAction(post: model.post, store: model.api.favorites)
         if model.canEditEvent { Button("Edit meetup") { isEditingEvent = true } }
+        if model.canDeletePost {
+          Button("Delete post", role: .destructive) { isDeletePostConfirmationPresented = true }
+        }
         Button("Report post", role: .destructive) { presentPostReport() }
       } label: {
         Image(systemName: "ellipsis").frame(width: 44, height: 44)
@@ -809,6 +828,20 @@ public struct PostDetailNativeView: View {
       }
       .accessibilityLabel("Post options")
       .accessibilityIdentifier("post.detail.options")
+    }
+  }
+
+  @MainActor
+  private func deleteOwnedPost() async {
+    guard model.canDeletePost, !isDeletingPost else { return }
+    isDeletingPost = true
+    defer { isDeletingPost = false }
+    do {
+      let _: EmptyResponse = try await model.api.delete("/posts/\(model.post.id)")
+      MIRAPostRemovalSync.publish(MIRAPostRemovalUpdate(postId: model.post.id))
+      dismiss()
+    } catch {
+      model.actionError = "Could not delete this post. Try again."
     }
   }
 

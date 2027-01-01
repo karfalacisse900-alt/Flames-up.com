@@ -60,6 +60,7 @@ final class MainFeedModel: ObservableObject {
   @Published var errorMessage: String?
   @Published private(set) var refreshError: String?
   @Published private(set) var paginationError: String?
+  @Published private(set) var paginationFailures = 0
   private(set) var paginationNeedsRefresh = false
   @Published private(set) var publicationNotice: CaptroPublicationNotice?
   @Published var currentUserId: String?
@@ -134,6 +135,7 @@ final class MainFeedModel: ObservableObject {
     errorMessage = nil
     refreshError = nil
     paginationError = nil
+    paginationFailures = 0
     hasLoadedFreshFeed = false
     isLoadingFreshFeed = false
     refreshRequested = false
@@ -573,6 +575,7 @@ final class MainFeedModel: ObservableObject {
       } else {
         paginationError = "Couldn't load more posts. Check your connection and try again."
       }
+      paginationFailures += 1
       MIRAPerformanceTimeline.mark("home_feed_page_failed", detail: "skip=\(skip)")
       return
     }
@@ -583,6 +586,7 @@ final class MainFeedModel: ObservableObject {
     guard localContentVersion == contentVersion else {
       return
     }
+    paginationFailures = 0
     let loaded = page.posts
     guard !loaded.isEmpty else {
       pageCursors[section] = page.nextCursor
@@ -864,23 +868,25 @@ final class MainFeedModel: ObservableObject {
     }
   }
 
-  func deletePost(_ post: MIRAPost) async {
+  func deletePost(_ post: MIRAPost) async -> Bool {
     let generation = accountGeneration
     localContentVersion += 1
     let previous = posts
     posts.removeAll { $0.id == post.id }
     do {
       let _: EmptyResponse = try await api.delete("/posts/\(post.id)")
-      guard accountGeneration == generation else { return }
+      guard accountGeneration == generation else { return false }
       cacheCurrentPosts()
       MIRAPostRemovalSync.publish(MIRAPostRemovalUpdate(postId: post.id))
       errorMessage = nil
+      return true
     } catch {
-      guard accountGeneration == generation else { return }
+      guard accountGeneration == generation else { return false }
       if !posts.contains(where: { $0.id == post.id }) {
         posts.insert(post, at: min(previous.firstIndex(where: { $0.id == post.id }) ?? posts.count, posts.count))
       }
       errorMessage = "Could not delete this post."
+      return false
     }
   }
 
@@ -920,16 +926,11 @@ final class MainFeedModel: ObservableObject {
 
   func canDelete(_ post: MIRAPost) -> Bool {
     if isGuestFeedMode { return false }
-    if currentUserId == nil && currentUsername == nil {
+    if currentUserId == nil {
       Task { await loadCurrentUserIfNeeded() }
       return false
     }
-    if let currentUserId, let postUserId = post.userId, currentUserId == postUserId {
-      return true
-    }
-    let ownerUsername = post.userUsername?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let viewerUsername = currentUsername?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return ownerUsername?.isEmpty == false && ownerUsername == viewerUsername
+    return currentUserId == post.userId
   }
 
   private func cacheCurrentPosts() {
@@ -1021,6 +1022,7 @@ final class MainFeedModel: ObservableObject {
     posts = sectionSnapshots[section] ?? []
     errorMessage = nil
     paginationError = nil
+    paginationFailures = 0
     paginationNeedsRefresh = false
     isLoading = posts.isEmpty
     isLoadingMore = false
@@ -1164,6 +1166,10 @@ public struct MainFeedView: View {
   @State private var detailPost: MIRAPost?
   @State private var postOptionsTarget: MIRAPost?
   @State private var isPostOptionsPresented = false
+  @State private var deletePostTarget: MIRAPost?
+  @State private var isDeletePostConfirmationPresented = false
+  @State private var queuedPostDeletion = false
+  @State private var postActionError: String?
   @State private var queuedPostReport: MIRAPost?
   @State private var queuedStoryReport: MIRAReportTarget?
   @State private var reportTarget: MIRAReportTarget?
@@ -1218,6 +1224,10 @@ public struct MainFeedView: View {
         isPresented: $isPostOptionsPresented,
         onDismissed: {
           postOptionsTarget = nil
+          if queuedPostDeletion {
+            queuedPostDeletion = false
+            isDeletePostConfirmationPresented = true
+          }
           if let post = queuedPostReport {
             queuedPostReport = nil
             presentReport(for: post)
@@ -1226,6 +1236,12 @@ public struct MainFeedView: View {
       ) { dismiss in
         if let post = postOptionsTarget {
           MainFeedPostOptionsSheet(
+            canDelete: model.canDelete(post),
+            onDelete: {
+              deletePostTarget = post
+              queuedPostDeletion = true
+              dismiss()
+            },
             onReport: { reportPostFromOptions(post, dismiss: dismiss) },
             onNotInterested: {
               CaptroHaptics.light()
@@ -1237,6 +1253,26 @@ public struct MainFeedView: View {
           Color.clear
         }
       }
+      .confirmationDialog("Delete this post?", isPresented: $isDeletePostConfirmationPresented,
+        titleVisibility: .visible) {
+        Button("Delete post", role: .destructive) {
+          if let deletePostTarget {
+            Task {
+              if await model.deletePost(deletePostTarget) == false {
+                postActionError = "Could not delete this post. Try again."
+              }
+            }
+          }
+          deletePostTarget = nil
+        }
+        Button("Cancel", role: .cancel) { deletePostTarget = nil }
+      } message: {
+        Text("This post will be removed from Captro.")
+      }
+      .alert("Couldn't complete that action", isPresented: Binding(
+        get: { postActionError != nil }, set: { if !$0 { postActionError = nil } })) {
+        Button("OK", role: .cancel) { postActionError = nil }
+      } message: { Text(postActionError ?? "") }
       .miraBottomSheet(
         isPresented: $isReportSheetPresented,
         preferredHeightFraction: 0.72,
@@ -1634,16 +1670,17 @@ public struct MainFeedView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("home.post.page.\(post.id)")
         }
-        CaptroFeedPaginationFooter(canLoadMore: model.canLoadMore || model.refreshError != nil,
-          isLoading: model.isLoadingMore, error: model.refreshError ?? model.paginationError,
-          needsRefresh: model.refreshError != nil || model.paginationNeedsRefresh,
-          retry: { Task {
-            if model.refreshError != nil { await model.load(forceRefresh: true) }
-            else { await model.retryPagination() }
-          } })
+        CaptroFeedPaginationFooter()
           .task(id: model.posts.last?.id) {
             guard model.canLoadMore, model.paginationError == nil, model.refreshError == nil else { return }
             await model.loadPastNonMediaPage()
+          }
+          .task(id: model.paginationFailures) {
+            guard model.paginationError != nil, model.canLoadMore else { return }
+            let seconds = min(30, 3 * (1 << min(model.paginationFailures - 1, 4)))
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, model.paginationError != nil else { return }
+            await model.retryPagination()
           }
       }
     }
@@ -1856,11 +1893,17 @@ public struct MainFeedView: View {
 }
 
 private struct MainFeedPostOptionsSheet: View {
+  let canDelete: Bool
+  let onDelete: () -> Void
   let onReport: () -> Void
   let onNotInterested: () -> Void
 
   var body: some View {
     MIRAActionModalCard {
+      if canDelete {
+        MIRAActionModalButton(title: "Delete post", systemImage: "trash",
+          isDestructive: true, staggerIndex: 0, action: onDelete)
+      }
       MIRAActionModalButton(
         title: "Report",
         systemImage: "exclamationmark.triangle",

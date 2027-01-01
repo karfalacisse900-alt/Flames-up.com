@@ -57,9 +57,7 @@ final class FeedScrollPerformanceTests: XCTestCase {
   }
 
   private func handlePagination(_ app: XCUIApplication) {
-    let retry = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
-      "home.pagination.retry", "Try again")).firstMatch
-    if retry.exists && retry.isHittable { retry.tap() }
+    // A failed continuation retries quietly; the footer has no user-facing error row.
     let finish = app.buttons["vertical.fixture.finish"]
     if finish.exists && finish.isEnabled {
       finish.coordinate(withNormalizedOffset: .zero)

@@ -3627,7 +3627,7 @@ private struct MIRAAudiusMusicPickerSheet: View {
   }
 }
 
-private struct MIRAAudiusFavoriteBody: Encodable {
+struct MIRAAudiusFavoriteBody: Encodable {
   let id: String
   let trackId: String
   let title: String
@@ -3655,9 +3655,25 @@ private struct MIRAAudiusFavoriteBody: Encodable {
     playCount = track.playCount
     favoriteCount = track.favoriteCount
   }
+
+  init(post: MIRAPost) {
+    let trackId = post.audioTrackId ?? ""
+    id = trackId
+    self.trackId = trackId
+    title = post.audioDisplayTitle ?? "Untitled track"
+    artist = post.audioDisplayArtist ?? "Audius artist"
+    artistId = nil
+    artistHandle = nil
+    artistProfileImage = nil
+    artworkUrl = post.audioArtworkUrl
+    duration = nil
+    genre = nil
+    playCount = nil
+    favoriteCount = nil
+  }
 }
 
-private struct MIRAAudiusFavoriteSaveResponse: Decodable {
+struct MIRAAudiusFavoriteSaveResponse: Decodable {
   let favorite: Bool
   let track: MIRAAudiusTrack?
 }

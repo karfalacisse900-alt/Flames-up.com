@@ -63,25 +63,23 @@ final class VerticalFeedTests: XCTestCase {
     let lowerTrace = lower.descendants(matching: .any)["carousel.diagnostics.home"].firstMatch
     if lowerTrace.exists { attachText(lowerTrace.value as? String ?? "", "lower-carousel-selected-row-trace") }
 
-    // Case B: actual production pagination acceptance, a failed page/retry,
+    // Case B: actual production pagination acceptance, a silent failed page/retry,
     // and an empty final response while the last item is fully on-screen.
     let started = ProcessInfo.processInfo.systemUptime
     let last = app.otherElements["home.post.page.vertical-47"]
     var retried = false
     for _ in 0..<110 {
-      // SwiftUI can propagate the parent pagination identifier to its Button.
-      // Match its unique user-visible label as well as the dedicated identifier.
-      let retry = app.buttons.matching(NSPredicate(format:
-        "identifier == %@ OR label == %@", "home.pagination.retry", "Try again")).firstMatch
-      if retry.exists && retry.isHittable {
+      let requests = fixtureSummary(app.descendants(matching: .any)["vertical.fixture.state"].firstMatch)["requests"] as? [Int] ?? []
+      if requests.filter({ $0 == 36 }).count >= 2 && !retried {
         attach(app, "pagination-failed-preserves-content")
-        retry.tap(); retried = true
+        retried = true
       }
       if last.exists && last.frame.maxY <= app.tabBars.firstMatch.frame.minY - 1,
          app.buttons["vertical.fixture.finish"].isEnabled { break }
       verticalDrag(app, stream: stream, up: true, fast: true)
     }
-    XCTAssertTrue(retried, "The real footer retry must be exercised")
+    XCTAssertTrue(retried, "The failed cursor should retry automatically without showing an error row")
+    XCTAssertFalse(app.staticTexts["Couldn't load more posts. Check your connection and try again."].exists)
     XCTAssertTrue(last.exists && last.isHittable, "Final post is reachable through ordinary vertical gestures")
     XCTAssertTrue(app.buttons["vertical.fixture.finish"].isEnabled, "Last empty response must remain gated")
     guard last.exists, app.buttons["vertical.fixture.finish"].isEnabled else {
