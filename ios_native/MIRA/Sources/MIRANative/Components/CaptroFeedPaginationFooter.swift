@@ -4,7 +4,8 @@ import SwiftUI
 struct CaptroFeedPaginationFooter: View {
   var body: some View {
     Color.clear.frame(maxWidth: .infinity, minHeight: 60)
-      .accessibilityHidden(true)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Feed footer")
       .accessibilityIdentifier("home.pagination")
   }
 }
