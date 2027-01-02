@@ -451,9 +451,9 @@ test('media metadata missing dimensions is not misclassified as a retired text-o
   const result = await h.publish(h.context({ body: upload }));
   assert.equal(result.status, 200);
   assert.equal((await h.feed(h.context())).value[0].images.length, 1);
-  const textOnly = await h.publish(h.context({ body: { content: 'Legacy draft text' } }));
-  assert.equal(textOnly.status, 400);
-  assert.equal(textOnly.value.code, 'POST_MEDIA_REQUIRED');
+  const textOnly = await h.publish(h.context({ body: { content: 'An ordinary thought' } }));
+  assert.equal(textOnly.status, 200);
+  assert.equal((await h.feed(h.context())).value[0].content, 'An ordinary thought');
 });
 
 test('blocked accounts and non-active records remain absent from the authorized Home page', async () => {

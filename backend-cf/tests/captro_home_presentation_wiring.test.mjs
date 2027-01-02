@@ -6,7 +6,7 @@ const source = readFileSync(new URL('../../ios_native/MIRA/Sources/MIRANative/Sc
 test('Home wiring guard catches removal of filtering or a renderer that bypasses it', () => {
   homeMediaPresentation(source);
   for (const broken of [
-    source.replace('posts.filter { $0.hasHomeMedia }', 'posts'),
+    source.replace('posts.filter { $0.isHomePost }', 'posts'),
     source.replace('    model.homePosts', '    model.posts'),
     source.replace('ForEach(displayedPosts,', 'ForEach(model.posts,'),
   ]) {

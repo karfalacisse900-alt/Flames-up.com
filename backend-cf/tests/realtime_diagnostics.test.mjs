@@ -20,15 +20,15 @@ test('voice breadcrumbs accept only bounded stages and counters, never media or 
 const feed = readFileSync(new URL('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroFeedPostView.swift', import.meta.url), 'utf8');
 
 
-test('structured image-free cards remain compact; ordinary text and poll cards are retired', () => {
-  assert.match(feed, /CaptroStructuredFeedCard/);
-  assert.match(feed, /structuredStamp\(maxBodyLines: 3\)\s*\.fixedSize\(horizontal: false, vertical: true\)/);
+test('ordinary text joins Home as a compact footer without a poll or card', () => {
+  assert.match(feed, /if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*homeFooter/);
+  assert.match(feed, /private var homeFooter: some View/);
   assert.doesNotMatch(feed, /pageSize|ScrollView\(\.vertical\)/);
   assert.doesNotMatch(feed, /outlinedStamp: true/);
   const card = feed.split('private struct CaptroStructuredFeedCard')[1].split('private struct CaptroAuthorHeader')[0];
   assert.match(card, /\.lineLimit\(maxBodyLines\)\.truncationMode\(\.tail\)/);
   assert.doesNotMatch(card, /CaptroMeasuredCaption|Text\(content\.type\.rawValue/);
-  assert.match(card, /Rectangle\(\)\.strokeBorder\(MIRATheme.Color.textPrimary/);
+  assert.doesNotMatch(feed.slice(feed.indexOf('private var postContent'), feed.indexOf('private func structuredStamp')), /Rectangle\(\)\.strokeBorder\(MIRATheme.Color.textPrimary/);
   assert.doesNotMatch(feed, /CaptroPostResponseView/);
   assert.doesNotMatch(feed, /canRespond: showsFeedControls/);
   assert.doesNotMatch(card, /if post\.response != nil/);

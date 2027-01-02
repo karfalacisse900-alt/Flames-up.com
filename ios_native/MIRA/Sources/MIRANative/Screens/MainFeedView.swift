@@ -49,7 +49,7 @@ final class MainFeedModel: ObservableObject {
   @Published var posts: [MIRAPost] = [] {
     didSet {
       // Derive once per data mutation, not on every scroll/overlay body update.
-      homePosts = posts.filter { $0.hasHomeMedia }
+      homePosts = posts.filter { $0.isHomePost }
       homePostIDs = homePosts.map(\.id)
     }
   }
@@ -332,7 +332,7 @@ final class MainFeedModel: ObservableObject {
     guard let index = posts.firstIndex(where: { $0.id == post.id }) else { return }
     let ratioTriggerIndex = max(0, Int((Double(max(posts.count - 1, 0)) * paginationTriggerRatio).rounded(.down)))
     let isNearEnd = posts.suffix(paginationTriggerWindow).contains(where: { $0.id == post.id })
-    let isLastVisible = posts.last(where: { $0.hasHomeMedia })?.id == post.id
+    let isLastVisible = posts.last(where: { $0.isHomePost })?.id == post.id
     guard index >= ratioTriggerIndex || isNearEnd || isLastVisible else { return }
     await loadNextPage(reason: "pager")
   }
@@ -414,7 +414,7 @@ final class MainFeedModel: ObservableObject {
             receipt.accountScope == MIRALocalJSONCache.currentScopeIdentifier else { return }
       // The scoped API is the authority for privacy, moderation and rank/scope
       // eligibility. A successful POST alone never bypasses those rules.
-      let eligible = fresh.first { $0.id == receipt.post.id && $0.hasHomeMedia }
+      let eligible = fresh.first { $0.id == receipt.post.id && $0.isHomePost }
       eligiblePublishedPost = eligible?.bindingWritingIdentities()
       publicationNotice = CaptroPublicationNotice(receipt: receipt,
         state: eligible == nil ? .outsideFeed : .available)
@@ -1662,7 +1662,7 @@ public struct MainFeedView: View {
     CaptroCarouselTraceRecorder.shared.noteFeedEvaluation()
 #endif
     return ScrollView(.vertical) {
-      LazyVStack(spacing: 12) {
+      LazyVStack(spacing: 0) {
         ForEach(displayedPosts, id: \.id) { post in
           feedPage(post: post, width: width, isCurrent: post.id == selectedPostID)
             .background(CaptroFeedViewportMarker(owner: viewport, postID: post.id, feed: MainFeedSection.forYou.rawValue).allowsHitTesting(false))

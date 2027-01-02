@@ -44,16 +44,16 @@ test('legacy text has no Home card or empty Profile tile; stored records remain 
 test('media-first composer, Details chrome, and lower Favorites placement do not reintroduce voice or feed scrolling', () => {
   const composer = read('Screens/NotificationLibrarySearchCreateViews.swift');
   assert.match(composer, /mediaTool\("Gallery"/);
-  assert.match(composer, /return !mediaItems.isEmpty \|\| draft.structured/);
+  assert.match(composer, /return !mediaItems.isEmpty \|\| draft.structured \|\| draft.hasWriting/);
   assert.doesNotMatch(composer, /Record voice attachment|CaptroVoiceRecorder/);
   const detail = read('Screens/PostDetailNativeView.swift');
   assert.doesNotMatch(detail, /reactionRow|reactionLabel|Record voice reply/);
   assert.match(detail, /private var commentsSection/);
   const feed = read('Screens/MainFeedView.swift');
   assert.match(feed, /CaptroFeedPaginationFooter\(/);
-  assert.match(read('Components/CaptroFeedPaginationFooter.swift'), /home.pagination.retry/);
+  assert.match(read('Components/CaptroFeedPaginationFooter.swift'), /home.pagination/);
   assert.doesNotMatch(feed, /ignoresSafeArea\(\.container, edges: \.bottom\)/);
-  favoritePlacement(read('Screens/CaptroFeedMediaPager.swift'));
+  favoritePlacement(read('Screens/CaptroFeedPostView.swift'));
   const root = read('App/MIRANativeRootView.swift');
   assert.match(root, /configureWithOpaqueBackground/);
   // Home / Notes / Me use the shared surface; Capture is no longer a root tab.

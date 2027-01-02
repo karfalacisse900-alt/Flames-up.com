@@ -13,6 +13,7 @@ struct CaptroMediaPager: View {
   let showsCoverMediaOnly: Bool
   var frameSize: CGSize? = nil
   @Binding var stampReading: CaptroFeedStampReadingState
+  @Binding var showsSound: Bool
 
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   private var reduceMotion: Bool {
@@ -31,7 +32,6 @@ struct CaptroMediaPager: View {
   @State private var decodedSlides: Set<String> = []
   @State private var automaticPageTurns = 0
   @State private var dueSlide: String?
-  @State private var showsSound = false
   @State private var previews: [String: UIImage] = [:]
   @State private var interacting = false
   @State private var isHoldingStamp = false
@@ -239,15 +239,6 @@ struct CaptroMediaPager: View {
           .frame(maxHeight: .infinity, alignment: .bottom)
           .allowsHitTesting(false)
         }
-        if !showsCoverMediaOnly {
-          CaptroFavoriteButton(post: post, api: api)
-            .padding(.trailing, 14)
-            // Playback controls now have their own upper-left area on every video.
-            .padding(.bottom, dynamicTypeSize.isAccessibilitySize ? 0 : 38)
-            .padding(.top, dynamicTypeSize.isAccessibilitySize ? 68 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity,
-              alignment: dynamicTypeSize.isAccessibilitySize ? .topTrailing : .bottomTrailing)
-        }
       }
       .frame(width: proxy.size.width, height: proxy.size.height)
     }
@@ -322,15 +313,6 @@ struct CaptroMediaPager: View {
     )
     .contentShape(Rectangle())
     .onTapGesture(perform: handleMediaTap)
-    // Keep the caption inside the native horizontal ScrollView's hit region.
-    // Its buttons cancel on pan without stealing the swipe or the media tap.
-    .overlay(alignment: .bottomLeading) {
-      if let stamp, stamp.placement == .overlay, index == 0 || post.hasAudio {
-        feedStamp(stamp)
-          .padding(.leading, stamp.inset)
-          .padding(.bottom, stamp.clearance)
-      }
-    }
 #if DEBUG
     .background {
       if CaptroCarouselTraceRecorder.isEnabled {

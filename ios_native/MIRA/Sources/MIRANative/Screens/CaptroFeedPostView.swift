@@ -60,6 +60,7 @@ struct CaptroFeedPostView: View {
 
   @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var showsSound = false
 
   var body: some View {
 #if CAPTRO_PERFORMANCE_REVIEW
@@ -74,17 +75,60 @@ struct CaptroFeedPostView: View {
     VStack(alignment: .leading, spacing: 0) {
       if !post.feedMediaURLs.isEmpty {
         mediaPager
-      } else if !post.isLegacyOrdinaryTextPost {
-        structuredStamp(maxBodyLines: 3)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: max(0, feedWidth - 32), alignment: .leading)
-        .padding(.horizontal, MIRATheme.Layout.contentInset)
-        .padding(.vertical, 12)
       }
-
-
+      homeFooter
     }
     .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+
+  private var homeFooter: some View {
+    HStack(alignment: .top, spacing: 10) {
+      RemoteAvatar(url: post.userProfileImage, size: 32)
+        .accessibilityHidden(true)
+      Button(action: onOpenPost) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("@" + post.authorDisplayName)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+          if let caption = homeCaption {
+            Text(caption)
+              .font(.subheadline)
+              .lineLimit(post.feedMediaURLs.isEmpty ? 5 : 3)
+              .multilineTextAlignment(.leading)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      if post.hasAudio, let title = post.audioDisplayTitle {
+        Button {
+          CaptroStampMusicPlayback.stopActive()
+          showsSound = true
+        } label: {
+          Label(title, systemImage: "opticaldisc")
+            .font(.caption)
+            .lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: min(110, feedWidth * 0.23))
+        .accessibilityLabel("Sound: \(title)")
+      }
+      CaptroFavoriteButton(post: post, api: api)
+    }
+    .foregroundStyle(MIRATheme.Color.textPrimary)
+    .padding(.leading, 14)
+    .padding(.trailing, 6)
+    .padding(.vertical, 10)
+    .frame(width: feedWidth, alignment: .leading)
+    .overlay(alignment: .bottom) {
+      Rectangle().fill(MIRATheme.Color.hairline).frame(height: 0.5)
+    }
+  }
+
+  private var homeCaption: String? {
+    if let caption = post.captroFeedCaptionText { return caption }
+    return post.captroCleanTitle
   }
 
   private func structuredStamp(maxBodyLines: Int) -> some View {
@@ -104,7 +148,8 @@ struct CaptroFeedPostView: View {
       onSave: onSave,
       showsCoverMediaOnly: false,
       frameSize: mediaSize,
-      stampReading: $rowState.stampReading
+      stampReading: $rowState.stampReading,
+      showsSound: $showsSound
     )
 
     pager.frame(width: mediaSize.width, height: mediaSize.height)

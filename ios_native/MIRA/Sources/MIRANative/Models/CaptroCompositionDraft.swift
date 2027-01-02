@@ -101,7 +101,7 @@ struct CaptroCompositionDraft {
   var hasWriting: Bool { !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   // Prospective rule only: legacy drafts retain their original writing and data.
   var mediaRequirementMessage: String? {
-    !structured && mediaItems.isEmpty ? "Add a photo or video to publish." : nil
+    !structured && mediaItems.isEmpty && !hasWriting ? "Add writing, a photo or a video to publish." : nil
   }
   var bodyCharacterLimit: Int { !structured && !mediaItems.isEmpty ? 220 : 500 }
   var titleValidationMessage: String? {

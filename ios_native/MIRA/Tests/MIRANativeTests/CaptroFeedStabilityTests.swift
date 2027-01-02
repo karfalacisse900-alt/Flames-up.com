@@ -44,11 +44,11 @@ final class CaptroFeedStabilityTests: XCTestCase {
     let text = try JSONDecoder().decode(MIRAPost.self, from: Data(#"{"id":"text","caption":"A legacy record"}"#.utf8))
     let first = try post("first"), second = try post("second")
     model.posts = [text, first, second]
-    XCTAssertEqual(model.homePostIDs, ["first", "second"])
+    XCTAssertEqual(model.homePostIDs, ["text", "first", "second"])
     XCTAssertEqual(model.homePosts.map(\.id), model.homePostIDs)
     XCTAssertEqual(model.posts.count, 3)
     model.posts.removeAll { $0.id == "first" }
-    XCTAssertEqual(model.homePostIDs, ["second"])
+    XCTAssertEqual(model.homePostIDs, ["text", "second"])
     model.posts[0] = try post("text")
     XCTAssertEqual(model.homePostIDs, ["text", "second"], "Replacing a legacy record with real media updates presentation")
     model.resetForAccountChange()
@@ -63,9 +63,11 @@ final class CaptroFeedStabilityTests: XCTestCase {
       }
       let text = try decode([])
       XCTAssertFalse(text.hasHomeMedia, type)
+      XCTAssertEqual(text.isHomePost, ordinary.contains(type), "Only ordinary writing joins the Home feed")
       XCTAssertFalse(try decode(["  "]).hasHomeMedia, type)
       let photo = try decode(["https://example.invalid/unavailable.jpg"])
       XCTAssertEqual(photo.hasHomeMedia, ordinary.contains(type), type)
+      XCTAssertEqual(photo.isHomePost, ordinary.contains(type), type)
       XCTAssertEqual(photo.caption, text.caption)
       XCTAssertEqual(try decode(["https://example.invalid/movie.mp4"]).hasHomeMedia, ordinary.contains(type), type)
     }

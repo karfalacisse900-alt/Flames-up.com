@@ -39,16 +39,18 @@ final class CaptroCompositionTests: XCTestCase {
     MIRAPickedMedia(data: Data([1]), kind: .image, fileName: name, mimeType: "image/jpeg")
   }
 
-  func testOrdinaryPublishingRequiresMediaWithoutDestroyingLegacyDrafts() {
+  func testOrdinaryWritingPublishesWithoutMediaAndPreservesLegacyDrafts() {
     var draft = CaptroCompositionDraft()
     draft.bodyText = "Keep this saved text."
     draft.postResponse = CaptroPostResponseDraft(type: "poll", options: ["Yes", "No"])
-    XCTAssertEqual(draft.mediaRequirementMessage, "Add a photo or video to publish.")
+    XCTAssertNil(draft.mediaRequirementMessage)
     draft.mediaItems = [MIRAPickedMedia(data: Data([1]), kind: .image, fileName: "photo.jpg", mimeType: "image/jpeg")]
     XCTAssertNil(draft.mediaRequirementMessage)
     XCTAssertEqual(draft.bodyText, "Keep this saved text.")
     XCTAssertEqual(draft.postResponse?.options, ["Yes", "No"], "Retain old draft data, not new poll UI")
     draft.mediaItems = []
+    draft.bodyText = ""
+    XCTAssertEqual(draft.mediaRequirementMessage, "Add writing, a photo or a video to publish.")
     draft.selectedStampKind = .club
     XCTAssertNil(draft.mediaRequirementMessage, "Do not remove legitimate image-free structured creation")
   }

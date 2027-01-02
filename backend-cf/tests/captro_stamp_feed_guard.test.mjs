@@ -33,13 +33,14 @@ test('guest Home reads only the public feed and keeps an isolated cache', () => 
   assert.match(mainFeed, /canFollowAuthor: !isGuest/);
 });
 
-test('Home post anatomy ends at the photograph and Captro stamp', () => {
+test('Home post uses the media pager and a separate compact footer', () => {
   assert.match(postView, /CaptroMediaPager\(/);
-  assert.match(postView, /CaptroStructuredFeedCard\(post: post/);
+  assert.match(postView, /homeFooter/);
+  assert.match(postView, /RemoteAvatar\(url: post\.userProfileImage, size: 32\)/);
+  assert.match(postView, /CaptroFavoriteButton\(post: post, api: api\)/);
   assert.doesNotMatch(postView, /CaptroExpandableCaption/);
   assert.doesNotMatch(postView, /CaptroLocationRow/);
-  assert.match(mediaPager, /CaptroFeedMediaStamp\(stamp: stamp, avatarURL: post\.userProfileImage/);
-  assert.match(mediaStamp, /mediaWidth \* \(accessibility \? 0\.90 : 0\.70\)/);
+  assert.doesNotMatch(mediaPager.slice(mediaPager.indexOf('private func mediaView'), mediaPager.indexOf('#if DEBUG', mediaPager.indexOf('private func mediaView'))), /feedStamp\(stamp\)/);
   assert.doesNotMatch(mediaPager, /CaptroPostStamp\(/);
   assert.doesNotMatch(mediaPager, /CaptroGuideOverlay|CaptroCapturedStamp/);
 });
@@ -66,10 +67,7 @@ test('Home filters media presentation while retaining stored structured posts an
   assert.match(mainFeed, /page = try await fetchFeedPage\(skip: skip, continuing: true\)/);
   assert.match(mainFeed, /let loaded = page\.posts/);
   assert.match(mainFeed, /ForEach\(displayedPosts, id: \\.id\)/);
-  assert.match(
-    postView,
-    /if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager[\s\S]*?\} else if !post\.isLegacyOrdinaryTextPost \{[\s\S]*?structuredStamp\(maxBodyLines: 3\)/,
-  );
+  assert.match(postView, /if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*homeFooter/);
 
   const readStart = worker.indexOf('async function supabaseReadVisiblePosts');
   const readEnd = worker.indexOf('function postgrestInFilter', readStart);
@@ -131,12 +129,9 @@ test('Home keeps cover writing while details omit it and duplicate captions', ()
   assert.match(momentDetail, /!post\.repeatsCoverWriting\(title\)/);
   assert.match(detail, /if !post\.detailCaption\.isEmpty \{\s*Text\(post\.detailCaption\)/);
   assert.doesNotMatch(commerce, /CaptroEditorialOverlayCard\(/);
-  const textOnly = postView.slice(postView.indexOf('if !post.feedMediaURLs.isEmpty'), postView.indexOf('private func structuredStamp'));
-  assert.match(textOnly, /structuredStamp\(maxBodyLines: 3\)/);
-  assert.match(postView, /let content = post\.captroMediaFeedCardContent/);
-  const homeTextCard = postView.slice(postView.indexOf('private struct CaptroStructuredFeedCard'), postView.indexOf('private struct CaptroAuthorHeader'));
-  assert.doesNotMatch(homeTextCard, /Text\(content\.type\.rawValue|CaptroMeasuredCaption/);
-  assert.doesNotMatch(textOnly, /Text\(caption\)/);
+  assert.match(postView, /private var homeCaption: String\?/);
+  assert.match(postView, /if let caption = homeCaption \{\s*Text\(caption\)/);
+  assert.match(postView, /if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*homeFooter/);
   assert.doesNotMatch(adapter, /captroTextOnlyCardContent/);
 });
 
@@ -181,13 +176,13 @@ test('Home post is a full-width feed section without an outer card', () => {
   assert.doesNotMatch(mainFeed, /\.scrollPosition\(id: \$selectedPostID/);
   assert.match(mainFeed, /CaptroFeedViewportMarker/);
   assert.match(postView, /showsCoverMediaOnly: false/);
-  assert.match(mainFeed, /LazyVStack\(spacing: 12\)/);
+  assert.match(mainFeed, /LazyVStack\(spacing: 0\)/);
   assert.match(mainFeed, /contentMargins\(\.bottom, 12, for: \.scrollContent\)/);
   assert.doesNotMatch(mainFeed, /ignoresSafeArea\(\.container, edges: \.bottom\)/);
 });
 
 test('Home and Details share a stable crop transform; fullscreen preserves originals', () => {
-  assert.match(mediaPager, /post\.feedFrameHeightToWidthRatio/);
+  assert.match(mediaPager, /post\.homeMediaSize\(at: selectedMediaIndex, width: 1\)\.height/);
   assert.doesNotMatch(mediaPager, /measuredCoverHeightToWidthRatio|onMeasuredRatio:/);
   assert.match(mediaPager, /\.aspectRatio\(CGSize\(width: 1, height: mediaHeightToWidthRatio\), contentMode: \.fit\)/);
   assert.doesNotMatch(mediaPager, /CaptroNaturalMediaLayout/);
@@ -199,7 +194,7 @@ test('Home and Details share a stable crop transform; fullscreen preserves origi
   assert.match(mediaPager, /CaptroPostMediaView\(url: url, geometry: post\.homeMediaGeometry\(at: index\)/);
   const sharedMedia = readIOS('Components/CaptroPostMediaView.swift');
   assert.match(sharedMedia, /geometry\.sourceRect\(in: viewport\)/);
-  assert.match(sharedMedia, /contentMode: \.fill/);
+  assert.match(sharedMedia, /contentMode: geometry\.version == 2 && !isVideo \? \.fit : \.fill/);
   assert.match(sharedMedia, /\.offset\(x: source\.minX, y: source\.minY\)/);
   const details = readIOS('Screens/PostDetailNativeView.swift');
   assert.match(details, /CaptroPostMediaView\(url: url, geometry: mediaSnapshot\.geometry\(post: post, index: index\)/);
@@ -207,11 +202,11 @@ test('Home and Details share a stable crop transform; fullscreen preserves origi
   assert.match(readIOS('Screens/CaptroFullscreenMediaViewer.swift'), /contentMode: \.fit/);
   assert.doesNotMatch(mediaPager, /min\(max\(ratio/);
   const mediaBranchStart = postView.indexOf('if !post.feedMediaURLs.isEmpty');
-  const mediaBranchEnd = postView.indexOf('} else if !post.isLegacyOrdinaryTextPost', mediaBranchStart);
+  const mediaBranchEnd = postView.indexOf('homeFooter', mediaBranchStart);
   const mediaBranch = postView.slice(mediaBranchStart, mediaBranchEnd);
   assert.ok(mediaBranchStart >= 0 && mediaBranchEnd > mediaBranchStart);
   assert.match(mediaBranch, /mediaPager/);
-  assert.match(postView, /pager\s*\.frame\(width: mediaSize\.width\)/);
+  assert.match(postView, /pager\.frame\(width: mediaSize\.width, height: mediaSize\.height\)/);
   assert.match(mediaPager, /mediaLayers\(stamp: stamp\)\.frame\(width: frameSize\.width, height: frameSize\.height\)/);
   assert.doesNotMatch(mediaBranch, /\.padding\(\.horizontal|mediaHorizontalMargin|RoundedRectangle|cornerRadius/);
 
@@ -261,9 +256,9 @@ test('Home and Details share a stable crop transform; fullscreen preserves origi
 
 test('media canvas keeps the first slide frame stable and fits extreme height without a More row', () => {
   const sizing = postView.slice(postView.indexOf('private var mediaSize:'), postView.indexOf('private struct CaptroStructuredFeedCard'));
-  assert.match(sizing, /post\.feedFrameHeightToWidthRatio/);
+  assert.match(sizing, /post\.homeMediaSize\(at: selectedMediaIndex\.wrappedValue, width: feedWidth\)/);
   assert.doesNotMatch(sizing, /ratios\[selectedMediaIndex\]/);
-  assert.match(sizing, /height: feedWidth \* \(frameRatio \?\? post\.feedFrameHeightToWidthRatio\)/);
+  assert.match(sizing, /post\.homeMediaSize\(at: selectedMediaIndex\.wrappedValue, width: feedWidth\)/);
   assert.doesNotMatch(sizing, /UIScreen\.main\.bounds\.height/);
   assert.doesNotMatch(postView, /showsMoreButton|Button\("More"|fixedVerticalContent/);
   assert.doesNotMatch(sizing, /availableMediaHeight\s*\/|min\(pageSize\.width/);
@@ -309,7 +304,7 @@ test('holding the Home stamp temporarily reveals the unobstructed photo', () => 
   );
   const visibleStamp = mediaPager.slice(mediaPager.indexOf('private func feedStamp('), mediaPager.indexOf('private var stampPeekAnimation'));
   assert.match(visibleStamp, /CaptroStampPeekGesture\(isHolding: \$isHoldingStamp\)/);
-  assert.match(mediaPager, /if let stamp, stamp\.placement == \.overlay[\s\S]*?feedStamp\(stamp\)/);
+  assert.doesNotMatch(mediaPager.slice(mediaPager.indexOf('private func mediaView'), mediaPager.indexOf('#if DEBUG', mediaPager.indexOf('private func mediaView'))), /feedStamp\(stamp\)/);
   assert.doesNotMatch(
     mediaPager,
     /\.frame\(width: proxy\.size\.width, height: proxy\.size\.height\)\s*\.simultaneousGesture\(stampPeekGesture\)/,
@@ -323,9 +318,10 @@ test('holding the Home stamp temporarily reveals the unobstructed photo', () => 
   assert.doesNotMatch(mediaPager, /if !isHoldingStamp \{[\s\S]*CaptroPostStamp/);
 });
 
-test('Home embeds the overlay in the first carousel page and keeps sound on later slides', () => {
+test('Home keeps the footer outside carousel pages and sound available on later slides', () => {
   assert.match(mediaPager, /ScrollView\(\.horizontal\)[\s\S]*?mediaView\(url: slide\.url, index: slide\.index, stamp: stamp\)/);
-  assert.match(mediaPager, /if let stamp, stamp\.placement == \.overlay, index == 0 \|\| post\.hasAudio/);
+  assert.match(postView, /homeFooter/);
+  assert.match(postView, /showsSound: \$showsSound/);
   assert.match(mediaPager, /let stamp = stampLayout\(in: frameSize\)/);
   assert.doesNotMatch(mediaStamp, /DragGesture|highPriorityGesture/);
 });

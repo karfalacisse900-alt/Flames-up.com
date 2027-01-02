@@ -232,6 +232,14 @@ public struct MIRAPost: Codable, Identifiable, Hashable {
     !isActivityListing && !["note", "text"].contains((postType ?? "").lowercased()) && !feedMediaURLs.isEmpty
   }
 
+  /// Ordinary writing belongs in Home even when it has no attachment. Notes
+  /// and activity records keep their own discovery surfaces.
+  public var isHomePost: Bool {
+    guard !isActivityListing, !["note", "text"].contains((postType ?? "").lowercased()) else { return false }
+    return hasHomeMedia || !((caption?.isEmpty == false ? caption : content) ?? title ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
   public var feedMediaURLs: [String] {
     let optimized = feedMediaUrls?.values ?? []
     let originals = mediaURLs

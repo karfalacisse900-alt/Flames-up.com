@@ -1870,7 +1870,7 @@ public struct CreatePostNativeView: View {
       if isEventStamp && eventDraft.meetupValidationError != nil { return false }
       if commerceDraft.enabled && commerceDraft.validationError != nil { return false }
     }
-    return !mediaItems.isEmpty || draft.structured
+    return !mediaItems.isEmpty || draft.structured || draft.hasWriting
   }
 
   private var resolvedPublishTitle: String {
