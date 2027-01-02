@@ -60,9 +60,12 @@ export async function checkDemo(request, versionID) {
     if(current.id!==detail.id || !current.attributes.demoAccountRequired) throw Error('Review login requirements changed.');
     const notes=current.attributes.notes || '';
     const updatedNotes=notes
-      .replaceAll('submitted build is 1009.1','submitted build is 1018.1')
+      .replaceAll('submitted build is 1009.1','submitted build is 1028.1')
+      .replaceAll('submitted build is 1018.1','submitted build is 1028.1')
       .replace('Build 1009.1 also allows multiple photos per Home or Story camera session, keeps Story video captions visible, and updates Notifications and the Notes header.',
-        'Build 1018.1 shows full-width Home and detail photos at their source proportions, adds owner deletion for Home posts, Music Favorites in the Sound sheet, and a quiet paging footer. It also retains multiple-photo capture, Story caption visibility, and the Notifications and Notes header updates.');
+        'Build 1028.1 keeps full-width Home photos at their source proportions, collapses the Stories row while scrolling down, and refines music, save, and post spacing. It retains multiple-photo capture, Story caption visibility, and the Notifications and Notes header updates.')
+      .replace('Build 1018.1 shows full-width Home and detail photos at their source proportions, adds owner deletion for Home posts, Music Favorites in the Sound sheet, and a quiet paging footer. It also retains multiple-photo capture, Story caption visibility, and the Notifications and Notes header updates.',
+        'Build 1028.1 keeps full-width Home photos at their source proportions, collapses the Stories row while scrolling down, and refines music, save, and post spacing. It retains multiple-photo capture, Story caption visibility, and the Notifications and Notes header updates.');
     if (matches && notes===updatedNotes) return;
     const attributes={};
     if (!matches) Object.assign(attributes,{demoAccountRequired:true,demoAccountName:email,demoAccountPassword:password});

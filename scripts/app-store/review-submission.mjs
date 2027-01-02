@@ -12,7 +12,7 @@ const versionString = '1.0.1';
 const previousBuild = '1009.1';
 // Approval to replace a queued submission is specific to this pair of builds and review.
 const replacement = {
-  from: '1009.1', to: '1018.1',
+  from: '1009.1', to: '1028.1',
   reviewID: '71897c88-408d-40b5-8879-173b706e87ff',
   itemID: 'NzE4OTdjODgtNDA4ZC00MGI1LTg4NzktMTczYjcwNmU4N2ZmfDZ8ODk2ODMyOTc4',
 };
