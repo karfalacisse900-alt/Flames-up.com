@@ -564,9 +564,36 @@ public final class MIRAMediaUploadService {
           break
         }
       }
+      if renderedData == nil,
+         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+         let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+         let height = properties[kCGImagePropertyPixelHeight] as? NSNumber {
+        let longest = max(width.intValue, height.intValue)
+        for maxSide in [4096, 3072, 2048] where maxSide < longest {
+          guard !Task.isCancelled else { return nil }
+          let candidate: Data? = autoreleasepool {
+            let thumbnailOptions: [CFString: Any] = [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: maxSide,
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else { return nil }
+            let output = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(destination, image,
+              [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else { return nil }
+            return output as Data
+          }
+          if let candidate, candidate.count <= 9_500_000 {
+            renderedData = candidate
+            break
+          }
+        }
+      }
       #if DEBUG
       if let renderedData {
-        print("CaptroCameraQuality image_preparation original_bytes=\(data.count) upload_bytes=\(renderedData.count) mode=preserve_dimensions")
+        print("CaptroCameraQuality image_preparation original_bytes=\(data.count) upload_bytes=\(renderedData.count) mode=preserve_aspect")
       }
       #endif
       return renderedData

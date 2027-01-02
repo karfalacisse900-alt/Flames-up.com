@@ -90,12 +90,11 @@ extension MIRAPost {
   }
 
   func homeMediaGeometry(at index: Int) -> CaptroPostMediaGeometry {
-    let cover = mediaGeometry(at: 0)
-    return (index == 0 ? cover : mediaGeometry(at: index)).homeFrame(albumRatio: cover.displayAspectRatio)
+    mediaGeometry(at: index)
   }
 
-  /// All carousel slides share the selected post format; each retains its own
-  /// source geometry and focal position. Details uses this same contract.
+  /// Every slide uses its own saved crop or full source dimensions. Details
+  /// uses this same contract, so changing slides never borrows the cover frame.
   public func mediaGeometry(at index: Int) -> CaptroPostMediaGeometry {
     let dimensions = mediaDimensions?.values ?? []
     let dimension = dimensions.indices.contains(index) ? dimensions[index] : nil
@@ -117,11 +116,11 @@ extension MIRAPost {
     if let saved = dimension?.framing, saved.isValid,
        saved.mediaId == nil || (mediaURLs.indices.contains(index) && saved.mediaId == Self.mediaIdentity(mediaURLs[index])) {
       result = saved
-      if saved.version == 1 { result.displayAspectRatio = display }
     }
-    if dimension?.framing == nil, writing == nil, let dimension,
+    if dimension?.framing == nil, let dimension,
        dimension.originalWidth != nil || dimension.width != nil || dimension.originalAspectRatio != nil,
-       (dimension.mediaType ?? dimension.type ?? "").lowercased() == "image" {
+       !homeSlideIsVideo(at: index),
+       [nil, "preserve_aspect"].contains(dimension.cropMode) {
       return .photo(sourceAspectRatio: source)
     }
     return result
@@ -133,21 +132,17 @@ extension MIRAPost {
 /// URLs may rotate their signatures; ownership is always the stable media ID.
 struct CaptroPostMediaSnapshot {
   private let frames: [String: CaptroPostMediaGeometry]
-  private let displayRatio: Double
 
   init(post: MIRAPost) {
     let urls = post.mediaURLs.isEmpty ? post.feedMediaURLs : post.mediaURLs
-    displayRatio = post.mediaGeometry(at: 0).displayAspectRatio
     frames = Dictionary(urls.enumerated().map {
-      (MIRAPost.mediaIdentity($0.element), post.mediaGeometry(at: $0.offset))
+      (MIRAPost.mediaIdentity($0.element), post.homeMediaGeometry(at: $0.offset))
     }, uniquingKeysWith: { first, _ in first })
   }
 
   func geometry(post: MIRAPost, index: Int) -> CaptroPostMediaGeometry {
     let urls = post.mediaURLs.isEmpty ? post.feedMediaURLs : post.mediaURLs
     if urls.indices.contains(index), let saved = frames[MIRAPost.mediaIdentity(urls[index])] { return saved }
-    var geometry = post.mediaGeometry(at: index)
-    if !frames.isEmpty && geometry.version == 1 { geometry.displayAspectRatio = displayRatio }
-    return geometry
+    return post.homeMediaGeometry(at: index)
   }
 }

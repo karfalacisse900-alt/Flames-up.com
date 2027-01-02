@@ -8,6 +8,7 @@ import UIKit
 final class CaptroFeedRowState: ObservableObject {
   @Published private(set) var selectedMediaID: String?
   @Published var stampReading = CaptroFeedStampReadingState()
+  @Published var captionExpanded = false
 
   func select(_ mediaID: String?) {
     guard selectedMediaID != mediaID else { return }
@@ -73,34 +74,31 @@ struct CaptroFeedPostView: View {
 
   private var postContent: some View {
     VStack(alignment: .leading, spacing: 0) {
+      homeHeader
       if !post.feedMediaURLs.isEmpty {
         mediaPager
       }
-      homeFooter
+      if let caption = homeCaption {
+        homeCaptionView(caption)
+      }
+      Rectangle().fill(MIRATheme.Color.hairline).frame(height: 0.5)
     }
     .frame(maxWidth: .infinity, alignment: .topLeading)
   }
 
-  private var homeFooter: some View {
-    HStack(alignment: .top, spacing: 10) {
+  private var homeHeader: some View {
+    HStack(spacing: 8) {
       RemoteAvatar(url: post.userProfileImage, size: 32)
         .accessibilityHidden(true)
       Button(action: onOpenPost) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("@" + post.authorDisplayName)
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-          if let caption = homeCaption {
-            Text(caption)
-              .font(.subheadline)
-              .lineLimit(post.feedMediaURLs.isEmpty ? 5 : 3)
-              .multilineTextAlignment(.leading)
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        Text("@" + post.authorDisplayName)
+          .font(.subheadline.weight(.semibold))
+          .lineLimit(1)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .layoutPriority(1)
       if post.hasAudio, let title = post.audioDisplayTitle {
         Button {
           CaptroStampMusicPlayback.stopActive()
@@ -111,25 +109,53 @@ struct CaptroFeedPostView: View {
             .lineLimit(1)
         }
         .buttonStyle(.plain)
-        .frame(maxWidth: min(110, feedWidth * 0.23))
+        .frame(maxWidth: min(130, feedWidth * 0.31))
         .frame(minHeight: 44)
         .accessibilityLabel("Sound: \(title)")
       }
       CaptroFavoriteButton(post: post, api: api)
     }
     .foregroundStyle(MIRATheme.Color.textPrimary)
-    .padding(.leading, 14)
-    .padding(.trailing, 6)
-    .padding(.vertical, 10)
+    .padding(.leading, 12)
+    .padding(.trailing, 4)
+    .frame(height: 52)
     .frame(width: feedWidth, alignment: .leading)
-    .overlay(alignment: .bottom) {
-      Rectangle().fill(MIRATheme.Color.hairline).frame(height: 0.5)
+  }
+
+  private func homeCaptionView(_ caption: String) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(caption)
+        .font(.subheadline)
+        .lineLimit(rowState.captionExpanded ? nil : 3)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      if !rowState.captionExpanded && captionNeedsExpansion(caption) {
+        Button("more") { rowState.captionExpanded = true }
+          .font(.subheadline)
+          .foregroundStyle(MIRATheme.Color.textSecondary)
+          .frame(minHeight: 30, alignment: .leading)
+          .accessibilityLabel("Show full caption")
+      }
     }
+    .foregroundStyle(MIRATheme.Color.textPrimary)
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .frame(width: feedWidth, alignment: .leading)
+  }
+
+  private func captionNeedsExpansion(_ caption: String) -> Bool {
+    let font = UIFont.preferredFont(forTextStyle: .subheadline)
+    let height = (caption as NSString).boundingRect(
+      with: CGSize(width: max(1, feedWidth - 24), height: .greatestFiniteMagnitude),
+      options: [.usesLineFragmentOrigin, .usesFontLeading],
+      attributes: [.font: font], context: nil).height
+    return height > font.lineHeight * 3 + 1
   }
 
   private var homeCaption: String? {
     if let caption = post.captroFeedCaptionText { return caption }
-    return post.captroCleanTitle
+    guard let title = post.captroCleanTitle, !post.repeatsCoverWriting(title) else { return nil }
+    return title
   }
 
   private func structuredStamp(maxBodyLines: Int) -> some View {

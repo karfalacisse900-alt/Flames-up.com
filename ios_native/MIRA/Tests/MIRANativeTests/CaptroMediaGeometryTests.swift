@@ -140,25 +140,23 @@ final class CaptroMediaGeometryTests: XCTestCase {
     XCTAssertEqual(post.feedFrameHeightToWidthRatio, 1.25)
   }
 
-  func testHomeMapsLegacyOriginalPhotoToCompactAlbumWithoutChangingStoredCrop() throws {
+  func testHomeUsesEachSlideWithoutChangingStoredCrop() throws {
     let post = try JSONDecoder().decode(MIRAPost.self, from: Data("""
       {"id":"old","images":["https://example.com/photo.jpg","https://example.com/clip.mp4"],"mediaDimensions":[
         {"width":1080,"height":1920,"framing":{"version":2,"sourceAspectRatio":0.5625,"displayAspectRatio":0.5625,"cropX":0.5,"cropY":0.98}},
         {"width":1920,"height":1080,"framing":{"version":1,"sourceAspectRatio":1.7777778,"displayAspectRatio":1,"cropX":0.03,"cropY":0.5}}]}
       """.utf8))
-    for index in 0..<2 {
-      let frame = post.homeMediaGeometry(at: index)
-      XCTAssertEqual(frame.displayAspectRatio, 0.8)
-      XCTAssertEqual(frame.size(width: 400).height, 500)
-    }
     let photo = post.homeMediaGeometry(at: 0)
-    let photoViewport = photo.viewport(in: photo.size(width: 400), isVideo: false)
+    let photoSize = post.homeMediaSize(at: 0, width: 400)
+    let photoViewport = photo.viewport(in: photoSize, isVideo: false)
     XCTAssertEqual(photo.version, 2)
-    XCTAssertEqual(photoViewport.width, 281.25, accuracy: 0.01)
-    XCTAssertEqual(photoViewport.height, 500)
+    XCTAssertEqual(photoViewport.width, 400, accuracy: 0.01)
+    XCTAssertEqual(photoViewport.height, 400 / 0.5625, accuracy: 0.01)
     XCTAssertEqual(photo.sourceRect(in: photoViewport), CGRect(origin: .zero, size: photoViewport))
     let video = post.homeMediaGeometry(at: 1)
-    let videoSize = video.size(width: 400)
+    let videoSize = post.homeMediaSize(at: 1, width: 400)
+    XCTAssertEqual(video.displayAspectRatio, 1)
+    XCTAssertEqual(videoSize.height, 400)
     XCTAssertEqual(video.viewport(in: videoSize, isVideo: true), videoSize)
     XCTAssertTrue(video.sourceRect(in: videoSize).contains(CGRect(origin: .zero, size: videoSize)))
     XCTAssertEqual(post.homeMediaGeometry(at: 0).cropY, 0.98)

@@ -33,9 +33,9 @@ test('guest Home reads only the public feed and keeps an isolated cache', () => 
   assert.match(mainFeed, /canFollowAuthor: !isGuest/);
 });
 
-test('Home post uses the media pager and a separate compact footer', () => {
+test('Home post uses an author header and a caption beneath the media', () => {
   assert.match(postView, /CaptroMediaPager\(/);
-  assert.match(postView, /homeFooter/);
+  assert.match(postView, /homeHeader\s*if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*if let caption = homeCaption/);
   assert.match(postView, /RemoteAvatar\(url: post\.userProfileImage, size: 32\)/);
   assert.match(postView, /CaptroFavoriteButton\(post: post, api: api\)/);
   assert.doesNotMatch(postView, /CaptroExpandableCaption/);
@@ -67,7 +67,7 @@ test('Home filters media presentation while retaining stored structured posts an
   assert.match(mainFeed, /page = try await fetchFeedPage\(skip: skip, continuing: true\)/);
   assert.match(mainFeed, /let loaded = page\.posts/);
   assert.match(mainFeed, /ForEach\(displayedPosts, id: \\.id\)/);
-  assert.match(postView, /if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*homeFooter/);
+  assert.match(postView, /homeHeader\s*if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*if let caption = homeCaption/);
 
   const readStart = worker.indexOf('async function supabaseReadVisiblePosts');
   const readEnd = worker.indexOf('function postgrestInFilter', readStart);
@@ -130,8 +130,8 @@ test('Home keeps cover writing while details omit it and duplicate captions', ()
   assert.match(detail, /if !post\.detailCaption\.isEmpty \{\s*Text\(post\.detailCaption\)/);
   assert.doesNotMatch(commerce, /CaptroEditorialOverlayCard\(/);
   assert.match(postView, /private var homeCaption: String\?/);
-  assert.match(postView, /if let caption = homeCaption \{\s*Text\(caption\)/);
-  assert.match(postView, /if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*homeFooter/);
+  assert.match(postView, /if let caption = homeCaption \{\s*homeCaptionView\(caption\)/);
+  assert.match(postView, /homeHeader\s*if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*if let caption = homeCaption/);
   assert.doesNotMatch(adapter, /captroTextOnlyCardContent/);
 });
 
@@ -202,7 +202,7 @@ test('Home and Details share a stable crop transform; fullscreen preserves origi
   assert.match(readIOS('Screens/CaptroFullscreenMediaViewer.swift'), /contentMode: \.fit/);
   assert.doesNotMatch(mediaPager, /min\(max\(ratio/);
   const mediaBranchStart = postView.indexOf('if !post.feedMediaURLs.isEmpty');
-  const mediaBranchEnd = postView.indexOf('homeFooter', mediaBranchStart);
+  const mediaBranchEnd = postView.indexOf('homeCaptionView(caption)', mediaBranchStart);
   const mediaBranch = postView.slice(mediaBranchStart, mediaBranchEnd);
   assert.ok(mediaBranchStart >= 0 && mediaBranchEnd > mediaBranchStart);
   assert.match(mediaBranch, /mediaPager/);
@@ -318,9 +318,9 @@ test('holding the Home stamp temporarily reveals the unobstructed photo', () => 
   assert.doesNotMatch(mediaPager, /if !isHoldingStamp \{[\s\S]*CaptroPostStamp/);
 });
 
-test('Home keeps the footer outside carousel pages and sound available on later slides', () => {
+test('Home keeps the header outside carousel pages and sound available on later slides', () => {
   assert.match(mediaPager, /ScrollView\(\.horizontal\)[\s\S]*?mediaView\(url: slide\.url, index: slide\.index, stamp: stamp\)/);
-  assert.match(postView, /homeFooter/);
+  assert.match(postView, /homeHeader/);
   assert.match(postView, /showsSound: \$showsSound/);
   assert.match(mediaPager, /let stamp = stampLayout\(in: frameSize\)/);
   assert.doesNotMatch(mediaStamp, /DragGesture|highPriorityGesture/);
@@ -393,7 +393,9 @@ test('feed image upload preserves composition and stays within the hosted-image 
   assert.match(preparation, /candidate.count <= 9_500_000/);
   assert.match(preparation, /throw CaptroImagePreparationError.sourceTooLarge/);
   assert.match(preparation, /preparation.cancel\(\)/);
-  assert.doesNotMatch(preparation, /image\.draw\(|UIGraphicsImageRenderer|CGImageSourceCreateThumbnailAtIndex/);
+  assert.match(preparation, /CGImageSourceCreateThumbnailAtIndex\(source, 0, thumbnailOptions as CFDictionary\)/);
+  assert.match(preparation, /kCGImageSourceCreateThumbnailWithTransform: true/);
+  assert.doesNotMatch(preparation, /image\.draw\(|UIGraphicsImageRenderer/);
   assert.match(mediaUpload, /width: actualWidth,[\s\S]*?height: actualHeight/);
   assert.doesNotMatch(mediaUpload, /let drawOrigin = CGPoint/);
 });

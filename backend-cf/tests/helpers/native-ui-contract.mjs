@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 // Wiring contracts supplement (not replace) native gesture/render tests. Follow
 // the active shared component instead of requiring an obsolete inline button.
 export function favoritePlacement(postView) {
- const footer=postView.slice(postView.indexOf('private var homeFooter'),postView.indexOf('private var homeCaption'));
- assert.match(footer,/CaptroFavoriteButton\(post: post, api: api\)/);
- assert.match(footer,/\.padding\(\.trailing, 6\)/);
- assert.match(footer,/Rectangle\(\)\.fill\(MIRATheme\.Color\.hairline\)/);
+ const header=postView.slice(postView.indexOf('private var homeHeader'),postView.indexOf('private func homeCaptionView'));
+ assert.match(header,/CaptroFavoriteButton\(post: post, api: api\)/);
+ assert.match(header,/\.padding\(\.trailing, 4\)/);
+ assert.match(postView,/Rectangle\(\)\.fill\(MIRATheme\.Color\.hairline\)/);
 }
 export function guestRoute(auth,welcome,session) {
  assert.match(auth,/CaptroWelcomeView\([\s\S]*?onGuest:\s*\{\s*session\.continueAsGuest\(\)/);

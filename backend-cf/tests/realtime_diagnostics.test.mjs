@@ -20,9 +20,9 @@ test('voice breadcrumbs accept only bounded stages and counters, never media or 
 const feed = readFileSync(new URL('../../ios_native/MIRA/Sources/MIRANative/Screens/CaptroFeedPostView.swift', import.meta.url), 'utf8');
 
 
-test('ordinary text joins Home as a compact footer without a poll or card', () => {
-  assert.match(feed, /if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*homeFooter/);
-  assert.match(feed, /private var homeFooter: some View/);
+test('ordinary text joins Home below its author header without a poll or card', () => {
+  assert.match(feed, /homeHeader\s*if !post\.feedMediaURLs\.isEmpty \{\s*mediaPager\s*\}\s*if let caption = homeCaption/);
+  assert.match(feed, /private var homeHeader: some View/);
   assert.doesNotMatch(feed, /pageSize|ScrollView\(\.vertical\)/);
   assert.doesNotMatch(feed, /outlinedStamp: true/);
   const card = feed.split('private struct CaptroStructuredFeedCard')[1].split('private struct CaptroAuthorHeader')[0];

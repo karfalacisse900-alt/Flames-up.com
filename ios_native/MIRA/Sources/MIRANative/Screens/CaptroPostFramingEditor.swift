@@ -36,7 +36,7 @@ struct CaptroPostFramingEditor: View {
     items.indices.first { index in
       guard let framing = items[index].postFraming, let text = items[index].mediaWriting,
         !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-      let size = framing.size(width: 390)
+      let size = framing.renderedSize(width: 390, isVideo: items[index].kind == .video)
       let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5)
       return !bounds.contains(framing.applying(to: text).textRect(in: size, fill: true))
     }
@@ -68,8 +68,10 @@ struct CaptroPostFramingEditor: View {
         ScrollView {
           VStack(spacing: 16) {
             if ready, items.indices.contains(selected) {
-              let width = min(page.size.width - 32, max(160, page.size.height - 190) * geometry.displayAspectRatio)
-              let size = geometry.size(width: width)
+              let ratio = geometry.version == 2 && items[selected].kind == .image
+                ? geometry.sourceAspectRatio : geometry.displayAspectRatio
+              let width = min(page.size.width - 32, max(160, page.size.height - 190) * ratio)
+              let size = geometry.renderedSize(width: width, isVideo: items[selected].kind == .video)
               CaptroPickedMediaPreview(media: items[selected], size: size)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 3).onChanged { value in
