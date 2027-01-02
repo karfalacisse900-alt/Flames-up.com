@@ -136,7 +136,7 @@ test('reviews the en-US copy read-only, then writes only the requested text and 
 });
 
 const waiting = {
-  selected: '1009.1', build: '1013.1', sdk: '24A94232', buildID: 'new-build',
+  selected: '1009.1', build: '1018.1', sdk: '24A94232', buildID: 'new-build',
   reviewID: '71897c88-408d-40b5-8879-173b706e87ff', itemID: 'NzE4OTdjODgtNDA4ZC00MGI1LTg4NzktMTczYjcwNmU4N2ZmfDZ8ODk2ODMyOTc4',
   versionState: 'WAITING_FOR_REVIEW', reviewState: 'WAITING_FOR_REVIEW', items: ['READY_FOR_REVIEW'], releaseType: 'AFTER_APPROVAL',
   earliestReleaseDate: null,

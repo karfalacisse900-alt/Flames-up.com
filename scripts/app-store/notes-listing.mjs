@@ -4,7 +4,7 @@ export const listing = {
   "description": "Captro is a place to share what you're making and find people to do it with.\n\nShare photos and videos from your day, your work, or something you're starting. On Notes, you can share an idea, create a Club, post an Open Call, or host a Meetup.\n\nFind a photographer for your first shoot. Share the opening of your new shop. Start a running club in your neighborhood, organize a campus meetup, or invite people to your free salsa classes every Friday.\n\nDiscover what people nearby are working on, find opportunities to get involved, and connect directly through private messages.\n\nWhether you're an artist, student, model, entrepreneur, or simply looking to meet new people, you don't need a big following to get started.\n\nShare what you're starting. Find someone who wants to be part of it.",
   "promotionalText": "Share what you're working on, discover people nearby, start a club, post an Open Call, or bring people together for a Meetup.",
   "keywords": "community,creators,meetup,clubs,local,photography,collab,casting,networking,friends,activities",
-  "whatsNew": "See the whole photo in Home, including tall and wide uploads. You can now delete your Home posts and save a post's song to Music Favorites from the Sound sheet."
+  "whatsNew": "Home and post details now show full-width photos at their original proportions. You can also delete your Home posts and save a post's song to Music Favorites from the Sound sheet."
 };
 const {subtitle, ...fields} = listing;
 const desired = {primaryCategory:'SOCIAL_NETWORKING', secondaryCategory:'LIFESTYLE'};
@@ -60,9 +60,9 @@ export async function checkDemo(request, versionID) {
     if(current.id!==detail.id || !current.attributes.demoAccountRequired) throw Error('Review login requirements changed.');
     const notes=current.attributes.notes || '';
     const updatedNotes=notes
-      .replaceAll('submitted build is 1009.1','submitted build is 1013.1')
+      .replaceAll('submitted build is 1009.1','submitted build is 1018.1')
       .replace('Build 1009.1 also allows multiple photos per Home or Story camera session, keeps Story video captions visible, and updates Notifications and the Notes header.',
-        'Build 1013.1 keeps full Home photos visible inside the existing frames, adds owner deletion for Home posts, Music Favorites in the Sound sheet, and a quiet paging footer. It also retains multiple-photo capture, Story caption visibility, and the Notifications and Notes header updates.');
+        'Build 1018.1 shows full-width Home and detail photos at their source proportions, adds owner deletion for Home posts, Music Favorites in the Sound sheet, and a quiet paging footer. It also retains multiple-photo capture, Story caption visibility, and the Notifications and Notes header updates.');
     if (matches && notes===updatedNotes) return;
     const attributes={};
     if (!matches) Object.assign(attributes,{demoAccountRequired:true,demoAccountName:email,demoAccountPassword:password});
