@@ -68,16 +68,9 @@ private final class FavoriteControl: UIView {
   override init(frame: CGRect) {
     super.init(frame: frame)
     isAccessibilityElement = true
-    let material = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-    material.isUserInteractionEnabled = false
-    material.layer.cornerRadius = 11; material.clipsToBounds = true
-    material.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(material)
     icon.tintColor = .label; icon.contentMode = .center; icon.translatesAutoresizingMaskIntoConstraints = false
     icon.isUserInteractionEnabled = false; addSubview(icon)
     NSLayoutConstraint.activate([
-      material.widthAnchor.constraint(equalToConstant: 40), material.heightAnchor.constraint(equalToConstant: 40),
-      material.centerXAnchor.constraint(equalTo: centerXAnchor), material.centerYAnchor.constraint(equalTo: centerYAnchor),
       icon.leadingAnchor.constraint(equalTo: leadingAnchor), icon.trailingAnchor.constraint(equalTo: trailingAnchor),
       icon.topAnchor.constraint(equalTo: topAnchor), icon.bottomAnchor.constraint(equalTo: bottomAnchor)
     ])
