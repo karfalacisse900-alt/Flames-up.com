@@ -58,7 +58,7 @@ private struct FavoritePressControl: UIViewRepresentable {
   }
 }
 private final class FavoriteControl: UIView {
-  private static let starConfiguration = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+  private static let starConfiguration = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
   static let filledStar = UIImage(systemName: "star.fill", withConfiguration: starConfiguration)
   static let emptyStar = UIImage(systemName: "star", withConfiguration: starConfiguration)
   let icon = UIImageView()

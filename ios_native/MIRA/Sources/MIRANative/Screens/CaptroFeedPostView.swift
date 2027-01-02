@@ -81,7 +81,9 @@ struct CaptroFeedPostView: View {
       if let caption = homeCaption {
         homeCaptionView(caption)
       }
-      Rectangle().fill(MIRATheme.Color.hairline).frame(height: 0.5)
+      Rectangle()
+        .fill(MIRATheme.Color.textSecondary.opacity(0.34))
+        .frame(height: 1)
     }
     .frame(maxWidth: .infinity, alignment: .topLeading)
   }
@@ -104,12 +106,18 @@ struct CaptroFeedPostView: View {
           CaptroStampMusicPlayback.stopActive()
           showsSound = true
         } label: {
-          Label(title, systemImage: "opticaldisc")
-            .font(.caption)
-            .lineLimit(1)
+          HStack(spacing: 4) {
+            Image(systemName: "opticaldisc")
+              .font(.system(size: 12, weight: .regular))
+            Text(title)
+              .font(.system(size: 12, weight: .regular))
+              .lineLimit(1)
+              .truncationMode(.tail)
+          }
+          .foregroundStyle(MIRATheme.Color.textSecondary)
         }
         .buttonStyle(.plain)
-        .frame(maxWidth: min(130, feedWidth * 0.31))
+        .frame(maxWidth: min(148, feedWidth * 0.36))
         .frame(minHeight: 44)
         .accessibilityLabel("Sound: \(title)")
       }

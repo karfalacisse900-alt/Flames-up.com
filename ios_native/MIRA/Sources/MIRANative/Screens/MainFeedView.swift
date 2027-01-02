@@ -1157,6 +1157,7 @@ public struct MainFeedView: View {
   @State private var activeVideoPostID: String?
   @State private var selectedPostID: String?
   @StateObject private var viewport = CaptroFeedViewport()
+  @State private var storiesCollapsed = false
   @StateObject private var rowStates = CaptroFeedRowStateStore()
   @State private var postActivationTask: Task<Void, Never>?
   @State private var selectedPostFallbackIndex = 0
@@ -1203,6 +1204,10 @@ public struct MainFeedView: View {
       GeometryReader { proxy in
         VStack(spacing: 0) {
           homeTopBar
+            .frame(height: storiesCollapsed ? 0 : 78, alignment: .top)
+            .clipped()
+            .allowsHitTesting(!storiesCollapsed)
+            .accessibilityHidden(storiesCollapsed)
 
           GeometryReader { feedProxy in
             feedContent(size: feedProxy.size, bottomInset: feedProxy.safeAreaInsets.bottom)
@@ -1474,6 +1479,11 @@ public struct MainFeedView: View {
       if id == nil { active.wrappedValue = nil }
       CaptroFeedDiagnostics.event("visible", feed: "home", reason: "visibility_threshold", post: id)
     }
+    viewport.onStoryRailVisibility = { collapsed in
+      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+        storiesCollapsed = collapsed
+      }
+    }
     viewport.updateOrder(model.homePostIDs)
     reconcileCurrentPostSelection()
     MIRAApplePerformanceLogger.event("feed_render", detail: model.posts.isEmpty ? "empty" : "posts")
@@ -1687,6 +1697,12 @@ public struct MainFeedView: View {
     // Respect the native TabView's safe region. Extending this scroll viewport
     // under the floating bar let authored captions and controls sit behind it;
     // a trailing content spacer only protected the final item, not the viewport.
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      // The native floating tab bar can sit above the reported safe area.
+      // Reserve its touch region in the feed viewport, not just after the last post.
+      Color.clear.frame(height: max(0, 78 - bottomInset))
+        .allowsHitTesting(false)
+    }
     .contentMargins(.bottom, 12, for: .scrollContent)
     .background(MIRATheme.Color.appBackground)
     .scrollIndicators(.hidden)

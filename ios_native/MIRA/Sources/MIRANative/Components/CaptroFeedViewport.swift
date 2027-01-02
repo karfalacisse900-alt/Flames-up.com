@@ -23,6 +23,10 @@ final class CaptroFeedViewport: NSObject, ObservableObject {
   private var activeID: String?
   private var isActive = true
   var onVisible: ((String?) -> Void)?
+  var onStoryRailVisibility: ((Bool) -> Void)?
+  private var storyRailCollapsed = false
+  private var lastStoryRailOffset: CGFloat?
+  private var storyRailTravel: CGFloat = 0
   func savedAnchor(for key: String) -> Anchor? { snapshots[key] }
   func restoreSavedAnchor(_ anchor: Anchor, for key: String) {
     guard anchor.offset.isFinite, anchor.y.isFinite, anchor.contentHeight.isFinite else { return }
@@ -179,6 +183,8 @@ final class CaptroFeedViewport: NSObject, ObservableObject {
 #endif
     } else {
       isActive = true
+      lastStoryRailOffset = nil
+      storyRailTravel = 0
       // A surviving UIScrollView owns its native offset, including deceleration.
       // Resuming observation/playback is not a navigation intent.
       schedule()
@@ -325,6 +331,7 @@ final class CaptroFeedViewport: NSObject, ObservableObject {
     if scroll.isTracking || scroll.isDragging || scroll.isDecelerating {
       cancelRestorationForUserInteraction()
     }
+    sampleStoryRail(scroll)
     var detached: [String] = []
     var mounted: [(id: String, index: Int, frame: CGRect)] = []
 #if DEBUG || CAPTRO_PERFORMANCE_REVIEW
@@ -407,6 +414,38 @@ final class CaptroFeedViewport: NSObject, ObservableObject {
 #if DEBUG || CAPTRO_PERFORMANCE_REVIEW
       callbackMilliseconds = (ProcessInfo.processInfo.systemUptime - callbackStart) * 1000
 #endif
+    }
+  }
+
+  private func sampleStoryRail(_ scroll: UIScrollView) {
+    guard onStoryRailVisibility != nil else { return }
+    let offset = max(0, scroll.contentOffset.y + scroll.adjustedContentInset.top)
+    defer { lastStoryRailOffset = offset }
+    if offset < 8 {
+      storyRailTravel = 0
+      if storyRailCollapsed {
+        storyRailCollapsed = false
+        onStoryRailVisibility?(false)
+      }
+      return
+    }
+    guard scroll.isTracking || scroll.isDragging || scroll.isDecelerating,
+          let previous = lastStoryRailOffset else {
+      storyRailTravel = 0
+      return
+    }
+    let delta = offset - previous
+    guard abs(delta) < 90, abs(delta) > 0.5 else { return }
+    if (delta > 0) != (storyRailTravel > 0) { storyRailTravel = 0 }
+    storyRailTravel += delta
+    if !storyRailCollapsed && offset > 80 && storyRailTravel > 34 {
+      storyRailCollapsed = true
+      storyRailTravel = 0
+      onStoryRailVisibility?(true)
+    } else if storyRailCollapsed && storyRailTravel < -26 {
+      storyRailCollapsed = false
+      storyRailTravel = 0
+      onStoryRailVisibility?(false)
     }
   }
 }
