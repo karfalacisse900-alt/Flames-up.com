@@ -18,7 +18,9 @@ export function retiredPostInputError(body: Record<string, any>, mediaCount: num
   if (body.post_response != null || body.postResponse != null)
     return { detail: 'Poll responses are no longer available. Use comments to reply.', code: 'POST_RESPONSES_RETIRED' };
   const type = String(body.post_type || body.postType || body.type || body.category || 'general').trim().toLowerCase();
-  if (!structured.has(type) && mediaCount === 0)
-    return { detail: 'Add a photo or video to publish.', code: 'POST_MEDIA_REQUIRED' };
+  const ordinaryWriting = ['general', 'social', 'moment'].includes(type)
+    && String(body.content ?? body.text ?? '').trim().length > 0;
+  if (!structured.has(type) && mediaCount === 0 && !ordinaryWriting)
+    return { detail: 'Add writing, a photo or a video to publish.', code: 'POST_CONTENT_REQUIRED' };
   return null;
 }

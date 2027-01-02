@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { retiredPostInputError, retiredFeatureCode } from '../src/retired-posting.ts';
 
-test('ordinary posts require media; captions alone and old intent aliases cannot bypass it', () => {
-  for (const type of ['general', 'social', 'moment', 'media', 'text', 'note', 'check_in', 'unknown']) {
-    assert.equal(retiredPostInputError({ post_type: type, content: 'Preserved draft' }, 0).code, 'POST_MEDIA_REQUIRED');
+test('ordinary Home writing can publish without media; blank posts and retired aliases cannot', () => {
+  for (const type of ['general', 'social', 'moment']) {
+    assert.equal(retiredPostInputError({ post_type: type, content: 'An ordinary thought' }, 0), null);
+    assert.equal(retiredPostInputError({ post_type: type, content: '   ' }, 0).code, 'POST_CONTENT_REQUIRED');
+  }
+  for (const type of ['media', 'text', 'note', 'check_in', 'unknown']) {
+    assert.equal(retiredPostInputError({ post_type: type, content: 'Preserved draft' }, 0).code, 'POST_CONTENT_REQUIRED');
     assert.equal(retiredPostInputError({ post_type: type, content: '' }, 1), null);
   }
 });

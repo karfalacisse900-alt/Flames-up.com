@@ -6,6 +6,18 @@ on:
     paths: ["backend-cf/**", "supabase/**", ".github/workflows/deploy-worker.yml"]
   workflow_dispatch:
     inputs:
+      home_text_release:
+        description: Verify or deploy the reviewed Home text post API only
+        type: boolean
+        default: false
+      home_text_deploy:
+        description: Deploy after the pinned read-only preflight
+        type: boolean
+        default: false
+      home_text_expected_version:
+        description: Cloudflare Worker version from the reviewed preflight
+        type: string
+        default: ''
       notes_publishing:
         type: boolean
         default: false
@@ -72,6 +84,53 @@ on:
         default: false
 
 jobs:
+  home-text:
+    if: ${{ inputs.home_text_release == true }}
+    runs-on: ubuntu-latest
+    environment: captro-payments-live
+    concurrency: captro-production-reliability
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: backend-cf
+      - run: npx tsc --noEmit && npm test
+        working-directory: backend-cf
+      - name: Verify exact production baseline and code scope
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EXPECTED_VERSION: ${{ inputs.home_text_expected_version }}
+        run: node backend-cf/scripts/release-home-text.mjs
+      - name: Compile Worker without deploying
+        working-directory: backend-cf
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy --env production --dry-run --outdir "$RUNNER_TEMP/home-text-worker"
+      - name: Deploy verified Home text API
+        if: ${{ inputs.home_text_deploy == true }}
+        working-directory: backend-cf
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EXPECTED_VERSION: ${{ inputs.home_text_expected_version }}
+        run: |
+          test -n "$EXPECTED_VERSION"
+          node scripts/release-home-text.mjs
+          npx wrangler deploy --env production --keep-vars --message "Home text posts $GITHUB_SHA"
+      - name: Verify exact deployed source
+        if: ${{ inputs.home_text_deploy == true }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node backend-cf/scripts/release-home-text.mjs --after
   notes-publishing:
     if: ${{ inputs.notes_publishing == true }}
     uses: ./.github/workflows/notes-publishing-release.yml
@@ -144,7 +203,7 @@ jobs:
       worker_only: ${{ inputs.worker_only == true }}
     secrets: inherit
   deploy:
-    if: ${{ inputs.notes_publishing != true && (inputs.professional_release_stage == '' || inputs.professional_release_stage == 'none') && (inputs.tea_release != true && inputs.branding_support_code_only != true && inputs.profile_release != true && inputs.reliability_only != true && inputs.payment_diagnostics_only != true && inputs.configure_retained_platform != true && inputs.checkout_readiness_only != true) }}
+    if: ${{ inputs.home_text_release != true && inputs.notes_publishing != true && (inputs.professional_release_stage == '' || inputs.professional_release_stage == 'none') && (inputs.tea_release != true && inputs.branding_support_code_only != true && inputs.profile_release != true && inputs.reliability_only != true && inputs.payment_diagnostics_only != true && inputs.configure_retained_platform != true && inputs.checkout_readiness_only != true) }}
     runs-on: ubuntu-latest
     environment: captro-payments-live
     steps:

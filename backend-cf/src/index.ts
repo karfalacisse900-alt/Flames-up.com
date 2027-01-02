@@ -7341,7 +7341,8 @@ async function supabaseReadVisiblePosts(c: any, viewerId: string, options: Supab
   const isDiscoverQuery = options.category !== undefined;
   const photoOnly = options.photoOnly === true || isDiscoverQuery;
   const candidateRows = rows.filter((row) => {
-    if (options.homeOnly && (!isRegularHomePost(row) || !supabaseAppPostMedia(row).mediaUrls.length)) return false;
+    if (options.homeOnly && (!isRegularHomePost(row) ||
+        (!supabaseAppPostMedia(row).mediaUrls.length && !cleanText(row?.content || row?.title, 500)))) return false;
     if ((photoOnly && !supabaseAppPostHasRenderablePhotoMedia(row)) || !supabaseAppPostMatchesCategory(row, options.category)) return false;
     if (!isDiscoverQuery) return true;
     const metadata = parseJsonObject(row?.metadata);
@@ -17283,9 +17284,8 @@ api.post('/posts', authMiddleware, async (c) => {
     let safety = await screenCaptroText(c.env, textToScreen, {
       surface: 'post_text', subjectId: id, requestId: c.get?.('requestId') || '',
     });
-    const homeMedia = ['general', 'social', 'moment'].includes(postType)
-      && (sanitizeMediaReferences(b.images, b.image).length > 0 || parseMediaAssetIds(b).length > 0);
-    if ((activity || homeMedia) && safety === 'unavailable') {
+    const homePost = ['general', 'social', 'moment'].includes(postType);
+    if ((activity || homePost) && safety === 'unavailable') {
       safety = await screenStoryWithWorkersAI(c.env.AI, textToScreen, c.env.AI_TEXT_MODERATION_MODEL || '@cf/meta/llama-guard-3-8b',
         code => console.warn(JSON.stringify({event: activity ? 'activity_screening_unavailable' : 'home_caption_screening_unavailable', provider: 'workers_ai', code})));
     }

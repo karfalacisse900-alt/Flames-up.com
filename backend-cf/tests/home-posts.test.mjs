@@ -31,7 +31,7 @@ function compile(expression, values) {
   for (const op of ['and', 'or']) if (expression.startsWith(op + '('))
     return '(' + split(expression.slice(op.length + 1, -1)).map(part => compile(part, values)).join(' ' + op + ' ') + ')';
   const [, field, negation, op, value] = expression.match(/^([^.]+)\.(not\.)?(is|in|neq)\.(.*)$/) ?? [];
-  assert.ok(['post_type', 'media', 'metadata->>image'].includes(field), expression);
+  assert.ok(['post_type', 'media', 'metadata->>image', 'content', 'title'].includes(field), expression);
   const column = field === 'metadata->>image' ? "p.metadata->>'image'" : 'p.' + field;
   if (op === 'is') { assert.equal(value, 'null'); return column + (negation ? ' is not null' : ' is null'); }
   if (op === 'in') {
@@ -45,7 +45,7 @@ function compile(expression, values) {
 test('Home queries remove cover listings before pagination and keep video/carousels and legacy photos', async () => {
   const db = new PGlite();
   try {
-    await db.exec(`create table posts(id int primary key, post_type text, media jsonb, metadata jsonb default '{}');
+    await db.exec(`create table posts(id int primary key, post_type text, media jsonb, metadata jsonb default '{}', content text, title text);
       create table app_purchasables(post_id int references posts(id));
       create table app_post_objects(post_id int references posts(id));`);
     for (let i = 1; i <= 90; i++)
@@ -55,7 +55,10 @@ test('Home queries remove cover listings before pagination and keep video/carous
       [93, 'carousel', '["a.jpg","b.jpg"]', '{}'], [94, null, '[]', '{"image":"legacy.jpg"}'],
       [95, 'general', '["listing.jpg"]', '{}'], [96, 'general', '["event.jpg"]', '{}'],
       [97, 'general', '[]', '{}'], [98, 'general', '[]', '{"image":""}'],
-    ]) await db.query('insert into posts values($1,$2,$3,$4)', [id,type,media,metadata]);
+      [99, 'note', '[]', '{}'], [100, 'text', '[]', '{}'],
+    ]) await db.query('insert into posts(id,post_type,media,metadata) values($1,$2,$3,$4)', [id,type,media,metadata]);
+    await db.query('update posts set content=$1 where id=$2', ['An ordinary thought', 97]);
+    await db.query('update posts set content=$1 where id in ($2,$3)', ['Notes belong elsewhere', 99, 100]);
     await db.exec('insert into app_purchasables values(95); insert into app_post_objects values(96)');
     const filters = homePostFilters();
     assert.equal(filters.home_listing, 'is.null'); assert.equal(filters.home_object, 'is.null');
@@ -66,7 +69,7 @@ test('Home queries remove cover listings before pagination and keep video/carous
       + ' and not exists(select 1 from app_purchasables l where l.post_id=p.id)'
       + ' and not exists(select 1 from app_post_objects o where o.post_id=p.id)';
     const page = async offset => (await db.query(`select p.id from posts p where ${where} order by p.id limit 2 offset ${offset}`, values)).rows.map(row => row.id);
-    assert.deepEqual(await page(0), [91,92]); assert.deepEqual(await page(2), [93,94]); assert.deepEqual(await page(4), []);
-    assert.equal((await db.query('select count(*)::int as total from posts')).rows[0].total, 98);
+    assert.deepEqual(await page(0), [91,92]); assert.deepEqual(await page(2), [93,94]); assert.deepEqual(await page(4), [97]);
+    assert.equal((await db.query('select count(*)::int as total from posts')).rows[0].total, 100);
   } finally { await db.close(); }
 });

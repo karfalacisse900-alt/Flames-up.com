@@ -17,6 +17,6 @@ export const homePostRelations = ',home_listing:app_purchasables(),home_object:a
 export function homePostFilters(): Record<string, string> {
   return {
     home_listing: 'is.null', home_object: 'is.null',
-    and: '(or(post_type.is.null,post_type.not.in.(' + [...excluded].join(',') + ')),or(media.neq.[],and(metadata->>image.not.is.null,metadata->>image.neq.)))',
+    and: '(or(post_type.is.null,post_type.not.in.(' + [...excluded].join(',') + ')),or(media.neq.[],metadata->>image.neq.,content.neq.,title.neq.))',
   };
 }
