@@ -32,6 +32,11 @@ assert.equal(deployment.versions.length, 1);
 assert.equal(deployment.versions[0].percentage, 100);
 const version = deployment.versions[0].version_id;
 const metadata = await read('/versions/' + version);
+if (process.argv.includes('--inspect-bindings')) {
+  const settings = await read('/settings');
+  const bindings = (settings.bindings || []).map(({ name, type }) => ({ name, type }));
+  console.log(JSON.stringify({ bindingCount: bindings.length, bindings }));
+}
 const message = metadata.annotations?.['workers/message'] || '';
 const source = message.match(/[a-f0-9]{40}$/)?.[0];
 assert.ok(source, 'Deployed source annotation missing');

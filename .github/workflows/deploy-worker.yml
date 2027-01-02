@@ -107,7 +107,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           EXPECTED_VERSION: ${{ inputs.home_text_expected_version }}
-        run: node backend-cf/scripts/release-home-text.mjs
+        run: node backend-cf/scripts/release-home-text.mjs --inspect-bindings
       - name: Compile Worker without deploying
         working-directory: backend-cf
         env:
