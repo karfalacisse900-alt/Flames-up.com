@@ -112,6 +112,7 @@ struct CaptroFeedPostView: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: min(110, feedWidth * 0.23))
+        .frame(minHeight: 44)
         .accessibilityLabel("Sound: \(title)")
       }
       CaptroFavoriteButton(post: post, api: api)
