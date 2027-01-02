@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const baseline = 'd4b6fd5e681232c91991771d1f57c441c85055b7';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const changed = git('diff', '--name-only', baseline, 'HEAD', '--',
   'backend-cf/src', 'backend-cf/wrangler.toml', 'backend-cf/package.json',
   'backend-cf/package-lock.json', 'supabase/migrations').split('\n');
