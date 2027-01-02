@@ -170,6 +170,10 @@ final class CaptroMediaGeometryTests: XCTestCase {
       let photo = CaptroPostMediaGeometry.photo(sourceAspectRatio: sourceRatio).homeFrame(albumRatio: 0.8)
       XCTAssertEqual(photo.version, 2)
       for width: CGFloat in [320, 390, 430] {
+        let rendered = photo.renderedSize(width: width, isVideo: false)
+        XCTAssertEqual(rendered.width, width)
+        XCTAssertEqual(Double(rendered.height), Double(width) / sourceRatio, accuracy: 0.001)
+        XCTAssertEqual(photo.viewport(in: rendered, isVideo: false), rendered)
         let frame = photo.size(width: width)
         let visible = photo.viewport(in: frame, isVideo: false)
         XCTAssertLessThanOrEqual(visible.width, frame.width + 0.001)
@@ -181,8 +185,28 @@ final class CaptroMediaGeometryTests: XCTestCase {
     var intentionalCrop = CaptroPostMediaGeometry.photo(sourceAspectRatio: 16.0 / 9)
     intentionalCrop.version = 1
     let frame = intentionalCrop.homeFrame(albumRatio: 0.8).size(width: 390)
+    XCTAssertEqual(intentionalCrop.homeFrame(albumRatio: 0.8).renderedSize(width: 390, isVideo: false), frame)
     XCTAssertEqual(intentionalCrop.viewport(in: frame, isVideo: false), frame)
     XCTAssertGreaterThan(intentionalCrop.sourceRect(in: frame).width, frame.width)
+  }
+  func testMixedCarouselPrecomputesEachPhotoHeightFromItsOwnMetadata() throws {
+    let post = try JSONDecoder().decode(MIRAPost.self, from: Data("""
+      {"id":"mixed-full-photos","images":["https://example.com/tall.jpg","https://example.com/wide.jpg","https://example.com/video.mp4"],
+       "mediaTypes":["image","image","video"],"mediaDimensions":[
+         {"width":1080,"height":1920,"framing":{"version":2,"sourceAspectRatio":0.5625,"displayAspectRatio":0.5625,"cropX":0.5,"cropY":0.5}},
+         {"width":1920,"height":1080,"framing":{"version":2,"sourceAspectRatio":1.7777777777777777,"displayAspectRatio":1.7777777777777777,"cropX":0.5,"cropY":0.5}},
+         {"width":1920,"height":1080,"framing":{"version":1,"sourceAspectRatio":1.7777777777777777,"displayAspectRatio":0.8,"cropX":0.5,"cropY":0.5}}]}
+      """.utf8))
+    let width: CGFloat = 390
+    XCTAssertEqual(post.homeMediaSize(at: 0, width: width).height, 693.333, accuracy: 0.01)
+    XCTAssertEqual(post.homeMediaSize(at: 1, width: width).height, 219.375, accuracy: 0.01)
+    XCTAssertEqual(post.homeMediaSize(at: 2, width: width).height, 487.5, accuracy: 0.01)
+    let snapshot = CaptroPostMediaSnapshot(post: post)
+    for index in 0..<3 {
+      let detail = snapshot.geometry(post: post, index: index)
+        .renderedSize(width: width, isVideo: index == 2)
+      XCTAssertEqual(detail, post.homeMediaSize(at: index, width: width))
+    }
   }
 
   func testSingleMediaIdentityMatchesExistingCanonicalIDs() throws {

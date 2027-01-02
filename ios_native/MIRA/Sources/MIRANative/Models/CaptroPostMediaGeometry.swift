@@ -62,6 +62,12 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
       && cropX.isFinite && cropY.isFinite && (0...1).contains(cropX) && (0...1).contains(cropY)
   }
   public func size(width: CGFloat) -> CGSize { CGSize(width: width, height: width / displayAspectRatio) }
+  /// Full-photo framing uses source pixels for the outer view itself. A crop
+  /// or a video retains its selected post format.
+  public func renderedSize(width: CGFloat, isVideo: Bool) -> CGSize {
+    let ratio = version == 2 && !isVideo ? sourceAspectRatio : displayAspectRatio
+    return CGSize(width: width, height: width / ratio)
+  }
   public func sourceRect(in container: CGSize) -> CGRect {
     if version == 2 { return CGRect(origin: .zero, size: container) }
     if !usesSourceCoordinates { return CGRect(origin: .zero, size: container) }
@@ -79,6 +85,10 @@ public struct CaptroPostMediaGeometry: Codable, Hashable, Sendable {
 }
 
 extension MIRAPost {
+  func homeMediaSize(at index: Int, width: CGFloat) -> CGSize {
+    homeMediaGeometry(at: index).renderedSize(width: width, isVideo: homeSlideIsVideo(at: index))
+  }
+
   func homeMediaGeometry(at index: Int) -> CaptroPostMediaGeometry {
     let cover = mediaGeometry(at: 0)
     return (index == 0 ? cover : mediaGeometry(at: index)).homeFrame(albumRatio: cover.displayAspectRatio)

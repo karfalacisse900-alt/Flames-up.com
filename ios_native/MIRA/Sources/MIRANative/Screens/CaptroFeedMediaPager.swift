@@ -72,7 +72,9 @@ struct CaptroMediaPager: View {
     // Compute each immutable identity once, not all identities once per slide.
     mediaURLs.enumerated().map { Slide(id: MIRAPost.mediaIdentity($0.element), index: $0.offset, url: $0.element) }
   }
-  private var mediaHeightToWidthRatio: CGFloat { post.feedFrameHeightToWidthRatio }
+  private var mediaHeightToWidthRatio: CGFloat {
+    post.homeMediaSize(at: selectedMediaIndex, width: 1).height
+  }
 
   var body: some View {
 #if CAPTRO_PERFORMANCE_REVIEW

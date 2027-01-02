@@ -1727,7 +1727,6 @@ public struct MainFeedView: View {
       },
       canFollowAuthor: !isGuest && model.canFollowAuthor(post),
       feedWidth: width,
-      frameRatio: post.feedFrameHeightToWidthRatio,
       rowState: rowStates.state(for: post.id),
       onMediaSelectionChange: { mediaID in
         guard selectedPostID == post.id, !isMediaPlaybackSuppressed else { return }

@@ -42,7 +42,6 @@ struct CaptroFeedPostView: View {
   let onSave: () -> Void
   let canFollowAuthor: Bool
   let feedWidth: CGFloat
-  var frameRatio: CGFloat? = nil
   @ObservedObject var rowState: CaptroFeedRowState
   var onMediaSelectionChange: (String) -> Void = { _ in }
   private var selectedMediaIndex: Binding<Int> {
@@ -108,13 +107,12 @@ struct CaptroFeedPostView: View {
       stampReading: $rowState.stampReading
     )
 
-    pager.frame(width: mediaSize.width)
+    pager.frame(width: mediaSize.width, height: mediaSize.height)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: rowState.selectedMediaID)
   }
 
   private var mediaSize: CGSize {
-    // The first item establishes the feed frame for the whole post. Individual
-    // slides retain their own source geometry and crop inside this frame.
-    CGSize(width: feedWidth, height: feedWidth * (frameRatio ?? post.feedFrameHeightToWidthRatio))
+    post.homeMediaSize(at: selectedMediaIndex.wrappedValue, width: feedWidth)
   }
 
 }

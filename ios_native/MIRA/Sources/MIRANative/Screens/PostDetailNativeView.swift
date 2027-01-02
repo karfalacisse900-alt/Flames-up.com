@@ -1008,7 +1008,9 @@ private struct PostDetailOptimizedMediaCarousel: View {
   }
 
   private var currentHeight: CGFloat {
-    mediaSnapshot.geometry(post: post, index: 0).size(width: width).height
+    let index = urls.indices.contains(selectedIndex) ? selectedIndex : 0
+    return mediaSnapshot.geometry(post: post, index: index)
+      .renderedSize(width: width, isVideo: isVideo(at: index, url: urls[index])).height
   }
 
   private var visibleDots: [Int] {
@@ -1030,6 +1032,7 @@ private struct PostDetailOptimizedMediaCarousel: View {
       }
     }
     .frame(height: currentHeight)
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: selectedIndex)
     .accessibilityIdentifier("post.detail.media")
 #if DEBUG
     .overlay(alignment: .topLeading) {
